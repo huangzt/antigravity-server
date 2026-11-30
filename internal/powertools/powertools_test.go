@@ -188,15 +188,64 @@ func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
 		"__agyPowertoolsComposerSlot",
 		"__agyOpenEnhanceHub",
 		"agy-pt-header-btn",
+		"agy-pt-lang-select",
 		"agy-pt-quota-trigger",
 		"agy-pt-account-trigger",
 		"context-usage-indicator",
 		`"zh-CN"`,
 		`"zh-TW"`,
 		`"en"`,
+		`"ja"`,
+		`"ko"`,
+		`"fr"`,
+		`"de"`,
+		`"es"`,
+		`"pt-BR"`,
+		`"ru"`,
+		`"vi"`,
+		`"tr"`,
 	} {
 		if !strings.Contains(clientScript, want) {
 			t.Fatalf("client.js missing expected symbol %q", want)
 		}
+	}
+}
+
+func TestLocalePackAndZhTWEndpoints(t *testing.T) {
+	pluginDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(pluginDir, "lib", "locales"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "lib", "zh-tw.mjs"), []byte("export function toZhTw(s){return s;}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mockIndex := `export function getLocalePack(lang){ return lang === 'ja' ? { lang: 'ja', entries: { Settings: '設定' }, uiEntries: {}, patterns: [] } : null; }`
+	if err := os.WriteFile(filepath.Join(pluginDir, "lib", "locales", "index.mjs"), []byte(mockIndex), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &Handler{pluginDir: pluginDir, localeCache: make(map[string][]byte)}
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	// Invalid lang returns 400.
+	recBad := httptest.NewRecorder()
+	mux.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, LocaleAPIPath+"?lang=../bad", nil))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for bad lang, got %d", recBad.Code)
+	}
+
+	// Valid pack lang returns pack JSON.
+	recJA := httptest.NewRecorder()
+	mux.ServeHTTP(recJA, httptest.NewRequest(http.MethodGet, LocaleAPIPath+"?lang=ja", nil))
+	if recJA.Code != http.StatusOK || !strings.Contains(recJA.Body.String(), `"設定"`) {
+		t.Fatalf("unexpected ja locale response: %d %s", recJA.Code, recJA.Body.String())
+	}
+
+	// zh-tw.js exposes globalThis.__agyToZhTw without ESM export syntax.
+	recTW := httptest.NewRecorder()
+	mux.ServeHTTP(recTW, httptest.NewRequest(http.MethodGet, ZhTWScriptPath, nil))
+	if recTW.Code != http.StatusOK || !strings.Contains(recTW.Body.String(), "__agyToZhTw") || strings.Contains(recTW.Body.String(), "export function") {
+		t.Fatalf("unexpected zh-tw.js response: %d %s", recTW.Code, recTW.Body.String())
 	}
 }

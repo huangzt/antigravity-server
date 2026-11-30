@@ -2,7 +2,7 @@
 
 # Antigravity Server — Enhanced Mobile & Desktop Companion Fork
 
-**A direct, mobile-first front door to your own Antigravity** — now with **Antigravity 2.34+ / 2.36+ Desktop Companion restored**, **native iOS & Android PWA lock-screen push notifications**, **Powertools-grade context & 5h/weekly quota rings**, and a **standalone multilingual Enhance Hub (`简体中文` / `繁體中文` / `English`)**.
+**A direct, mobile-first front door to your own Antigravity** — now with **Antigravity 2.34+ / 2.36+ Desktop Companion restored**, **native iOS & Android PWA lock-screen push notifications**, **Powertools-grade context & 5h/weekly quota rings**, and a **standalone 12-language Enhance Hub** (`简体中文`, `繁體中文`, `English`, `日本語`, `한국어`, `Français`, `Deutsch`, `Español`, `Português (Brasil)`, `Русский`, `Tiếng Việt`, `Türkçe`).
 
 [![fork](https://img.shields.io/badge/fork-huangzt%2Fantigravity--server-4f7cff?style=flat-square)](https://github.com/huangzt/antigravity-server)
 [![upstream](https://img.shields.io/badge/upstream-AFSlayer%2Fantigravity--server-6e7681?style=flat-square)](https://github.com/AFSlayer/antigravity-server)
@@ -24,7 +24,7 @@ Built on top of the excellent [`AFSlayer/antigravity-server`](https://github.com
 | **iOS / Android Lock-Screen Push Alerts** | Browser-tab only (no iOS background push) | **Native PWA Web Push (Zero 3rd-Party Relay)** — pure-Go RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID), streams `JetboxSubscribeToSummaries` with official completion/approval filtering (no subagent spam!), taps jump straight into `/c/<conversationId>` |
 | **Accurate Context Window Ring** | Client tokenizer estimate only | **Aligned with `agy-powertools`** — reads exact provider input tokens & compaction state, with a rich multi-segment breakdown popover right inside the composer toolbar |
 | **Live 5h / Weekly Quota & Account Switching** | Desktop extensions not supported | **Built-in Composer 5h Quota Ring + Multi-Account Switcher** — live Gemini & Claude/GPT 5h/weekly bars, reset countdowns, one-tap refresh, and 2-step confirmed account switching with automatic desktop reconnect |
-| **Standalone Multilingual Enhance Hub** | Mixed into Settings or English-only | **Clean & Independent UI** — official Settings stays 100% untouched; Push Alerts, Accounts & Quotas, Compact Layout, and **简体中文 / 繁體中文 / English** live in a dedicated adaptive Dark/Light Hub (accessible from the top-right `✨` button or right beside the composer context ring) |
+| **Standalone 12-Language Enhance Hub** | Mixed into Settings or English-only | **Clean & Independent UI** — official Settings stays 100% untouched; Push Alerts, Accounts & Quotas, Compact Layout, and **all 12 Powertools languages** live in a dedicated adaptive Dark/Light Hub (accessible from the top-right `✨` button or right beside the composer context ring) |
 
 ### ⚡ 2-Minute Quick Start (macOS / Desktop 2.34+ Companion)
 
@@ -40,7 +40,7 @@ go build -o ./agy-server ./cmd/agy-server
 ```
 
 1. Open your HTTPS URL in **Safari on iPhone** → **Share (`⎋`) → Add to Home Screen** → launch from the Home Screen icon.
-2. Tap the top-right **`✨` Enhance Hub** button (or the icon beside the composer's context & 5h quota rings) to enable **Lock-Screen Push Alerts**, switch language (**简体中文 / 繁體中文 / English**), view multi-account quotas, or switch accounts.
+2. Tap the top-right **`✨` Enhance Hub** button (or the icon beside the composer's context & 5h quota rings) to enable **Lock-Screen Push Alerts**, switch among **12 languages**, view multi-account quotas, or switch accounts.
 
 > [!TIP]
 > Works with or without `agy-powertools` installed: when `agy-powertools` is present in `~/.gemini/config/plugins/agy-powertools`, you automatically get full UI localization, exact provider context tokens, multi-account quota sync, and safe remote account switching.

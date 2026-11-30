@@ -2,7 +2,7 @@
 
 # Antigravity Server — 移动端与桌面伴侣增强版
 
-**更好用的 Antigravity 手机直连入口** —— 在原版 100+ 移动端补丁基础上，新增 **恢复 Antigravity 2.34+ / 2.36+ 桌面伴侣模式与自动重连**、**原生 iOS / Android 锁屏推送通知**、**Powertools 精确上下文与 5 小时额度圆环**，以及 **独立多语言「增强中心」（简体中文 / 繁體中文 / English）**。
+**更好用的 Antigravity 手机直连入口** —— 在原版 100+ 移动端补丁基础上，新增 **恢复 Antigravity 2.34+ / 2.36+ 桌面伴侣模式与自动重连**、**原生 iOS / Android 锁屏推送通知**、**Powertools 精确上下文与 5 小时额度圆环**，以及 **独立 12 国语言「增强中心」**（简体中文 / 繁體中文 / English / 日本語 / 한국어 / Français / Deutsch / Español / Português / Русский / Tiếng Việt / Türkçe）。
 
 [![fork](https://img.shields.io/badge/fork-huangzt%2Fantigravity--server-4f7cff?style=flat-square)](https://github.com/huangzt/antigravity-server)
 [![upstream](https://img.shields.io/badge/upstream-AFSlayer%2Fantigravity--server-6e7681?style=flat-square)](https://github.com/AFSlayer/antigravity-server)
@@ -24,7 +24,7 @@
 | **iOS / Android 锁屏消息推送（PWA）** | 仅限页面内提醒，不支持 iOS 锁屏推送 | **纯 Go 原生 Web Push（零第三方中转）** —— 完整实现 RFC 8291 (`aes128gcm`) + VAPID，实时监听 `JetboxSubscribeToSummaries`，对齐官方完成/待确认过滤逻辑（**不发子代理噪音**），点通知直达对应会话 `/c/<id>` |
 | **精确上下文窗口圆环** | 仅显示客户端本地估算值，与桌面端有偏差 | **对齐 `agy-powertools` 真实用量** —— 读取最近一次模型请求的真实输入与压缩状态，点击展开多色分段进度条、各分类明细与缓存命中率 |
 | **5 小时额度圆环与远程切号** | 不支持桌面扩展的多账号额度与切号 | **输入框内置 5h 额度圆环 + 多账号管理** —— 根据当前模型自动显示 Gemini / Claude 5 小时剩余额度，支持查看全部账号 5h/周限额、一键刷新、二次确认安全切号并自动重连 |
-| **独立多语言「增强中心」** | 无，或混在官方设置项中 | **零侵入官方设置界面** —— 官方「设置」保持纯净；推送提醒、账号额度、紧凑排版与 **简体中文 / 繁體中文 / English** 三语切换全部收敛在自适应深浅色的独立弹窗中（顶栏 `✨` 图标或输入框圆圈右侧一键打开） |
+| **独立 12 国语言「增强中心」** | 无，或混在官方设置项中 | **零侵入官方设置界面** —— 官方「设置」保持纯净；推送提醒、账号额度、紧凑排版与 **全部 12 种 Powertools 语言** 全部收敛在自适应深浅色的独立弹窗中（顶栏 `✨` 图标或输入框圆圈右侧一键打开） |
 
 ### ⚡ 2 分钟快速上手（macOS / 桌面端 2.34+ 共存模式）
 
@@ -40,7 +40,7 @@ go build -o ./agy-server ./cmd/agy-server
 ```
 
 1. 在 **iPhone Safari** 打开你的 HTTPS 地址 → 点击底部分享按钮 `⎋` → **添加到主屏幕** → 从主屏幕图标打开。
-2. 点击页面右上角 **`✨` 增强中心**（或输入框发送按钮旁的图标），即可开启 **锁屏推送提醒**、切换 **简体中文 / 繁體中文 / English**、开启 **紧凑排版**、查看各账号 5 小时/周剩余额度或一键安全切号。
+2. 点击页面右上角 **`✨` 增强中心**（或输入框发送按钮旁的图标），即可开启 **锁屏推送提醒**、切换 **全部 12 种语言**、开启 **紧凑排版**、查看各账号 5 小时/周剩余额度或一键安全切号。
 
 > [!TIP]
 > 独立运行即可享受完整桌面伴侣与原生推送；若本机同时安装了 `agy-powertools`（位于 `~/.gemini/config/plugins/agy-powertools`），还会自动解锁完整中文汉化、Powertools 精确上下文统计、多账号额度同步与远程切号能力。

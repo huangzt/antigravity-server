@@ -31,8 +31,10 @@ import (
 const (
 	ClientScriptPath   = "/__agy/powertools/client.js"
 	I18nScriptPath     = "/__agy/powertools/i18n.js"
+	ZhTWScriptPath     = "/__agy/powertools/zh-tw.js"
 	OverviewAPIPath    = "/__agy/api/powertools/overview"
 	ContextAPIPath     = "/__agy/api/powertools/context"
+	LocaleAPIPath      = "/__agy/api/powertools/locale"
 	RefreshQuotaPath   = "/__agy/api/powertools/refresh-quotas"
 	SwitchAccountPath  = "/__agy/api/powertools/switch-account"
 	nodeBridgeTimeout  = 45 * time.Second
@@ -53,6 +55,33 @@ var ClientScriptURL = ClientScriptPath + "?v=" + clientVersion
 
 var validAccountIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var validConvIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+var supportedPackLangs = map[string]bool{
+	"fr":    true,
+	"ja":    true,
+	"ko":    true,
+	"de":    true,
+	"es":    true,
+	"ru":    true,
+	"vi":    true,
+	"pt-BR": true,
+	"tr":    true,
+}
+
+var supportedAllLangs = map[string]bool{
+	"zh-CN": true,
+	"zh-TW": true,
+	"en":    true,
+	"fr":    true,
+	"ja":    true,
+	"ko":    true,
+	"de":    true,
+	"es":    true,
+	"ru":    true,
+	"vi":    true,
+	"pt-BR": true,
+	"tr":    true,
+}
 
 // QuotaBucket is one 5h or weekly remaining-quota bucket.
 type QuotaBucket struct {
@@ -104,15 +133,17 @@ type cachedContext struct {
 
 // Handler serves the powertools mobile UI assets and quota/account APIs.
 type Handler struct {
-	instance   *lsproc.Instance
-	pluginDir  string
-	dataDir    string
-	appDataDir string
-	trusted    []*net.IPNet
-	publicURL  string
-	opMu       sync.Mutex // serializes refresh/switch Node calls
-	ctxMu      sync.Mutex
-	ctxCache   map[string]cachedContext
+	instance    *lsproc.Instance
+	pluginDir   string
+	dataDir     string
+	appDataDir  string
+	trusted     []*net.IPNet
+	publicURL   string
+	opMu        sync.Mutex // serializes refresh/switch Node calls
+	ctxMu       sync.Mutex
+	ctxCache    map[string]cachedContext
+	localeMu    sync.Mutex
+	localeCache map[string][]byte
 }
 
 // NewHandler builds a powertools handler targeting instance and auto-discovering
@@ -129,11 +160,12 @@ func NewHandler(instance *lsproc.Instance) *Handler {
 	}
 	dataDir := filepath.Join(appDataDir, "plugin_data", "agy-powertools")
 	return &Handler{
-		instance:   instance,
-		pluginDir:  pluginDir,
-		dataDir:    dataDir,
-		appDataDir: appDataDir,
-		ctxCache:   make(map[string]cachedContext),
+		instance:    instance,
+		pluginDir:   pluginDir,
+		dataDir:     dataDir,
+		appDataDir:  appDataDir,
+		ctxCache:    make(map[string]cachedContext),
+		localeCache: make(map[string][]byte),
 	}
 }
 
@@ -148,8 +180,10 @@ func (h *Handler) WithSameOrigin(trusted []*net.IPNet, publicURL string) *Handle
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(ClientScriptPath, h.handleClientScript)
 	mux.HandleFunc(I18nScriptPath, h.handleI18nScript)
+	mux.HandleFunc(ZhTWScriptPath, h.handleZhTWScript)
 	mux.HandleFunc(OverviewAPIPath, h.handleOverview)
 	mux.HandleFunc(ContextAPIPath, h.handleContext)
+	mux.HandleFunc(LocaleAPIPath, h.handleLocalePack)
 	mux.HandleFunc(RefreshQuotaPath, h.handleRefreshQuotas)
 	mux.HandleFunc(SwitchAccountPath, h.handleSwitchAccount)
 }
@@ -219,6 +253,113 @@ func (h *Handler) handleI18nScript(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(data)
 	}
+}
+
+func (h *Handler) handleZhTWScript(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	data, err := os.ReadFile(filepath.Join(h.pluginDir, "lib", "zh-tw.mjs"))
+	if err != nil {
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, "/* agy-powertools zh-tw.mjs not installed */\n")
+		}
+		return
+	}
+	// Convert ESM `export function toZhTw` into a browser-safe IIFE exposing globalThis.__agyToZhTw.
+	body := strings.Replace(string(data), "export function toZhTw", "function toZhTw", 1)
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, "(() => {\n"+body+"\nif (typeof toZhTw === 'function') globalThis.__agyToZhTw = toZhTw;\n})();\n")
+	}
+}
+
+func (h *Handler) handleLocalePack(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	lang := strings.TrimSpace(r.URL.Query().Get("lang"))
+	if !supportedAllLangs[lang] {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Unsupported language"})
+		return
+	}
+	if !supportedPackLangs[lang] {
+		writeJSON(w, http.StatusOK, map[string]any{"lang": lang, "available": true, "pack": nil})
+		return
+	}
+
+	h.localeMu.Lock()
+	if cached, ok := h.localeCache[lang]; ok {
+		h.localeMu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(cached)
+		return
+	}
+	h.localeMu.Unlock()
+
+	if _, err := os.Stat(filepath.Join(h.pluginDir, "lib", "locales", "index.mjs")); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"lang": lang, "available": false, "pack": nil})
+		return
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"lang": lang, "available": false, "pack": nil})
+		return
+	}
+
+	raw, err := h.loadLocalePackJSON(r.Context(), lang)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"lang": lang, "available": false, "pack": nil})
+		return
+	}
+
+	h.localeMu.Lock()
+	if h.localeCache == nil {
+		h.localeCache = make(map[string][]byte)
+	}
+	h.localeCache[lang] = raw
+	h.localeMu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
+func (h *Handler) loadLocalePackJSON(ctx context.Context, lang string) ([]byte, error) {
+	cctx, cancel := context.WithTimeout(ctx, contextBridgeLimit)
+	defer cancel()
+
+	const script = `
+import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+
+const pluginDir = process.env.AGY_PT_PLUGIN_DIR;
+const lang = process.argv[1];
+const { getLocalePack } = await import(pathToFileURL(join(pluginDir, 'lib', 'locales', 'index.mjs')).href);
+const pack = getLocalePack(lang);
+console.log(JSON.stringify({ lang, available: Boolean(pack), pack: pack || null }));
+`
+	cmd := exec.CommandContext(cctx, "node", "--input-type=module", "-e", script, lang)
+	cmd.Env = append(os.Environ(), "AGY_PT_PLUGIN_DIR="+h.pluginDir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "{") {
+			return []byte(line), nil
+		}
+	}
+	return nil, errors.New("empty locale pack output")
 }
 
 func (h *Handler) handleOverview(w http.ResponseWriter, r *http.Request) {
