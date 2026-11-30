@@ -30,6 +30,7 @@ import (
 
 	"github.com/AFSlayer/antigravity-server/internal/auth"
 	"github.com/AFSlayer/antigravity-server/internal/patches"
+	"github.com/AFSlayer/antigravity-server/internal/powertools"
 	"github.com/AFSlayer/antigravity-server/internal/webpush"
 )
 
@@ -388,6 +389,7 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 			patched = injectAppConfigCSRFToken(patched, p.opts.TargetCSRFToken)
 		}
 		patched = injectWebPushClientScript(patched)
+		patched = injectPowertoolsClientScript(patched)
 	}
 	if target == patches.MainJS {
 		p.wsTransportMissing.Store(transportPatchMissing(report))
@@ -466,6 +468,26 @@ func injectWebPushClientScript(html []byte) []byte {
 		return html
 	}
 	tag := `<script id="agy-webpush-client" src="` + webpush.ClientScriptURL + `"></script>`
+	var out bytes.Buffer
+	out.Grow(len(html) + len(tag))
+	out.Write(html[:idx])
+	out.WriteString(tag)
+	out.Write(html[idx:])
+	return out.Bytes()
+}
+
+// injectPowertoolsClientScript inserts the lightweight mobile powertools script
+// (Chinese i18n, compact layout, quota pill, multi-account quota & switcher)
+// before </head>.
+func injectPowertoolsClientScript(html []byte) []byte {
+	if bytes.Contains(html, []byte(`id="agy-powertools-client"`)) {
+		return html
+	}
+	idx := bytes.Index(html, []byte("</head>"))
+	if idx < 0 {
+		return html
+	}
+	tag := `<script id="agy-powertools-client" src="` + powertools.ClientScriptURL + `"></script>`
 	var out bytes.Buffer
 	out.Grow(len(html) + len(tag))
 	out.Write(html[:idx])

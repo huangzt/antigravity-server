@@ -24,6 +24,7 @@ import (
 	"github.com/AFSlayer/antigravity-server/internal/lsproc"
 	"github.com/AFSlayer/antigravity-server/internal/netinfo"
 	"github.com/AFSlayer/antigravity-server/internal/patches"
+	"github.com/AFSlayer/antigravity-server/internal/powertools"
 	"github.com/AFSlayer/antigravity-server/internal/proxy"
 	"github.com/AFSlayer/antigravity-server/internal/rules"
 	"github.com/AFSlayer/antigravity-server/internal/signin"
@@ -447,6 +448,7 @@ func (r *runner) start(runCtx context.Context) error {
 	rulesMgr.Register(publicMux)
 
 	customplugins.New(r.cfg.Path("custom-plugins")).WithSameOrigin(trusted, r.cfg.PublicURL).WithWorkspace(effectiveWS).Register(publicMux)
+	powertools.NewHandler(instance).WithSameOrigin(trusted, r.cfg.PublicURL).Register(publicMux)
 
 	if vapid, verr := webpush.LoadOrCreateVAPID(r.cfg.Path("webpush-vapid.json")); verr != nil {
 		warn("could not initialize web push keys: %v", verr)

@@ -1,0 +1,578 @@
+// Package powertools brings lightweight Chinese localization, compact chat
+// layout, live 5h/weekly quota display, multi-account quota overview, and
+// safe account switching to the remote web UI by pairing language_server's
+// native quota RPCs with a locally installed agy-powertools plugin (when present).
+package powertools
+
+import (
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AFSlayer/antigravity-server/internal/auth"
+	"github.com/AFSlayer/antigravity-server/internal/config"
+	"github.com/AFSlayer/antigravity-server/internal/lsproc"
+)
+
+const (
+	ClientScriptPath   = "/__agy/powertools/client.js"
+	I18nScriptPath     = "/__agy/powertools/i18n.js"
+	OverviewAPIPath    = "/__agy/api/powertools/overview"
+	RefreshQuotaPath   = "/__agy/api/powertools/refresh-quotas"
+	SwitchAccountPath  = "/__agy/api/powertools/switch-account"
+	nodeBridgeTimeout  = 45 * time.Second
+)
+
+//go:embed files/client.js
+var clientScript string
+
+var clientVersion = func() string {
+	sum := sha256.Sum256([]byte(clientScript))
+	return hex.EncodeToString(sum[:6])
+}()
+
+// ClientScriptURL is the versioned script path injected into the web UI.
+var ClientScriptURL = ClientScriptPath + "?v=" + clientVersion
+
+var validAccountIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// QuotaBucket is one 5h or weekly remaining-quota bucket.
+type QuotaBucket struct {
+	BucketID          string   `json:"bucketId"`
+	Window            string   `json:"window"` // "5h" or "weekly"
+	RemainingFraction *float64 `json:"remainingFraction"`
+	ResetTimeMs       *int64   `json:"resetTimeMs,omitempty"`
+	Description       string   `json:"description,omitempty"`
+}
+
+// QuotaGroup is a model family quota group (e.g. Gemini Models, Claude and GPT models).
+type QuotaGroup struct {
+	DisplayName string        `json:"displayName"`
+	Buckets     []QuotaBucket `json:"buckets"`
+}
+
+// AccountView is the sanitized public summary of one account (never contains secrets/hashes).
+type AccountView struct {
+	ID            string       `json:"id"`
+	Email         string       `json:"email"`
+	Name          string       `json:"name,omitempty"`
+	Alias         string       `json:"alias,omitempty"`
+	TierName      string       `json:"tierName,omitempty"`
+	Active        bool         `json:"active"`
+	Disabled      bool         `json:"disabled,omitempty"`
+	HasCredential bool         `json:"hasCredential"`
+	Quarantined   bool         `json:"quarantined,omitempty"`
+	LastUsedAtMs  int64        `json:"lastUsedAtMs,omitempty"`
+	Groups        []QuotaGroup `json:"groups"`
+}
+
+// OverviewResponse is returned by GET /__agy/api/powertools/overview.
+type OverviewResponse struct {
+	CurrentEmail string        `json:"currentEmail,omitempty"`
+	CurrentName  string        `json:"currentName,omitempty"`
+	CurrentPlan  string        `json:"currentPlan,omitempty"`
+	LiveGroups   []QuotaGroup  `json:"liveGroups"`
+	Accounts     []AccountView `json:"accounts"`
+	CanSwitch    bool          `json:"canSwitch"`
+	HasI18n      bool          `json:"hasI18n"`
+	FetchedAtMs  int64         `json:"fetchedAtMs"`
+}
+
+// Handler serves the powertools mobile UI assets and quota/account APIs.
+type Handler struct {
+	instance  *lsproc.Instance
+	pluginDir string
+	dataDir   string
+	trusted   []*net.IPNet
+	publicURL string
+	opMu      sync.Mutex // serializes refresh/switch Node calls
+}
+
+// NewHandler builds a powertools handler targeting instance and auto-discovering
+// the local agy-powertools installation (if present).
+func NewHandler(instance *lsproc.Instance) *Handler {
+	geminiDir := config.GeminiDir()
+	pluginDir := strings.TrimSpace(os.Getenv("AGY_POWERTOOLS_DIR"))
+	if pluginDir == "" {
+		pluginDir = filepath.Join(geminiDir, "config", "plugins", "agy-powertools")
+	}
+	dataDir := filepath.Join(geminiDir, "antigravity", "plugin_data", "agy-powertools")
+	return &Handler{
+		instance:  instance,
+		pluginDir: pluginDir,
+		dataDir:   dataDir,
+	}
+}
+
+// WithSameOrigin configures same-origin verification for POST API routes.
+func (h *Handler) WithSameOrigin(trusted []*net.IPNet, publicURL string) *Handler {
+	h.trusted = trusted
+	h.publicURL = publicURL
+	return h
+}
+
+// Register mounts powertools routes on mux.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc(ClientScriptPath, h.handleClientScript)
+	mux.HandleFunc(I18nScriptPath, h.handleI18nScript)
+	mux.HandleFunc(OverviewAPIPath, h.handleOverview)
+	mux.HandleFunc(RefreshQuotaPath, h.handleRefreshQuotas)
+	mux.HandleFunc(SwitchAccountPath, h.handleSwitchAccount)
+}
+
+func (h *Handler) checkSameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if ok, _ := auth.CheckSameOrigin(r, h.trusted, h.publicURL); ok {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{"error": "请求来源校验未通过"})
+	return false
+}
+
+func (h *Handler) i18nFilePath() string {
+	return filepath.Join(h.pluginDir, "lib", "native-i18n.js")
+}
+
+func (h *Handler) hasI18n() bool {
+	st, err := os.Stat(h.i18nFilePath())
+	return err == nil && !st.IsDir()
+}
+
+func (h *Handler) canRunNodeBridge() bool {
+	if _, err := os.Stat(filepath.Join(h.pluginDir, "lib", "accounts.mjs")); err != nil {
+		return false
+	}
+	_, err := exec.LookPath("node")
+	return err == nil
+}
+
+func (h *Handler) handleClientScript(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, clientScript)
+	}
+}
+
+func (h *Handler) handleI18nScript(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	data, err := os.ReadFile(h.i18nFilePath())
+	if err != nil {
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, "/* agy-powertools native-i18n.js not installed */\n")
+		}
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(data)
+	}
+}
+
+func (h *Handler) handleOverview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	overview := h.buildOverview(r.Context())
+	writeJSON(w, http.StatusOK, overview)
+}
+
+func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
+	resp := OverviewResponse{
+		CanSwitch:   h.canRunNodeBridge(),
+		HasI18n:     h.hasI18n(),
+		FetchedAtMs: time.Now().UnixMilli(),
+	}
+
+	var wg sync.WaitGroup
+	var liveGroups []QuotaGroup
+	var curEmail, curName, curPlan string
+
+	if h.instance != nil {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			liveGroups = fetchLiveQuota(cctx, h.instance)
+		}()
+		go func() {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			curEmail, curName, curPlan = fetchLiveUserStatus(cctx, h.instance)
+		}()
+	}
+
+	accounts := h.readStoredAccounts()
+	wg.Wait()
+
+	resp.CurrentEmail = curEmail
+	resp.CurrentName = curName
+	resp.CurrentPlan = curPlan
+	resp.LiveGroups = liveGroups
+
+	// Overlay real-time quota onto the active account in the list.
+	matchedActive := false
+	for i := range accounts {
+		isActive := accounts[i].Active
+		if curEmail != "" && strings.EqualFold(accounts[i].Email, curEmail) {
+			isActive = true
+		} else if curEmail != "" {
+			isActive = false
+		}
+		accounts[i].Active = isActive
+		if isActive {
+			matchedActive = true
+			if len(liveGroups) > 0 {
+				accounts[i].Groups = liveGroups
+			}
+			if accounts[i].TierName == "" && curPlan != "" {
+				accounts[i].TierName = curPlan
+			}
+		}
+	}
+	if !matchedActive && curEmail != "" && len(liveGroups) > 0 {
+		accounts = append([]AccountView{{
+			ID:            "current",
+			Email:         curEmail,
+			Name:          curName,
+			TierName:      curPlan,
+			Active:        true,
+			HasCredential: true,
+			Groups:        liveGroups,
+		}}, accounts...)
+	}
+	resp.Accounts = accounts
+	return resp
+}
+
+func fetchLiveQuota(ctx context.Context, inst *lsproc.Instance) []QuotaGroup {
+	raw, err := inst.Call(ctx, "RetrieveUserQuotaSummary", nil)
+	if err != nil {
+		return nil
+	}
+	var parsed struct {
+		Response struct {
+			Groups []struct {
+				DisplayName string `json:"displayName"`
+				Buckets     []struct {
+					BucketID          string   `json:"bucketId"`
+					Window            string   `json:"window"`
+					RemainingFraction *float64 `json:"remainingFraction"`
+					ResetTime         string   `json:"resetTime"`
+					Description       string   `json:"description"`
+				} `json:"buckets"`
+			} `json:"groups"`
+		} `json:"response"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil
+	}
+	out := make([]QuotaGroup, 0, len(parsed.Response.Groups))
+	for _, g := range parsed.Response.Groups {
+		if g.DisplayName == "" {
+			continue
+		}
+		buckets := make([]QuotaBucket, 0, len(g.Buckets))
+		for _, b := range g.Buckets {
+			win := b.Window
+			if win == "" {
+				if strings.Contains(strings.ToLower(b.BucketID), "weekly") {
+					win = "weekly"
+				} else {
+					win = "5h"
+				}
+			}
+			var resetMs *int64
+			if b.ResetTime != "" {
+				if t, err := time.Parse(time.RFC3339, b.ResetTime); err == nil {
+					ms := t.UnixMilli()
+					resetMs = &ms
+				}
+			}
+			buckets = append(buckets, QuotaBucket{
+				BucketID:          b.BucketID,
+				Window:            win,
+				RemainingFraction: b.RemainingFraction,
+				ResetTimeMs:       resetMs,
+				Description:       b.Description,
+			})
+		}
+		out = append(out, QuotaGroup{DisplayName: g.DisplayName, Buckets: buckets})
+	}
+	return out
+}
+
+func fetchLiveUserStatus(ctx context.Context, inst *lsproc.Instance) (email, name, plan string) {
+	raw, err := inst.Call(ctx, "GetUserStatus", nil)
+	if err != nil {
+		return "", "", ""
+	}
+	var parsed struct {
+		UserStatus struct {
+			Email      string `json:"email"`
+			Name       string `json:"name"`
+			PlanStatus struct {
+				PlanInfo struct {
+					PlanName string `json:"planName"`
+				} `json:"planInfo"`
+			} `json:"planStatus"`
+			UserTier struct {
+				Name string `json:"name"`
+			} `json:"userTier"`
+		} `json:"userStatus"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return "", "", ""
+	}
+	plan = parsed.UserStatus.UserTier.Name
+	if plan == "" {
+		plan = parsed.UserStatus.PlanStatus.PlanInfo.PlanName
+	}
+	return parsed.UserStatus.Email, parsed.UserStatus.Name, plan
+}
+
+func (h *Handler) readStoredAccounts() []AccountView {
+	data, err := os.ReadFile(filepath.Join(h.dataDir, "accounts.json"))
+	if err != nil {
+		return nil
+	}
+	var raw struct {
+		ActiveID string `json:"activeId"`
+		Accounts []struct {
+			ID            string `json:"id"`
+			Email         string `json:"email"`
+			Name          string `json:"name"`
+			Alias         string `json:"alias"`
+			Source        string `json:"source"`
+			Disabled      bool   `json:"disabled"`
+			HasCredential bool   `json:"hasCredential"`
+			Quarantined   bool   `json:"quarantined"`
+			LastUsedAtMs  int64  `json:"lastUsedAtMs"`
+			Tier          *struct {
+				Name string `json:"name"`
+			} `json:"tier"`
+			Groups []QuotaGroup `json:"groups"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil
+	}
+	out := make([]AccountView, 0, len(raw.Accounts))
+	for _, a := range raw.Accounts {
+		if a.Source == "preview" || strings.HasPrefix(a.ID, "preview-") || a.Email == "" {
+			continue
+		}
+		tierName := ""
+		if a.Tier != nil {
+			tierName = a.Tier.Name
+		}
+		out = append(out, AccountView{
+			ID:            a.ID,
+			Email:         a.Email,
+			Name:          a.Name,
+			Alias:         a.Alias,
+			TierName:      tierName,
+			Active:        a.ID == raw.ActiveID,
+			Disabled:      a.Disabled,
+			HasCredential: a.HasCredential,
+			Quarantined:   a.Quarantined,
+			LastUsedAtMs:  a.LastUsedAtMs,
+			Groups:        a.Groups,
+		})
+	}
+	return out
+}
+
+func (h *Handler) handleRefreshQuotas(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	if !h.canRunNodeBridge() {
+		// Fall back cleanly to live current-account quota only.
+		writeJSON(w, http.StatusOK, h.buildOverview(r.Context()))
+		return
+	}
+
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+
+	if _, err := h.runPowertoolsBridge(r.Context(), "refresh", ""); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.buildOverview(r.Context()))
+}
+
+func (h *Handler) handleSwitchAccount(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	if !h.canRunNodeBridge() {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "当前主机未检测到 agy-powertools 账号管理插件"})
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求无效"})
+		return
+	}
+	var req struct {
+		AccountID string `json:"accountId"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || !validAccountIDRe.MatchString(req.AccountID) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "账号参数无效"})
+		return
+	}
+
+	// Verify accountId exists in stored accounts before invoking Node.
+	found := false
+	for _, a := range h.readStoredAccounts() {
+		if a.ID == req.AccountID {
+			found = true
+			if a.Disabled {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "该账号已禁用，无法切换"})
+				return
+			}
+			if a.Quarantined || !a.HasCredential {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "该账号暂无有效本地凭证，请先在桌面端重新登录"})
+				return
+			}
+			break
+		}
+	}
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "未找到该账号"})
+		return
+	}
+
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+
+	res, err := h.runPowertoolsBridge(r.Context(), "switch", req.AccountID)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) runPowertoolsBridge(ctx context.Context, action, accountID string) (map[string]any, error) {
+	cctx, cancel := context.WithTimeout(ctx, nodeBridgeTimeout)
+	defer cancel()
+
+	// Runs against the user's installed agy-powertools ESM modules without
+	// exposing any secrets; all paths and arguments are passed via env/argv.
+	const script = `
+import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+
+const pluginDir = process.env.AGY_PT_PLUGIN_DIR;
+const dataDir = process.env.AGY_PT_DATA_DIR;
+const home = process.env.HOME || '';
+const action = process.argv[1];
+const accountId = process.argv[2] || '';
+
+const accountsMod = await import(pathToFileURL(join(pluginDir, 'lib', 'accounts.mjs')).href);
+const launcherMod = await import(pathToFileURL(join(pluginDir, 'lib', 'launcher.mjs')).href);
+
+const relaunch = async (opts = {}) => {
+  const scheduled = launcherMod.scheduleRelaunchWithDebugPort({ dataDir, home, ...opts });
+  return await launcherMod.verifyRelaunchStarted(scheduled, { dataDir });
+};
+
+const store = accountsMod.createAccountsStore(dataDir, { relaunch });
+
+if (action === 'refresh') {
+  const r = await store.refreshLocalQuotas({});
+  console.log(JSON.stringify({ ok: true, refreshed: r?.refreshed ?? true }));
+} else if (action === 'switch') {
+  const r = await store.switchAccount(accountId, { auto: false, triggerRelaunch: true });
+  console.log(JSON.stringify({
+    ok: r?.ok !== false,
+    unchanged: Boolean(r?.unchanged),
+    relaunching: Boolean(r?.relaunch?.scheduled && !r?.relaunch?.manualRestartRequired),
+    manualRestartRequired: Boolean(r?.relaunch?.manualRestartRequired),
+    message: r?.unchanged ? '当前已是该账号' : '已切换账号，桌面端正在重启并自动重连'
+  }));
+} else {
+  throw new Error('unsupported action');
+}
+`
+	cmd := exec.CommandContext(cctx, "node", "--input-type=module", "-e", script, action, accountID)
+	cmd.Env = append(os.Environ(),
+		"AGY_PT_PLUGIN_DIR="+h.pluginDir,
+		"AGY_PT_DATA_DIR="+h.dataDir,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		// Keep error readable for end users.
+		lines := strings.Split(msg, "\n")
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "Error:") {
+				return nil, errors.New(strings.TrimSpace(strings.TrimPrefix(line, "Error:")))
+			}
+		}
+		return nil, fmt.Errorf("操作失败：%s", lines[len(lines)-1])
+	}
+
+	// Parse last JSON line from stdout.
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "{") {
+			var parsed map[string]any
+			if jerr := json.Unmarshal([]byte(line), &parsed); jerr == nil {
+				return parsed, nil
+			}
+		}
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
