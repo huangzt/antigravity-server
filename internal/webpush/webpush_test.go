@@ -246,50 +246,35 @@ func TestStoreValidationAndHandlerFlow(t *testing.T) {
 	}
 }
 
-func TestWatcherNotifiesApprovalAndCompletion(t *testing.T) {
-	var stateMu sync.Mutex
-	notFullyIdle := false
-	curStatus := "CASCADE_RUN_STATUS_IDLE"
-	curStepCount := 1
-	termReason := ""
-	var waitingSteps []map[string]any
+func writeConnectFrame(w http.ResponseWriter, flusher http.Flusher, flags byte, payload any) {
+	data, _ := json.Marshal(payload)
+	var hdr [5]byte
+	hdr[0] = flags
+	binary.BigEndian.PutUint32(hdr[1:5], uint32(len(data)))
+	_, _ = w.Write(hdr[:])
+	_, _ = w.Write(data)
+	flusher.Flush()
+}
 
+func TestWatcherStreamFiltersSubagentsAndCLISources(t *testing.T) {
+	frameCh := make(chan summaryStreamFrame, 10)
 	lsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		stateMu.Lock()
-		nfi, st, sc, reason := notFullyIdle, curStatus, curStepCount, termReason
-		ws := append([]map[string]any(nil), waitingSteps...)
-		stateMu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/GetAllCascadeTrajectories"):
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"trajectorySummaries": map[string]any{
-					"conv-main": map[string]any{
-						"trajectoryId":                    "traj-main",
-						"status":                          st,
-						"notFullyIdle":                    nfi,
-						"summary":                         "修复登录态刷新",
-						"stepCount":                       sc,
-						"latestExecutorTerminationReason": reason,
-						"waitingSteps":                    ws,
-					},
-					"conv-sub": map[string]any{
-						"trajectoryId": "traj-sub",
-						"status":       st,
-						"notFullyIdle": nfi,
-						"summary":      "子代理任务",
-						"stepCount":    sc,
-						"trajectoryMetadata": map[string]any{
-							"parentConversationId": "conv-main",
-						},
-					},
-				},
-			})
-		default:
+		if !strings.HasSuffix(r.URL.Path, "/JetboxSubscribeToSummaries") {
 			http.NotFound(w, r)
+			return
 		}
+		w.Header().Set("Content-Type", "application/connect+json")
+		w.WriteHeader(http.StatusOK)
+		flusher := w.(http.Flusher)
+		for f := range frameCh {
+			writeConnectFrame(w, flusher, 0x00, f)
+		}
+		writeConnectFrame(w, flusher, 0x02, map[string]any{})
 	}))
-	t.Cleanup(lsSrv.Close)
+	t.Cleanup(func() {
+		close(frameCh)
+		lsSrv.Close()
+	})
 
 	dir := t.TempDir()
 	vapid, _ := LoadOrCreateVAPID(filepath.Join(dir, "vapid.json"))
@@ -313,95 +298,154 @@ func TestWatcherNotifiesApprovalAndCompletion(t *testing.T) {
 	}
 
 	port := lsSrv.Listener.Addr().(*net.TCPAddr).Port
-	w := NewWatcher(&lsproc.Instance{Port: port, CSRFToken: "tok"}, sender, time.Hour)
+	w := NewWatcher(&lsproc.Instance{Port: port, CSRFToken: "tok"}, sender, 20*time.Millisecond)
 
-	ctx := context.Background()
-	// 1. Cold-start seed -> no notification
-	w.pollOnce(ctx)
-	select {
-	case n := <-noteCh:
-		t.Fatalf("unexpected notification on cold start: %+v", n)
-	default:
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = w.consumeSummaryStream(ctx) }()
 
-	// 2. Running + official waitingSteps (runCommand) -> exact official wording + /c/conv-main URL
-	stateMu.Lock()
-	notFullyIdle = true
-	curStatus = "CASCADE_RUN_STATUS_RUNNING"
-	curStepCount = 2
-	waitingSteps = []map[string]any{
-		{
-			"stepIndex": 2,
-			"step": map[string]any{
-				"type":   "CORTEX_STEP_TYPE_RUN_COMMAND",
-				"status": "CORTEX_STEP_STATUS_WAITING",
-				"runCommand": map[string]any{
-					"commandLine": "rm -rf dist",
-				},
+	// 1. Cold-start snapshot -> no notification
+	frameCh <- summaryStreamFrame{
+		Updates: map[string]trajectorySummary{
+			"conv-main": {
+				TrajectoryID: "traj-main",
+				Status:       "CASCADE_RUN_STATUS_IDLE",
+				Summary:      "修复登录态刷新",
 			},
 		},
 	}
-	stateMu.Unlock()
-	w.pollOnce(ctx)
-
 	select {
 	case n := <-noteCh:
-		if n.Title != "Requesting your permission in Terminal:" || n.Body != "Command: rm -rf dist" {
+		t.Fatalf("unexpected notification on cold start: %+v", n)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 2. Parent starts running, spawns subagent, parent pauses to IDLE while notFullyIdle stays true,
+	//    and subagent completes + CLI task completes -> ZERO completion notifications!
+	subSummaryRunning := trajectorySummary{
+		TrajectoryID: "traj-sub",
+		Status:       "CASCADE_RUN_STATUS_RUNNING",
+		NotFullyIdle: true,
+	}
+	subSummaryRunning.TrajectoryMetadata.ParentConversationID = "conv-main"
+	subSummaryRunning.TrajectoryMetadata.RootConversationID = "conv-main"
+	subSummaryRunning.TrajectoryMetadata.NestingDepth = 1
+	subSummaryRunning.TrajectoryMetadata.SubagentSpec = json.RawMessage(`{"role":"research"}`)
+
+	subSummaryDone := subSummaryRunning
+	subSummaryDone.Status = "CASCADE_RUN_STATUS_IDLE"
+	subSummaryDone.NotFullyIdle = false
+
+	cliRunning := trajectorySummary{
+		TrajectoryID: "traj-cli",
+		Source:       "CORTEX_TRAJECTORY_SOURCE_CLI",
+		Status:       "CASCADE_RUN_STATUS_RUNNING",
+		NotFullyIdle: true,
+		Summary:      "CLI background task",
+	}
+	cliDone := cliRunning
+	cliDone.Status = "CASCADE_RUN_STATUS_IDLE"
+	cliDone.NotFullyIdle = false
+
+	frameCh <- summaryStreamFrame{
+		Updates: map[string]trajectorySummary{
+			"conv-main": {
+				TrajectoryID:      "traj-main",
+				Status:            "CASCADE_RUN_STATUS_IDLE", // paused waiting on subagent!
+				NotFullyIdle:      true,                      // still active overall!
+				HasActiveChildren: true,
+				Summary:           "修复登录态刷新",
+			},
+			"conv-sub": subSummaryRunning,
+			"conv-cli": cliRunning,
+		},
+	}
+	frameCh <- summaryStreamFrame{
+		Updates: map[string]trajectorySummary{
+			"conv-sub": subSummaryDone,
+			"conv-cli": cliDone,
+		},
+	}
+	select {
+	case n := <-noteCh:
+		t.Fatalf("subagent/CLI completion or paused parent should NOT notify, got %+v", n)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	// 3. Waiting approval step arrives -> exact official wording + /c/conv-main URL
+	cmdStep := trajectoryStep{
+		Type:   "CORTEX_STEP_TYPE_RUN_COMMAND",
+		Status: "CORTEX_STEP_STATUS_WAITING",
+		RunCommand: &struct {
+			CommandLine string `json:"commandLine"`
+		}{CommandLine: "rm -rf dist"},
+	}
+	frameCh <- summaryStreamFrame{
+		Updates: map[string]trajectorySummary{
+			"conv-main": {
+				TrajectoryID: "traj-main",
+				Status:       "CASCADE_RUN_STATUS_RUNNING",
+				NotFullyIdle: true,
+				Summary:      "修复登录态刷新",
+				WaitingSteps: []waitingStep{{StepIndex: 2, Step: cmdStep}},
+			},
+		},
+	}
+	select {
+	case n := <-noteCh:
+		if n.Title != "Requesting your permission in Terminal:" || n.Body != "Command: rm -rf dist" || n.URL != "/c/conv-main" {
 			t.Fatalf("unexpected approval notification: %+v", n)
-		}
-		if n.URL != "/c/conv-main" || n.CascadeID != "conv-main" {
-			t.Fatalf("expected /c/conv-main deep link, got %+v", n)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for approval notification")
 	}
 
-	// Polling again at same stepIndex should NOT duplicate
-	w.pollOnce(ctx)
-	select {
-	case n := <-noteCh:
-		t.Fatalf("unexpected duplicate notification: %+v", n)
-	case <-time.After(50 * time.Millisecond):
+	// 4. Parent truly finishes (notFullyIdle -> false) -> ONE clean completion notification
+	frameCh <- summaryStreamFrame{
+		Updates: map[string]trajectorySummary{
+			"conv-main": {
+				TrajectoryID: "traj-main",
+				Status:       "CASCADE_RUN_STATUS_IDLE",
+				NotFullyIdle: false,
+				Summary:      "修复登录态刷新",
+				StepCount:    5,
+			},
+		},
 	}
-
-	// 3. Running -> Idle with USER_CANCELED -> suppressed (matching official Gab)
-	stateMu.Lock()
-	notFullyIdle = false
-	curStatus = "CASCADE_RUN_STATUS_IDLE"
-	termReason = "EXECUTOR_TERMINATION_REASON_USER_CANCELED"
-	waitingSteps = nil
-	stateMu.Unlock()
-	w.pollOnce(ctx)
 	select {
 	case n := <-noteCh:
-		t.Fatalf("expected USER_CANCELED to suppress completion notification, got %+v", n)
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	// 4. Running -> normal Idle -> official "Antigravity" / "Agent finished: ..." + /c/conv-main URL (subagent suppressed)
-	stateMu.Lock()
-	notFullyIdle = true
-	curStatus = "CASCADE_RUN_STATUS_RUNNING"
-	termReason = ""
-	stateMu.Unlock()
-	w.pollOnce(ctx)
-
-	stateMu.Lock()
-	notFullyIdle = false
-	curStatus = "CASCADE_RUN_STATUS_IDLE"
-	curStepCount = 5
-	stateMu.Unlock()
-	w.pollOnce(ctx)
-
-	select {
-	case n := <-noteCh:
-		if n.Title != "Antigravity" || n.Body != "Agent finished: 修复登录态刷新" {
+		if n.Title != "Antigravity" || n.Body != "Agent finished: 修复登录态刷新" || n.URL != "/c/conv-main" {
 			t.Fatalf("unexpected completion notification: %+v", n)
-		}
-		if n.URL != "/c/conv-main" || n.CascadeID != "conv-main" {
-			t.Fatalf("expected /c/conv-main deep link, got %+v", n)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for completion notification")
+	}
+
+	// 5. USER_CANCELED suppressed
+	frameCh <- summaryStreamFrame{
+		Updates: map[string]trajectorySummary{
+			"conv-main": {
+				TrajectoryID: "traj-main",
+				Status:       "CASCADE_RUN_STATUS_RUNNING",
+				NotFullyIdle: true,
+				Summary:      "修复登录态刷新",
+			},
+		},
+	}
+	frameCh <- summaryStreamFrame{
+		Updates: map[string]trajectorySummary{
+			"conv-main": {
+				TrajectoryID:                    "traj-main",
+				Status:                          "CASCADE_RUN_STATUS_IDLE",
+				NotFullyIdle:                    false,
+				LatestExecutorTerminationReason: "EXECUTOR_TERMINATION_REASON_USER_CANCELED",
+				Summary:                         "修复登录态刷新",
+			},
+		},
+	}
+	select {
+	case n := <-noteCh:
+		t.Fatalf("USER_CANCELED should not notify, got %+v", n)
+	case <-time.After(80 * time.Millisecond):
 	}
 }

@@ -1,10 +1,14 @@
 package webpush
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -104,84 +108,142 @@ func (s *Sender) SendToEndpoint(ctx context.Context, endpoint string, note Notif
 	return err
 }
 
-// Watcher polls the connected language_server for conversation state
-// transitions aligned with Antigravity's official OS notification logic
-// (waitingSteps action prompts + notFullyIdle completion transitions) and
-// broadcasts Web Push notifications when at least one device is subscribed.
+const maxStreamFrameBytes = 32 << 20
+
+// Watcher subscribes to the language_server's real-time
+// JetboxSubscribeToSummaries Connect-JSON stream and mirrors Antigravity's
+// official notification state machine (Ho/Do/Cab/Dab/Gab):
+//   - Only top-level, visible user conversations emit completion notifications,
+//     and ONLY when notFullyIdle transitions from true -> false (so subagent
+//     rounds never cause false "finished" pushes).
+//   - Subagent/CLI/internal/USER_CANCELED completions are suppressed.
+//   - Active waitingSteps (terminal command, URL, question, permission) emit
+//     deduplicated action notifications deep-linked to /c/<cascadeId>.
 type Watcher struct {
 	instance     *lsproc.Instance
 	sender       *Sender
 	pollInterval time.Duration
+	streamClient *http.Client
 
 	seeded          bool
 	active          map[string]bool
-	lastStepChecked map[string]int
 	notifiedWaiting map[string]time.Time
 }
 
-// NewWatcher creates a conversation event watcher.
+// NewWatcher creates a real-time conversation event watcher.
 func NewWatcher(instance *lsproc.Instance, sender *Sender, pollInterval time.Duration) *Watcher {
 	if pollInterval <= 0 {
 		pollInterval = 3 * time.Second
 	}
 	return &Watcher{
-		instance:        instance,
-		sender:          sender,
-		pollInterval:    pollInterval,
+		instance:     instance,
+		sender:       sender,
+		pollInterval: pollInterval,
+		streamClient: &http.Client{
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			},
+		},
 		active:          make(map[string]bool),
-		lastStepChecked: make(map[string]int),
 		notifiedWaiting: make(map[string]time.Time),
 	}
 }
 
-// Run polls until ctx is cancelled. When no devices are subscribed, it idles
-// without calling the language server.
+// Run maintains the JetboxSubscribeToSummaries stream while at least one device
+// is subscribed, reconnecting with backoff if the stream drops.
 func (w *Watcher) Run(ctx context.Context) {
 	if w.instance == nil || w.sender == nil {
 		return
 	}
-	ticker := time.NewTicker(w.pollInterval)
-	defer ticker.Stop()
 
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if w.sender.store.Count() == 0 {
+			w.resetState()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(w.pollInterval):
+			}
+			continue
+		}
+
+		// Run stream until disconnected or subscriptions drop to zero.
+		streamCtx, cancelStream := context.WithCancel(ctx)
+		go func() {
+			t := time.NewTicker(w.pollInterval)
+			defer t.Stop()
+			for {
+				select {
+				case <-streamCtx.Done():
+					return
+				case <-t.C:
+					if w.sender.store.Count() == 0 {
+						cancelStream()
+						return
+					}
+				}
+			}
+		}()
+
+		err := w.consumeSummaryStream(streamCtx)
+		cancelStream()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil && w.sender.store.Count() > 0 {
+			log.Printf("[webpush] summary stream disconnected (%v), reconnecting…", err)
+		}
+		w.resetState()
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			if w.sender.store.Count() == 0 {
-				w.seeded = false
-				continue
-			}
-			w.pollOnce(ctx)
+		case <-time.After(w.pollInterval):
 		}
 	}
 }
 
-type trajectoriesResp struct {
-	TrajectorySummaries map[string]trajectorySummary `json:"trajectorySummaries"`
+func (w *Watcher) resetState() {
+	w.seeded = false
+	clear(w.active)
+}
+
+type summaryStreamFrame struct {
+	Updates map[string]trajectorySummary `json:"updates"`
+	Deletes []string                     `json:"deletes"`
 }
 
 type trajectorySummary struct {
 	TrajectoryID                    string        `json:"trajectoryId"`
 	Status                          string        `json:"status"`
+	Source                          string        `json:"source"`
+	TrajectoryType                  string        `json:"trajectoryType"`
 	Summary                         string        `json:"summary"`
 	StepCount                       int           `json:"stepCount"`
-	NotFullyIdle                    *bool         `json:"notFullyIdle"`
+	NotFullyIdle                    bool          `json:"notFullyIdle"`
 	HasActiveChildren               bool          `json:"hasActiveChildren"`
 	LatestExecutorTerminationReason string        `json:"latestExecutorTerminationReason"`
 	WaitingSteps                    []waitingStep `json:"waitingSteps"`
-	TrajectoryMetadata              struct {
-		ParentConversationID string `json:"parentConversationId"`
+	Annotations                     struct {
+		Title string `json:"title"`
+	} `json:"annotations"`
+	TrajectoryMetadata struct {
+		ParentConversationID string          `json:"parentConversationId"`
+		RootConversationID   string          `json:"rootConversationId"`
+		NestingDepth         int             `json:"nestingDepth"`
+		IsBattleModeFork     bool            `json:"isBattleModeFork"`
+		SubagentSpec         json.RawMessage `json:"subagentSpec"`
+		SourceMetadata       *struct {
+			HideFromConversationList bool `json:"hideFromConversationList"`
+		} `json:"sourceMetadata"`
 	} `json:"trajectoryMetadata"`
 }
 
 type waitingStep struct {
 	StepIndex int            `json:"stepIndex"`
 	Step      trajectoryStep `json:"step"`
-}
-
-type trajectoryStepsResp struct {
-	Steps []trajectoryStep `json:"steps"`
 }
 
 type trajectoryStep struct {
@@ -215,37 +277,123 @@ type trajectoryStep struct {
 	} `json:"requestedInteraction"`
 }
 
-func summaryIsActive(s trajectorySummary) bool {
-	if s.NotFullyIdle != nil {
-		return *s.NotFullyIdle
+func (w *Watcher) consumeSummaryStream(ctx context.Context) error {
+	// Connect server-streaming envelope: 1 byte flags (0) + 4 bytes length BE + "{}"
+	payload := []byte("{}")
+	var reqBody bytes.Buffer
+	reqBody.WriteByte(0x00)
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(payload)))
+	reqBody.Write(lenBuf[:])
+	reqBody.Write(payload)
+
+	endpoint := fmt.Sprintf("%s/exa.language_server_pb.LanguageServerService/JetboxSubscribeToSummaries", w.instance.BaseURL())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &reqBody)
+	if err != nil {
+		return err
 	}
-	return s.Status == "CASCADE_RUN_STATUS_RUNNING" || s.Status == "CASCADE_RUN_STATUS_BUSY"
+	req.Header.Set("Content-Type", "application/connect+json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	if w.instance.CSRFToken != "" {
+		req.Header.Set(lsproc.CSRFHeader, w.instance.CSRFToken)
+	}
+
+	resp, err := w.streamClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("JetboxSubscribeToSummaries returned %s", resp.Status)
+	}
+
+	var hdr [5]byte
+	for {
+		if _, err := io.ReadFull(resp.Body, hdr[:]); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		flags := hdr[0]
+		frameLen := binary.BigEndian.Uint32(hdr[1:5])
+		if frameLen > maxStreamFrameBytes {
+			return fmt.Errorf("stream frame too large (%d bytes)", frameLen)
+		}
+		buf := make([]byte, frameLen)
+		if _, err := io.ReadFull(resp.Body, buf); err != nil {
+			return err
+		}
+		// Bit 1 (0x02) marks the Connect end-of-stream trailer frame.
+		if flags&0x02 != 0 {
+			return nil
+		}
+		var frame summaryStreamFrame
+		if err := json.Unmarshal(buf, &frame); err != nil {
+			continue
+		}
+		w.processFrame(ctx, &frame)
+	}
+}
+
+// isNotifiableSource mirrors official Ho(source): only interactive Antigravity
+// UI conversations notify; CLI/internal/eval trajectories are ignored.
+func isNotifiableSource(source string) bool {
+	switch source {
+	case "", "CORTEX_TRAJECTORY_SOURCE_UNSPECIFIED", "CORTEX_TRAJECTORY_SOURCE_JETBOX", "CORTEX_TRAJECTORY_SOURCE_CIDER":
+		return true
+	default:
+		return false
+	}
+}
+
+// isHiddenConversation mirrors official Do(summary).
+func isHiddenConversation(s trajectorySummary) bool {
+	return s.TrajectoryMetadata.SourceMetadata != nil && s.TrajectoryMetadata.SourceMetadata.HideFromConversationList
+}
+
+// isSubagentOrInternal reports whether summary belongs to a child subagent,
+// battle-mode fork, side question (/btw), or commit-message helper rather than
+// a top-level user conversation.
+func isSubagentOrInternal(id string, s trajectorySummary) bool {
+	tm := s.TrajectoryMetadata
+	if strings.TrimSpace(tm.ParentConversationID) != "" {
+		return true
+	}
+	if tm.NestingDepth > 0 || tm.IsBattleModeFork {
+		return true
+	}
+	if len(tm.SubagentSpec) > 0 && string(tm.SubagentSpec) != "null" && string(tm.SubagentSpec) != "{}" {
+		return true
+	}
+	if root := strings.TrimSpace(tm.RootConversationID); root != "" && root != id {
+		return true
+	}
+	if s.TrajectoryType != "" && s.TrajectoryType != "CORTEX_TRAJECTORY_TYPE_CASCADE" {
+		return true
+	}
+	return false
 }
 
 func summaryMayHaveWaiting(s trajectorySummary) bool {
 	return s.Status == "CASCADE_RUN_STATUS_RUNNING" ||
 		s.Status == "CASCADE_RUN_STATUS_BUSY" ||
-		s.HasActiveChildren ||
-		(s.NotFullyIdle != nil && *s.NotFullyIdle)
+		s.HasActiveChildren
 }
 
-func (w *Watcher) pollOnce(ctx context.Context) {
-	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	raw, err := w.instance.Call(callCtx, "GetAllCascadeTrajectories", nil)
-	cancel()
-	if err != nil {
+func (w *Watcher) processFrame(ctx context.Context, frame *summaryStreamFrame) {
+	if frame == nil {
 		return
 	}
-
-	var parsed trajectoriesResp
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return
-	}
-
 	now := time.Now()
+
+	// Initial snapshot frame: seed active & existing waiting steps without firing notifications.
 	if !w.seeded {
-		for id, s := range parsed.TrajectorySummaries {
-			if summaryIsActive(s) {
+		for id, s := range frame.Updates {
+			if !isNotifiableSource(s.Source) || isHiddenConversation(s) {
+				continue
+			}
+			if !isSubagentOrInternal(id, s) && s.NotFullyIdle {
 				w.active[id] = true
 			}
 			trajID := s.TrajectoryID
@@ -267,131 +415,92 @@ func (w *Watcher) pollOnce(ctx context.Context) {
 		}
 	}
 
-	// Drop deleted conversations from active tracking (matching official Dab).
-	for id := range w.active {
-		if _, exists := parsed.TrajectorySummaries[id]; !exists {
-			delete(w.active, id)
-			delete(w.lastStepChecked, id)
-		}
+	for _, id := range frame.Deletes {
+		delete(w.active, id)
 	}
 
-	for id, s := range parsed.TrajectorySummaries {
-		isSubagent := strings.TrimSpace(s.TrajectoryMetadata.ParentConversationID) != ""
-		isActive := summaryIsActive(s)
-
-		// 1. Completion transition (official Dab/n): active -> idle, non-subagent, not USER_CANCELED.
-		if isActive {
-			w.active[id] = true
-		} else if w.active[id] {
+	for id, s := range frame.Updates {
+		if !isNotifiableSource(s.Source) {
 			delete(w.active, id)
-			delete(w.lastStepChecked, id)
-			if !isSubagent && !isUserCanceled(s.LatestExecutorTerminationReason) {
-				title := compactTitle(s.Summary)
-				body := "Agent finished"
-				if title != "" {
-					body = "Agent finished: " + title
-				}
-				if s.Status == "CASCADE_RUN_STATUS_FAILED" || s.Status == "CASCADE_RUN_STATUS_ERROR" {
-					body = "Agent failed"
-					if title != "" {
-						body = "Agent failed: " + title
+			continue
+		}
+		hidden := isHiddenConversation(s)
+		subagent := isSubagentOrInternal(id, s)
+
+		// 1. Completion transition (official Dab/n):
+		// Strictly top-level, visible user conversations only; uses notFullyIdle
+		// so subagent activity never triggers spurious completions.
+		if !hidden && !subagent {
+			if s.NotFullyIdle {
+				w.active[id] = true
+			} else if w.active[id] {
+				delete(w.active, id)
+				if !isUserCanceled(s.LatestExecutorTerminationReason) {
+					title := compactTitle(s.Annotations.Title)
+					if title == "" {
+						title = compactTitle(s.Summary)
 					}
+					body := "Agent finished"
+					if title != "" {
+						body = "Agent finished: " + title
+					}
+					if s.Status == "CASCADE_RUN_STATUS_FAILED" || s.Status == "CASCADE_RUN_STATUS_ERROR" {
+						body = "Agent failed"
+						if title != "" {
+							body = "Agent failed: " + title
+						}
+					}
+					w.notifyAsync(ctx, Notification{
+						Title:     "Antigravity",
+						Body:      body,
+						URL:       conversationURL(id),
+						CascadeID: id,
+						Tag:       fmt.Sprintf("agent-finished-%s-%d", id, s.StepCount),
+					})
 				}
-				w.notifyAsync(ctx, Notification{
-					Title:     "Antigravity",
-					Body:      body,
-					URL:       conversationURL(id),
-					CascadeID: id,
-					Tag:       fmt.Sprintf("agent-finished-%s-%d", id, s.StepCount),
-				})
 			}
+		} else {
+			delete(w.active, id)
 		}
 
-		// 2. Waiting / permission prompts (official Cab/m): check both top-level and subagents.
-		if !summaryMayHaveWaiting(s) {
+		// 2. Waiting / permission prompts (official Cab/m):
+		// Fires for top-level conversations or subagents requesting explicit user approval.
+		if !summaryMayHaveWaiting(s) || len(s.WaitingSteps) == 0 {
+			continue
+		}
+		if hidden && !subagent {
 			continue
 		}
 		trajID := s.TrajectoryID
 		if trajID == "" {
 			trajID = id
 		}
-		if len(s.WaitingSteps) > 0 {
-			for _, ws := range s.WaitingSteps {
-				key := fmt.Sprintf("%s-%d", trajID, ws.StepIndex)
-				if _, seen := w.notifiedWaiting[key]; seen {
-					continue
-				}
-				w.notifiedWaiting[key] = now
-				targetID := id
-				if srcID := strings.TrimSpace(ws.Step.Metadata.SourceTrajectoryStepInfo.CascadeID); srcID != "" {
-					targetID = srcID
-				}
-				title, body := formatWaitingNotification(ws.Step)
-				w.notifyAsync(ctx, Notification{
-					Title:     title,
-					Body:      body,
-					URL:       conversationURL(targetID),
-					CascadeID: targetID,
-					Tag:       fmt.Sprintf("%d%s", ws.StepIndex, targetID),
-				})
-			}
-			continue
-		}
-
-		// Fallback when upstream summary omits waitingSteps: inspect steps on stepCount change.
-		if !isSubagent && s.Status == "CASCADE_RUN_STATUS_RUNNING" && s.StepCount != w.lastStepChecked[id] {
-			w.lastStepChecked[id] = s.StepCount
-			w.checkWaitingApprovalFallback(ctx, id, trajID)
-		}
-	}
-}
-
-func (w *Watcher) checkWaitingApprovalFallback(ctx context.Context, cascadeID, trajID string) {
-	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	raw, err := w.instance.Call(callCtx, "GetCascadeTrajectorySteps", map[string]any{
-		"cascadeId": cascadeID,
-	})
-	cancel()
-	if err != nil {
-		return
-	}
-	var parsed trajectoryStepsResp
-	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed.Steps) == 0 {
-		return
-	}
-
-	start := len(parsed.Steps) - 10
-	if start < 0 {
-		start = 0
-	}
-	for i := len(parsed.Steps) - 1; i >= start; i-- {
-		st := parsed.Steps[i]
-		if st.Status != "CORTEX_STEP_STATUS_WAITING" {
-			continue
-		}
-		if st.RequestedInteraction == nil && st.RunCommand == nil && st.OpenBrowserURL == nil && st.AskQuestion == nil {
-			if !strings.Contains(st.Type, "RUN_COMMAND") && !strings.Contains(st.Type, "ASK") && !strings.Contains(st.Type, "NOTIFY_USER") {
+		for _, ws := range s.WaitingSteps {
+			key := fmt.Sprintf("%s-%d", trajID, ws.StepIndex)
+			if _, seen := w.notifiedWaiting[key]; seen {
 				continue
 			}
+			w.notifiedWaiting[key] = now
+
+			targetID := id
+			if srcID := strings.TrimSpace(ws.Step.Metadata.SourceTrajectoryStepInfo.CascadeID); srcID != "" {
+				targetID = srcID
+			} else if subagent {
+				if rootID := strings.TrimSpace(s.TrajectoryMetadata.RootConversationID); rootID != "" {
+					targetID = rootID
+				} else if parentID := strings.TrimSpace(s.TrajectoryMetadata.ParentConversationID); parentID != "" {
+					targetID = parentID
+				}
+			}
+			title, body := formatWaitingNotification(ws.Step)
+			w.notifyAsync(ctx, Notification{
+				Title:     title,
+				Body:      body,
+				URL:       conversationURL(targetID),
+				CascadeID: targetID,
+				Tag:       fmt.Sprintf("%d%s", ws.StepIndex, targetID),
+			})
 		}
-		dedupKey := fmt.Sprintf("%s-%d", trajID, i)
-		if _, already := w.notifiedWaiting[dedupKey]; already {
-			return
-		}
-		w.notifiedWaiting[dedupKey] = time.Now()
-		targetID := cascadeID
-		if srcID := strings.TrimSpace(st.Metadata.SourceTrajectoryStepInfo.CascadeID); srcID != "" {
-			targetID = srcID
-		}
-		title, body := formatWaitingNotification(st)
-		w.notifyAsync(ctx, Notification{
-			Title:     title,
-			Body:      body,
-			URL:       conversationURL(targetID),
-			CascadeID: targetID,
-			Tag:       fmt.Sprintf("%d%s", i, targetID),
-		})
-		return
 	}
 }
 
