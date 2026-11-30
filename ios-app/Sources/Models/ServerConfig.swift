@@ -30,7 +30,31 @@ struct ServerConfig: Codable, Equatable {
     var publicURL: String = ""
     var lanURLs: [String] = []
     var preferLAN: Bool = true
+    var pushEnabled: Bool = true
     var lastActiveOrigin: String?
+
+    init(
+        publicURL: String = "",
+        lanURLs: [String] = [],
+        preferLAN: Bool = true,
+        pushEnabled: Bool = true,
+        lastActiveOrigin: String? = nil
+    ) {
+        self.publicURL = publicURL
+        self.lanURLs = lanURLs
+        self.preferLAN = preferLAN
+        self.pushEnabled = pushEnabled
+        self.lastActiveOrigin = lastActiveOrigin
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        publicURL = try c.decodeIfPresent(String.self, forKey: .publicURL) ?? ""
+        lanURLs = try c.decodeIfPresent([String].self, forKey: .lanURLs) ?? []
+        preferLAN = try c.decodeIfPresent(Bool.self, forKey: .preferLAN) ?? true
+        pushEnabled = try c.decodeIfPresent(Bool.self, forKey: .pushEnabled) ?? true
+        lastActiveOrigin = try c.decodeIfPresent(String.self, forKey: .lastActiveOrigin)
+    }
 
     var hasAnyRoute: Bool {
         !publicURL.isEmpty || !lanURLs.isEmpty

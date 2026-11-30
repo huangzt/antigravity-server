@@ -2300,32 +2300,40 @@
     html += '<div class="agy-pt-card">';
     if (nativeApp && nativeApp.isNative) {
       var nState = (typeof nativeApp.getState === "function" ? nativeApp.getState() : null) || {};
-      var nBadgeClass = nState.apnsReady ? "green" : "amber";
-      var nBadgeText = nState.apnsReady
-        ? (currentLang.indexOf("zh") === 0 ? "原生推送已就绪" : "Native Push Ready")
-        : (currentLang.indexOf("zh") === 0 ? "待配置或授权" : "Setup Needed");
+      var nEnabled = nState.apnsEnabled !== false;
+      var nBadgeClass = !nEnabled ? "muted" : (nState.apnsReady ? "green" : "amber");
+      var nBadgeText = !nEnabled
+        ? esc(t("pushOff"))
+        : (nState.apnsReady
+          ? (currentLang.indexOf("zh") === 0 ? "原生推送已就绪" : "Native Push Ready")
+          : (currentLang.indexOf("zh") === 0 ? "待配置或授权" : "Setup Needed"));
       html += '<div class="agy-pt-card-head" style="margin-bottom:6px">';
       html += '<div class="agy-pt-card-title-row">';
-      html += '<div class="agy-pt-sec-icon ' + (nState.apnsReady ? "green" : "blue") + '">'
+      html += '<div class="agy-pt-sec-icon ' + (nEnabled && nState.apnsReady ? "green" : "blue") + '">'
         + '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
         + '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>'
         + '<path d="M13.73 21a2 2 0 0 1-3.46 0"/>'
         + "</svg></div>";
       html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(t("pushTitle")) + "</div></div>";
       html += "</div>";
-      html += '<span class="agy-pt-pill-badge ' + nBadgeClass + '">' + esc(nBadgeText) + "</span>";
+      html += '<span class="agy-pt-pill-badge ' + nBadgeClass + '">' + nBadgeText + "</span>";
       html += "</div>";
       html += '<div class="agy-pt-sub" style="margin-top:0;margin-bottom:8px">'
         + esc(currentLang.indexOf("zh") === 0
           ? "已接入 iPhone 系统原生推送，无论连公网域名还是局域网直连，任务完成或等待确认都会第一时间震动提醒。"
           : "Connected to native iOS push notifications across both LAN and public routes.")
         + "</div>";
-      if (nState.apnsHint) {
+      if (nEnabled && nState.apnsHint) {
         html += '<div class="agy-pt-callout" style="margin-bottom:8px">' + esc(nState.apnsHint) + "</div>";
       }
-      html += '<div class="agy-pt-actions">'
-        + '<button type="button" class="agy-pt-btn primary" id="agy-pt-apns-test">' + esc(t("pushTestBtn")) + "</button>"
-        + '<button type="button" class="agy-pt-btn" id="agy-pt-native-settings">' + esc(currentLang.indexOf("zh") === 0 ? "App 网络与推送设置" : "App Settings") + "</button>"
+      html += '<div class="agy-pt-actions">';
+      if (nEnabled) {
+        html += '<button type="button" class="agy-pt-btn primary" id="agy-pt-apns-test">' + esc(t("pushTestBtn")) + "</button>"
+          + '<button type="button" class="agy-pt-btn ghost-danger" id="agy-pt-apns-disable">' + esc(t("pushDisableBtn")) + "</button>";
+      } else {
+        html += '<button type="button" class="agy-pt-btn primary" id="agy-pt-apns-enable">' + esc(t("pushEnableBtn")) + "</button>";
+      }
+      html += '<button type="button" class="agy-pt-btn" id="agy-pt-native-settings">' + esc(currentLang.indexOf("zh") === 0 ? "App 设置" : "App Settings") + "</button>"
         + "</div>";
     } else {
       html += '<div class="agy-pt-card-head" style="margin-bottom:6px">';
@@ -3073,6 +3081,14 @@
     var apnsTestBtn = document.getElementById("agy-pt-apns-test");
     if (apnsTestBtn && window.__agyNativeApp && typeof window.__agyNativeApp.sendTestPush === "function") {
       apnsTestBtn.onclick = function () { window.__agyNativeApp.sendTestPush(); };
+    }
+    var apnsEnableBtn = document.getElementById("agy-pt-apns-enable");
+    if (apnsEnableBtn && window.__agyNativeApp && typeof window.__agyNativeApp.setPushEnabled === "function") {
+      apnsEnableBtn.onclick = function () { window.__agyNativeApp.setPushEnabled(true); };
+    }
+    var apnsDisableBtn = document.getElementById("agy-pt-apns-disable");
+    if (apnsDisableBtn && window.__agyNativeApp && typeof window.__agyNativeApp.setPushEnabled === "function") {
+      apnsDisableBtn.onclick = function () { window.__agyNativeApp.setPushEnabled(false); };
     }
     var nativeSettingsBtn = document.getElementById("agy-pt-native-settings");
     if (nativeSettingsBtn && window.__agyNativeApp && typeof window.__agyNativeApp.openSettings === "function") {
@@ -4200,6 +4216,9 @@
   // Escape key closes sheet
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && sheetOpen) closeSheet();
+  });
+  window.addEventListener("agy-native-state-change", function () {
+    if (sheetOpen && activeTab === "settings") renderSheet();
   });
 
   // Expose helper to open hub programmatically

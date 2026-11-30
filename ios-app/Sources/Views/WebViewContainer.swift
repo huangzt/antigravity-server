@@ -150,6 +150,30 @@ final class WebViewControllerBridge {
         return (false, false, nil)
     }
 
+    func unregisterAPNS(token: String) async -> Bool {
+        guard let webView, !token.isEmpty else { return false }
+        let script = """
+        const r = await fetch('/__agy/api/push/apns/unregister', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token })
+        });
+        return Boolean(r.ok);
+        """
+        do {
+            let res = try await webView.callAsyncJavaScript(
+                script,
+                arguments: ["token": token],
+                in: nil,
+                contentWorld: .page
+            )
+            return (res as? Bool) ?? false
+        } catch {
+            return false
+        }
+    }
+
     func sendTestPush(token: String?) async -> (ok: Bool, message: String) {
         guard let webView else { return (false, "页面尚未加载完成") }
         let nextPath = await currentPath()
@@ -182,17 +206,17 @@ final class WebViewControllerBridge {
         return (false, "发送失败，请确认已登录并配置好服务端推送密钥")
     }
 
-    func syncNativeBridgeState(apnsReady: Bool, apnsHint: String?) {
+    func syncNativeBridgeState(apnsEnabled: Bool, apnsReady: Bool, apnsHint: String?) {
         guard let webView else { return }
         let script = """
         if (window.__agyNativeApp && typeof window.__agyNativeApp._updateState === 'function') {
-          window.__agyNativeApp._updateState({ apnsReady, apnsHint: apnsHint || '' });
+          window.__agyNativeApp._updateState({ apnsEnabled, apnsReady, apnsHint: apnsHint || '' });
         }
         """
         Task {
             _ = try? await webView.callAsyncJavaScript(
                 script,
-                arguments: ["apnsReady": apnsReady, "apnsHint": apnsHint ?? ""],
+                arguments: ["apnsEnabled": apnsEnabled, "apnsReady": apnsReady, "apnsHint": apnsHint ?? ""],
                 in: nil,
                 contentWorld: .page
             )
@@ -260,7 +284,7 @@ struct WebViewContainer: UIViewRepresentable {
     private static let nativeBridgeJS = """
     (function () {
       if (window.__agyNativeApp && window.__agyNativeApp.isNative) return;
-      var _state = { apnsReady: false, apnsHint: "" };
+      var _state = { apnsEnabled: true, apnsReady: false, apnsHint: "" };
       function post(payload) {
         try {
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) {
@@ -280,6 +304,9 @@ struct WebViewContainer: UIViewRepresentable {
         sendTestPush: function () {
           post({ action: "sendTestPush" });
         },
+        setPushEnabled: function (enabled) {
+          post({ action: "setPushEnabled", enabled: Boolean(enabled) });
+        },
         switchRoute: function (origin) {
           post({ action: "switchRoute", origin: String(origin || "") });
         },
@@ -289,6 +316,7 @@ struct WebViewContainer: UIViewRepresentable {
         _updateState: function (patch) {
           if (patch && typeof patch === "object") {
             _state = Object.assign({}, _state, patch);
+            try { window.dispatchEvent(new CustomEvent("agy-native-state-change", { detail: _state })); } catch (e) {}
           }
         }
       };
@@ -318,6 +346,9 @@ struct WebViewContainer: UIViewRepresentable {
                     viewModel.showSettingsSheet = true
                 case "sendTestPush":
                     viewModel.sendTestPush()
+                case "setPushEnabled":
+                    let enabled = (body["enabled"] as? Bool) ?? true
+                    viewModel.setPushEnabled(enabled)
                 case "switchRoute":
                     if let origin = body["origin"] as? String {
                         let kind: RouteKind = ServerConfig.isLANOrigin(origin) ? .lan : .publicDomain

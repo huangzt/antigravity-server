@@ -286,6 +286,10 @@ final class AppViewModel: ObservableObject {
 
     func registerAPNSIfPossible() async {
         guard activeOrigin != nil else { return }
+        if !config.pushEnabled {
+            bridge.syncNativeBridgeState(apnsEnabled: false, apnsReady: false, apnsHint: nil)
+            return
+        }
         guard let token = PushCoordinator.shared.deviceTokenHex else {
             let hint: String
             if PushCoordinator.shared.authorizationStatus == .denied {
@@ -293,7 +297,7 @@ final class AppViewModel: ObservableObject {
             } else {
                 hint = "正在向系统申请推送权限，真机签名运行后会自动激活。"
             }
-            bridge.syncNativeBridgeState(apnsReady: false, apnsHint: hint)
+            bridge.syncNativeBridgeState(apnsEnabled: true, apnsReady: false, apnsHint: hint)
             return
         }
         let res = await bridge.registerAPNS(
@@ -304,9 +308,10 @@ final class AppViewModel: ObservableObject {
         if res.ok {
             PushCoordinator.shared.serverAPNSConfigured = res.configured
             if res.configured {
-                bridge.syncNativeBridgeState(apnsReady: true, apnsHint: nil)
+                bridge.syncNativeBridgeState(apnsEnabled: true, apnsReady: true, apnsHint: nil)
             } else {
                 bridge.syncNativeBridgeState(
+                    apnsEnabled: true,
                     apnsReady: false,
                     apnsHint: "设备已登记，请在 Mac 端配置 ~/.agy-remote/apns.json 后重启 agy-server 即可开启原生推送。"
                 )
@@ -314,7 +319,32 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func setPushEnabled(_ enabled: Bool) {
+        var next = config
+        next.pushEnabled = enabled
+        config = next
+        config.save()
+
+        Task {
+            if enabled {
+                PushCoordinator.shared.requestPermissionAndRegister()
+                await registerAPNSIfPossible()
+                showToast("已开启本机推送通知")
+            } else {
+                if let token = PushCoordinator.shared.deviceTokenHex {
+                    _ = await bridge.unregisterAPNS(token: token)
+                }
+                bridge.syncNativeBridgeState(apnsEnabled: false, apnsReady: false, apnsHint: nil)
+                showToast("已关闭本机推送通知")
+            }
+        }
+    }
+
     func sendTestPush() {
+        guard config.pushEnabled else {
+            showToast("推送通知当前已关闭，请先开启")
+            return
+        }
         Task {
             let res = await bridge.sendTestPush(token: PushCoordinator.shared.deviceTokenHex)
             showToast(res.message)

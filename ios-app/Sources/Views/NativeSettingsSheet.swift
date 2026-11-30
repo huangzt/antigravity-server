@@ -8,6 +8,7 @@ struct NativeSettingsSheet: View {
     @State private var publicDraft: String = ""
     @State private var newLANDraft: String = ""
     @State private var preferLAN: Bool = true
+    @State private var pushEnabled: Bool = true
     @State private var lanError: String?
     @State private var showScanner: Bool = false
 
@@ -159,6 +160,13 @@ struct NativeSettingsSheet: View {
                 }
 
                 Section("iPhone 原生推送") {
+                    Toggle("接收推送通知", isOn: $pushEnabled)
+                        .onChange(of: pushEnabled) { newVal in
+                            if newVal != viewModel.config.pushEnabled {
+                                viewModel.setPushEnabled(newVal)
+                            }
+                        }
+
                     HStack {
                         Text("推送状态")
                         Spacer()
@@ -167,7 +175,7 @@ struct NativeSettingsSheet: View {
                             .foregroundStyle(apnsStatusColor)
                     }
 
-                    if push.deviceTokenHex != nil {
+                    if pushEnabled && push.deviceTokenHex != nil {
                         HStack {
                             Text("推送环境")
                             Spacer()
@@ -177,17 +185,19 @@ struct NativeSettingsSheet: View {
                         }
                     }
 
-                    if push.authorizationStatus == .denied {
-                        Button("前往系统设置开启通知权限") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
+                    if pushEnabled {
+                        if push.authorizationStatus == .denied {
+                            Button("前往系统设置开启通知权限") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
                             }
-                        }
-                    } else {
-                        Button {
-                            viewModel.sendTestPush()
-                        } label: {
-                            Label("发送一条测试推送", systemImage: "bell.badge")
+                        } else {
+                            Button {
+                                viewModel.sendTestPush()
+                            } label: {
+                                Label("发送一条测试推送", systemImage: "bell.badge")
+                            }
                         }
                     }
                 }
@@ -211,6 +221,7 @@ struct NativeSettingsSheet: View {
             .onAppear {
                 publicDraft = viewModel.config.publicURL
                 preferLAN = viewModel.config.preferLAN
+                pushEnabled = viewModel.config.pushEnabled
             }
         }
         .preferredColorScheme(.dark)
@@ -226,6 +237,9 @@ struct NativeSettingsSheet: View {
     }
 
     private var apnsStatusText: String {
+        if !pushEnabled {
+            return "已关闭"
+        }
         if push.authorizationStatus == .denied {
             return "系统通知已关闭"
         }
@@ -239,6 +253,9 @@ struct NativeSettingsSheet: View {
     }
 
     private var apnsStatusColor: Color {
+        if !pushEnabled {
+            return .secondary
+        }
         if push.deviceTokenHex != nil && push.serverAPNSConfigured != false && push.authorizationStatus != .denied {
             return .green
         }
