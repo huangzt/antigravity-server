@@ -265,10 +265,11 @@ func decodeB64(s string) ([]byte, error) {
 
 // Notification is the JSON message delivered to the Service Worker.
 type Notification struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	URL   string `json:"url,omitempty"`
-	Tag   string `json:"tag,omitempty"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	URL       string `json:"url,omitempty"`
+	CascadeID string `json:"cascadeId,omitempty"`
+	Tag       string `json:"tag,omitempty"`
 }
 
 // ErrSubscriptionGone indicates the push service permanently rejected the

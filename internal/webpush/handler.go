@@ -225,13 +225,19 @@ func (h *Handler) handleTest(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 	var req struct {
 		Endpoint string `json:"endpoint"`
+		URL      string `json:"url"`
 	}
 	_ = json.Unmarshal(body, &req)
 
+	targetURL := "/"
+	if u := strings.TrimSpace(req.URL); strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") && !strings.HasPrefix(u, "/__agy/") {
+		targetURL = u
+	}
+
 	note := Notification{
 		Title: "Antigravity 推送测试成功",
-		Body:  "后续 AI 回复完成或需要确认时，你会在这里收到提醒。",
-		URL:   "/",
+		Body:  "点击通知可直接回到对应对话。",
+		URL:   targetURL,
 		Tag:   "agy-test",
 	}
 

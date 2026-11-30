@@ -105,7 +105,8 @@ func (s *Sender) SendToEndpoint(ctx context.Context, endpoint string, note Notif
 }
 
 // Watcher polls the connected language_server for conversation state
-// transitions (waiting for user approval, turn completion, or error) and
+// transitions aligned with Antigravity's official OS notification logic
+// (waitingSteps action prompts + notFullyIdle completion transitions) and
 // broadcasts Web Push notifications when at least one device is subscribed.
 type Watcher struct {
 	instance     *lsproc.Instance
@@ -113,7 +114,7 @@ type Watcher struct {
 	pollInterval time.Duration
 
 	seeded          bool
-	prevStatus      map[string]string
+	active          map[string]bool
 	lastStepChecked map[string]int
 	notifiedWaiting map[string]time.Time
 }
@@ -127,7 +128,7 @@ func NewWatcher(instance *lsproc.Instance, sender *Sender, pollInterval time.Dur
 		instance:        instance,
 		sender:          sender,
 		pollInterval:    pollInterval,
-		prevStatus:      make(map[string]string),
+		active:          make(map[string]bool),
 		lastStepChecked: make(map[string]int),
 		notifiedWaiting: make(map[string]time.Time),
 	}
@@ -161,12 +162,22 @@ type trajectoriesResp struct {
 }
 
 type trajectorySummary struct {
-	Status             string `json:"status"`
-	Summary            string `json:"summary"`
-	StepCount          int    `json:"stepCount"`
-	TrajectoryMetadata struct {
+	TrajectoryID                    string        `json:"trajectoryId"`
+	Status                          string        `json:"status"`
+	Summary                         string        `json:"summary"`
+	StepCount                       int           `json:"stepCount"`
+	NotFullyIdle                    *bool         `json:"notFullyIdle"`
+	HasActiveChildren               bool          `json:"hasActiveChildren"`
+	LatestExecutorTerminationReason string        `json:"latestExecutorTerminationReason"`
+	WaitingSteps                    []waitingStep `json:"waitingSteps"`
+	TrajectoryMetadata              struct {
 		ParentConversationID string `json:"parentConversationId"`
 	} `json:"trajectoryMetadata"`
+}
+
+type waitingStep struct {
+	StepIndex int            `json:"stepIndex"`
+	Step      trajectoryStep `json:"step"`
 }
 
 type trajectoryStepsResp struct {
@@ -174,9 +185,48 @@ type trajectoryStepsResp struct {
 }
 
 type trajectoryStep struct {
-	Type                 string          `json:"type"`
-	Status               string          `json:"status"`
-	RequestedInteraction json.RawMessage `json:"requestedInteraction"`
+	Type     string `json:"type"`
+	Status   string `json:"status"`
+	Metadata struct {
+		SourceTrajectoryStepInfo struct {
+			CascadeID string `json:"cascadeId"`
+		} `json:"sourceTrajectoryStepInfo"`
+	} `json:"metadata"`
+	RunCommand *struct {
+		CommandLine string `json:"commandLine"`
+	} `json:"runCommand"`
+	OpenBrowserURL *struct {
+		URL string `json:"url"`
+	} `json:"openBrowserUrl"`
+	AskQuestion *struct {
+		Questions []struct {
+			Question string `json:"question"`
+		} `json:"questions"`
+	} `json:"askQuestion"`
+	RequestedInteraction *struct {
+		Permission *struct {
+			Resource *struct {
+				Target string `json:"target"`
+			} `json:"resource"`
+		} `json:"permission"`
+		RunCommand *struct {
+			CommandLine string `json:"commandLine"`
+		} `json:"runCommand"`
+	} `json:"requestedInteraction"`
+}
+
+func summaryIsActive(s trajectorySummary) bool {
+	if s.NotFullyIdle != nil {
+		return *s.NotFullyIdle
+	}
+	return s.Status == "CASCADE_RUN_STATUS_RUNNING" || s.Status == "CASCADE_RUN_STATUS_BUSY"
+}
+
+func summaryMayHaveWaiting(s trajectorySummary) bool {
+	return s.Status == "CASCADE_RUN_STATUS_RUNNING" ||
+		s.Status == "CASCADE_RUN_STATUS_BUSY" ||
+		s.HasActiveChildren ||
+		(s.NotFullyIdle != nil && *s.NotFullyIdle)
 }
 
 func (w *Watcher) pollOnce(ctx context.Context) {
@@ -192,15 +242,24 @@ func (w *Watcher) pollOnce(ctx context.Context) {
 		return
 	}
 
+	now := time.Now()
 	if !w.seeded {
 		for id, s := range parsed.TrajectorySummaries {
-			w.prevStatus[id] = s.Status
+			if summaryIsActive(s) {
+				w.active[id] = true
+			}
+			trajID := s.TrajectoryID
+			if trajID == "" {
+				trajID = id
+			}
+			for _, ws := range s.WaitingSteps {
+				w.notifiedWaiting[fmt.Sprintf("%s-%d", trajID, ws.StepIndex)] = now
+			}
 		}
 		w.seeded = true
 		return
 	}
 
-	now := time.Now()
 	// Prune old waiting dedup entries (> 6 hours).
 	for k, ts := range w.notifiedWaiting {
 		if now.Sub(ts) > 6*time.Hour {
@@ -208,47 +267,86 @@ func (w *Watcher) pollOnce(ctx context.Context) {
 		}
 	}
 
+	// Drop deleted conversations from active tracking (matching official Dab).
+	for id := range w.active {
+		if _, exists := parsed.TrajectorySummaries[id]; !exists {
+			delete(w.active, id)
+			delete(w.lastStepChecked, id)
+		}
+	}
+
 	for id, s := range parsed.TrajectorySummaries {
-		// Skip child subagents so only top-level conversations notify the user.
-		if strings.TrimSpace(s.TrajectoryMetadata.ParentConversationID) != "" {
-			continue
+		isSubagent := strings.TrimSpace(s.TrajectoryMetadata.ParentConversationID) != ""
+		isActive := summaryIsActive(s)
+
+		// 1. Completion transition (official Dab/n): active -> idle, non-subagent, not USER_CANCELED.
+		if isActive {
+			w.active[id] = true
+		} else if w.active[id] {
+			delete(w.active, id)
+			delete(w.lastStepChecked, id)
+			if !isSubagent && !isUserCanceled(s.LatestExecutorTerminationReason) {
+				title := compactTitle(s.Summary)
+				body := "Agent finished"
+				if title != "" {
+					body = "Agent finished: " + title
+				}
+				if s.Status == "CASCADE_RUN_STATUS_FAILED" || s.Status == "CASCADE_RUN_STATUS_ERROR" {
+					body = "Agent failed"
+					if title != "" {
+						body = "Agent failed: " + title
+					}
+				}
+				w.notifyAsync(ctx, Notification{
+					Title:     "Antigravity",
+					Body:      body,
+					URL:       conversationURL(id),
+					CascadeID: id,
+					Tag:       fmt.Sprintf("agent-finished-%s-%d", id, s.StepCount),
+				})
+			}
 		}
 
-		prev := w.prevStatus[id]
-		w.prevStatus[id] = s.Status
-		title := compactTitle(s.Summary)
-
-		// Transition: RUNNING -> IDLE/COMPLETED/FAILED
-		if prev == "CASCADE_RUN_STATUS_RUNNING" && s.Status != "CASCADE_RUN_STATUS_RUNNING" {
-			delete(w.lastStepChecked, id)
-			switch s.Status {
-			case "CASCADE_RUN_STATUS_FAILED", "CASCADE_RUN_STATUS_ERROR":
+		// 2. Waiting / permission prompts (official Cab/m): check both top-level and subagents.
+		if !summaryMayHaveWaiting(s) {
+			continue
+		}
+		trajID := s.TrajectoryID
+		if trajID == "" {
+			trajID = id
+		}
+		if len(s.WaitingSteps) > 0 {
+			for _, ws := range s.WaitingSteps {
+				key := fmt.Sprintf("%s-%d", trajID, ws.StepIndex)
+				if _, seen := w.notifiedWaiting[key]; seen {
+					continue
+				}
+				w.notifiedWaiting[key] = now
+				targetID := id
+				if srcID := strings.TrimSpace(ws.Step.Metadata.SourceTrajectoryStepInfo.CascadeID); srcID != "" {
+					targetID = srcID
+				}
+				title, body := formatWaitingNotification(ws.Step)
 				w.notifyAsync(ctx, Notification{
-					Title: "执行出错 · " + title,
-					Body:  "点击回到对话查看详情",
-					URL:   "/",
-					Tag:   "agy-done-" + id,
-				})
-			default:
-				w.notifyAsync(ctx, Notification{
-					Title: "回复完成 · " + title,
-					Body:  "点击回到对话查看结果",
-					URL:   "/",
-					Tag:   "agy-done-" + id,
+					Title:     title,
+					Body:      body,
+					URL:       conversationURL(targetID),
+					CascadeID: targetID,
+					Tag:       fmt.Sprintf("%d%s", ws.StepIndex, targetID),
 				})
 			}
 			continue
 		}
 
-		// While actively running, inspect latest steps for waiting approval/input.
-		if s.Status == "CASCADE_RUN_STATUS_RUNNING" && s.StepCount != w.lastStepChecked[id] {
+		// Fallback when upstream summary omits waitingSteps: inspect steps on stepCount change.
+		if !isSubagent && s.Status == "CASCADE_RUN_STATUS_RUNNING" && s.StepCount != w.lastStepChecked[id] {
 			w.lastStepChecked[id] = s.StepCount
-			w.checkWaitingApproval(ctx, id, title)
+			w.checkWaitingApprovalFallback(ctx, id, trajID)
 		}
 	}
 }
 
-func (w *Watcher) checkWaitingApproval(ctx context.Context, cascadeID, title string) {
+func (w *Watcher) checkWaitingApprovalFallback(ctx context.Context, cascadeID, trajID string) {
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	raw, err := w.instance.Call(callCtx, "GetCascadeTrajectorySteps", map[string]any{
 		"cascadeId": cascadeID,
@@ -262,7 +360,6 @@ func (w *Watcher) checkWaitingApproval(ctx context.Context, cascadeID, title str
 		return
 	}
 
-	// Scan from the tail for an active WAITING step.
 	start := len(parsed.Steps) - 10
 	if start < 0 {
 		start = 0
@@ -272,25 +369,82 @@ func (w *Watcher) checkWaitingApproval(ctx context.Context, cascadeID, title str
 		if st.Status != "CORTEX_STEP_STATUS_WAITING" {
 			continue
 		}
-		if len(st.RequestedInteraction) == 0 || string(st.RequestedInteraction) == "null" {
-			// Also notify on explicit user-question / command steps in WAITING state.
+		if st.RequestedInteraction == nil && st.RunCommand == nil && st.OpenBrowserURL == nil && st.AskQuestion == nil {
 			if !strings.Contains(st.Type, "RUN_COMMAND") && !strings.Contains(st.Type, "ASK") && !strings.Contains(st.Type, "NOTIFY_USER") {
 				continue
 			}
 		}
-		dedupKey := fmt.Sprintf("%s:%d:%s", cascadeID, i, st.Type)
+		dedupKey := fmt.Sprintf("%s-%d", trajID, i)
 		if _, already := w.notifiedWaiting[dedupKey]; already {
 			return
 		}
 		w.notifiedWaiting[dedupKey] = time.Now()
+		targetID := cascadeID
+		if srcID := strings.TrimSpace(st.Metadata.SourceTrajectoryStepInfo.CascadeID); srcID != "" {
+			targetID = srcID
+		}
+		title, body := formatWaitingNotification(st)
 		w.notifyAsync(ctx, Notification{
-			Title: "需要你确认 · " + title,
-			Body:  waitingHint(st.Type),
-			URL:   "/",
-			Tag:   "agy-wait-" + cascadeID,
+			Title:     title,
+			Body:      body,
+			URL:       conversationURL(targetID),
+			CascadeID: targetID,
+			Tag:       fmt.Sprintf("%d%s", i, targetID),
 		})
 		return
 	}
+}
+
+// formatWaitingNotification mirrors Antigravity's official Gab() notification
+// wording for each interactive waiting step type.
+func formatWaitingNotification(st trajectoryStep) (title, body string) {
+	if st.RunCommand != nil && strings.TrimSpace(st.RunCommand.CommandLine) != "" {
+		return "Requesting your permission in Terminal:", "Command: " + compactLine(st.RunCommand.CommandLine, 140)
+	}
+	if st.RequestedInteraction != nil && st.RequestedInteraction.RunCommand != nil && strings.TrimSpace(st.RequestedInteraction.RunCommand.CommandLine) != "" {
+		return "Requesting your permission in Terminal:", "Command: " + compactLine(st.RequestedInteraction.RunCommand.CommandLine, 140)
+	}
+	if st.OpenBrowserURL != nil && strings.TrimSpace(st.OpenBrowserURL.URL) != "" {
+		return "Requesting your permission to open URL:", "URL: " + compactLine(st.OpenBrowserURL.URL, 140)
+	}
+	if st.AskQuestion != nil {
+		n := len(st.AskQuestion.Questions)
+		if n > 1 {
+			title = "The agent has questions for you:"
+		} else {
+			title = "The agent has a question for you:"
+		}
+		if n > 0 && strings.TrimSpace(st.AskQuestion.Questions[0].Question) != "" {
+			body = compactLine(st.AskQuestion.Questions[0].Question, 140)
+		} else if n > 1 {
+			body = "Click to respond to the questions."
+		} else {
+			body = "Click to respond to the question."
+		}
+		return title, body
+	}
+	if st.RequestedInteraction != nil && st.RequestedInteraction.Permission != nil && st.RequestedInteraction.Permission.Resource != nil && strings.TrimSpace(st.RequestedInteraction.Permission.Resource.Target) != "" {
+		return "Requesting your permission:", compactLine(st.RequestedInteraction.Permission.Resource.Target, 140)
+	}
+	if strings.Contains(st.Type, "RUN_COMMAND") {
+		return "Requesting your permission in Terminal:", "The agent is waiting for your approval."
+	}
+	if strings.Contains(st.Type, "ASK") {
+		return "The agent has a question for you:", "Click to respond to the question."
+	}
+	return "Action requires your attention", "The agent is waiting for your input."
+}
+
+func isUserCanceled(reason string) bool {
+	return strings.Contains(strings.ToUpper(reason), "USER_CANCELED")
+}
+
+func conversationURL(cascadeID string) string {
+	cascadeID = strings.TrimSpace(cascadeID)
+	if cascadeID == "" {
+		return "/"
+	}
+	return "/c/" + cascadeID
 }
 
 func (w *Watcher) notifyAsync(ctx context.Context, note Notification) {
@@ -302,24 +456,17 @@ func (w *Watcher) notifyAsync(ctx context.Context, note Notification) {
 }
 
 func compactTitle(raw string) string {
-	t := strings.TrimSpace(raw)
-	if t == "" {
-		return "Antigravity 对话"
-	}
-	r := []rune(t)
-	if len(r) > 28 {
-		return string(r[:28]) + "…"
-	}
-	return t
+	return compactLine(raw, 60)
 }
 
-func waitingHint(stepType string) string {
-	switch {
-	case strings.Contains(stepType, "RUN_COMMAND"):
-		return "有一条终端命令等待你允许或拒绝"
-	case strings.Contains(stepType, "ASK"):
-		return "AI 向你提了一个问题，点击回复"
-	default:
-		return "有待确认的操作，点击回到对话处理"
+func compactLine(raw string, maxRunes int) string {
+	t := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if t == "" {
+		return ""
 	}
+	r := []rune(t)
+	if len(r) > maxRunes {
+		return string(r[:maxRunes]) + "…"
+	}
+	return t
 }

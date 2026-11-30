@@ -15,9 +15,25 @@
     return swPromise;
   }
 
-  // Silently register SW in the background so iOS/Android PWAs are ready on tap.
+  // Silently register SW in the background and listen for notificationclick
+  // navigation messages so tapping a push jumps straight into /c/<cascadeId>.
   if ("serviceWorker" in navigator) {
     getRegistration();
+    navigator.serviceWorker.addEventListener("message", function (event) {
+      var d = event && event.data;
+      if (!d || d.type !== "agy-push-navigate" || typeof d.url !== "string" || d.url.charAt(0) !== "/") {
+        return;
+      }
+      var target = d.url;
+      if (window.location.pathname === target) return;
+      try {
+        if (window.__agyRouter && typeof window.__agyRouter.navigate === "function") {
+          window.__agyRouter.navigate({ to: target });
+          return;
+        }
+      } catch (e) {}
+      window.location.assign(target);
+    });
   }
 
   function urlBase64ToUint8Array(base64String) {
@@ -167,7 +183,7 @@
       api("/__agy/api/push/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endpoint: endpoint })
+        body: JSON.stringify({ endpoint: endpoint, url: window.location.pathname || "/" })
       }).then(function () {
         setMsg("已发送测试通知，请查看手机通知栏或锁屏提醒");
       }).catch(function (e) {

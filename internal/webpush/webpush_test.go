@@ -248,13 +248,16 @@ func TestStoreValidationAndHandlerFlow(t *testing.T) {
 
 func TestWatcherNotifiesApprovalAndCompletion(t *testing.T) {
 	var stateMu sync.Mutex
+	notFullyIdle := false
 	curStatus := "CASCADE_RUN_STATUS_IDLE"
 	curStepCount := 1
-	waitingStep := false
+	termReason := ""
+	var waitingSteps []map[string]any
 
 	lsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		stateMu.Lock()
-		st, sc, wait := curStatus, curStepCount, waitingStep
+		nfi, st, sc, reason := notFullyIdle, curStatus, curStepCount, termReason
+		ws := append([]map[string]any(nil), waitingSteps...)
 		stateMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -262,30 +265,26 @@ func TestWatcherNotifiesApprovalAndCompletion(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"trajectorySummaries": map[string]any{
 					"conv-main": map[string]any{
-						"status":    st,
-						"summary":   "修复登录态刷新",
-						"stepCount": sc,
+						"trajectoryId":                    "traj-main",
+						"status":                          st,
+						"notFullyIdle":                    nfi,
+						"summary":                         "修复登录态刷新",
+						"stepCount":                       sc,
+						"latestExecutorTerminationReason": reason,
+						"waitingSteps":                    ws,
 					},
 					"conv-sub": map[string]any{
-						"status":    st,
-						"summary":   "子代理任务",
-						"stepCount": sc,
+						"trajectoryId": "traj-sub",
+						"status":       st,
+						"notFullyIdle": nfi,
+						"summary":      "子代理任务",
+						"stepCount":    sc,
 						"trajectoryMetadata": map[string]any{
 							"parentConversationId": "conv-main",
 						},
 					},
 				},
 			})
-		case strings.HasSuffix(r.URL.Path, "/GetCascadeTrajectorySteps"):
-			steps := []map[string]any{{"type": "CORTEX_STEP_TYPE_USER_INPUT", "status": "CORTEX_STEP_STATUS_DONE"}}
-			if wait {
-				steps = append(steps, map[string]any{
-					"type":                 "CORTEX_STEP_TYPE_RUN_COMMAND",
-					"status":               "CORTEX_STEP_STATUS_WAITING",
-					"requestedInteraction": map[string]any{"runCommand": map[string]any{"commandLine": "rm -rf dist"}},
-				})
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"steps": steps})
 		default:
 			http.NotFound(w, r)
 		}
@@ -325,24 +324,39 @@ func TestWatcherNotifiesApprovalAndCompletion(t *testing.T) {
 	default:
 	}
 
-	// 2. Running + waiting for command approval -> approval notification (subagent skipped)
+	// 2. Running + official waitingSteps (runCommand) -> exact official wording + /c/conv-main URL
 	stateMu.Lock()
+	notFullyIdle = true
 	curStatus = "CASCADE_RUN_STATUS_RUNNING"
 	curStepCount = 2
-	waitingStep = true
+	waitingSteps = []map[string]any{
+		{
+			"stepIndex": 2,
+			"step": map[string]any{
+				"type":   "CORTEX_STEP_TYPE_RUN_COMMAND",
+				"status": "CORTEX_STEP_STATUS_WAITING",
+				"runCommand": map[string]any{
+					"commandLine": "rm -rf dist",
+				},
+			},
+		},
+	}
 	stateMu.Unlock()
 	w.pollOnce(ctx)
 
 	select {
 	case n := <-noteCh:
-		if !strings.Contains(n.Title, "需要你确认") || !strings.Contains(n.Title, "修复登录态刷新") {
+		if n.Title != "Requesting your permission in Terminal:" || n.Body != "Command: rm -rf dist" {
 			t.Fatalf("unexpected approval notification: %+v", n)
+		}
+		if n.URL != "/c/conv-main" || n.CascadeID != "conv-main" {
+			t.Fatalf("expected /c/conv-main deep link, got %+v", n)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for approval notification")
 	}
 
-	// Polling again at same step should NOT duplicate
+	// Polling again at same stepIndex should NOT duplicate
 	w.pollOnce(ctx)
 	select {
 	case n := <-noteCh:
@@ -350,17 +364,42 @@ func TestWatcherNotifiesApprovalAndCompletion(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	// 3. Running -> Idle -> completion notification
+	// 3. Running -> Idle with USER_CANCELED -> suppressed (matching official Gab)
 	stateMu.Lock()
+	notFullyIdle = false
 	curStatus = "CASCADE_RUN_STATUS_IDLE"
-	waitingStep = false
+	termReason = "EXECUTOR_TERMINATION_REASON_USER_CANCELED"
+	waitingSteps = nil
+	stateMu.Unlock()
+	w.pollOnce(ctx)
+	select {
+	case n := <-noteCh:
+		t.Fatalf("expected USER_CANCELED to suppress completion notification, got %+v", n)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// 4. Running -> normal Idle -> official "Antigravity" / "Agent finished: ..." + /c/conv-main URL (subagent suppressed)
+	stateMu.Lock()
+	notFullyIdle = true
+	curStatus = "CASCADE_RUN_STATUS_RUNNING"
+	termReason = ""
+	stateMu.Unlock()
+	w.pollOnce(ctx)
+
+	stateMu.Lock()
+	notFullyIdle = false
+	curStatus = "CASCADE_RUN_STATUS_IDLE"
+	curStepCount = 5
 	stateMu.Unlock()
 	w.pollOnce(ctx)
 
 	select {
 	case n := <-noteCh:
-		if !strings.Contains(n.Title, "回复完成") || !strings.Contains(n.Title, "修复登录态刷新") {
+		if n.Title != "Antigravity" || n.Body != "Agent finished: 修复登录态刷新" {
 			t.Fatalf("unexpected completion notification: %+v", n)
+		}
+		if n.URL != "/c/conv-main" || n.CascadeID != "conv-main" {
+			t.Fatalf("expected /c/conv-main deep link, got %+v", n)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for completion notification")
