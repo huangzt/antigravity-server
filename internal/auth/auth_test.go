@@ -441,6 +441,32 @@ func TestEnrollmentTokenIsSingleUse(t *testing.T) {
 		t.Fatal("enrollment should set a session cookie")
 	}
 
+	// 2b. WebKit/iOS Safari form POST from a Referrer-Policy: no-referrer page can send Origin: null
+	tokNull, err := a.NewEnrollmentToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nullOriginPost := httptest.NewRequest(http.MethodPost, LoginPath, strings.NewReader("t="+tokNull))
+	nullOriginPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	nullOriginPost.Header.Set("Origin", "null")
+	nullOriginPost.Header.Set("Sec-Fetch-Site", "same-origin")
+	wNull := httptest.NewRecorder()
+	h.ServeHTTP(wNull, nullOriginPost)
+	if wNull.Code != http.StatusFound || len(wNull.Result().Cookies()) != 1 {
+		t.Fatalf("enrollment POST with Origin: null (WebKit no-referrer form) should succeed, got %d %s", wNull.Code, wNull.Body.String())
+	}
+
+	// Cross-site Origin: null must still be rejected
+	crossNullPost := httptest.NewRequest(http.MethodPost, LoginPath, strings.NewReader("t="+tokNull))
+	crossNullPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	crossNullPost.Header.Set("Origin", "null")
+	crossNullPost.Header.Set("Sec-Fetch-Site", "cross-site")
+	wCrossNull := httptest.NewRecorder()
+	h.ServeHTTP(wCrossNull, crossNullPost)
+	if wCrossNull.Code != http.StatusForbidden {
+		t.Fatalf("cross-site Origin: null POST should be rejected, got %d", wCrossNull.Code)
+	}
+
 	// 3. Reusing the consumed token via GET or POST must fail
 	w2 := httptest.NewRecorder()
 	h.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, LoginPath+"?t="+tok, nil))

@@ -211,8 +211,10 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		}
 
 		if isStateChangingMethod(r.Method) && !a.sameOriginRequest(r) {
-			http.Error(w, "cross-origin request rejected", http.StatusForbidden)
-			return
+			if !(path == LoginPath && r.Method == http.MethodPost && isEnrollmentFormNullOrigin(r)) {
+				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+				return
+			}
 		}
 
 		switch {
@@ -251,6 +253,19 @@ func (a *Authenticator) sameOriginRequest(r *http.Request) bool {
 		WarnUnverifiedOriginFallback()
 	}
 	return ok
+}
+
+// isEnrollmentFormNullOrigin allows WebKit/iOS Safari form POSTs from the
+// Referrer-Policy: no-referrer enrollment confirmation page, which can emit
+// Origin: null while Sec-Fetch-Site is same-origin, none, or absent.
+// The single-use 256-bit enrollment token in handleLoginPage remains required.
+func isEnrollmentFormNullOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "null" && origin != "" {
+		return false
+	}
+	sec := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	return sec == "" || sec == "same-origin" || sec == "none"
 }
 
 func setEnrollmentSecurityHeaders(w http.ResponseWriter) {

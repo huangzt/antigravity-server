@@ -5,6 +5,7 @@ struct OnboardingView: View {
     @State private var publicInput: String = ""
     @State private var lanInput: String = ""
     @State private var validationError: String?
+    @State private var showScanner: Bool = false
 
     private let bgColor = Color(red: 11 / 255, green: 11 / 255, blue: 14 / 255)
     private let cardColor = Color(red: 22 / 255, green: 22 / 255, blue: 28 / 255)
@@ -43,6 +44,35 @@ struct OnboardingView: View {
                     }
 
                     VStack(spacing: 16) {
+                        Button {
+                            showScanner = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Spacer()
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("扫描电脑端二维码（推荐）")
+                                    .font(.headline)
+                                Spacer()
+                            }
+                            .padding(.vertical, 14)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                        HStack(spacing: 10) {
+                            Rectangle()
+                                .fill(Color.white.opacity(0.1))
+                                .frame(height: 1)
+                            Text("或手动输入地址")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Rectangle()
+                                .fill(Color.white.opacity(0.1))
+                                .frame(height: 1)
+                        }
+                        .padding(.vertical, 2)
+
                         VStack(alignment: .leading, spacing: 6) {
                             Text("公网访问地址")
                                 .font(.footnote.weight(.semibold))
@@ -81,13 +111,13 @@ struct OnboardingView: View {
                         Button(action: submit) {
                             HStack {
                                 Spacer()
-                                Text("连接并开始使用")
-                                    .font(.headline)
+                                Text("手动连接")
+                                    .font(.subheadline.weight(.semibold))
                                 Spacer()
                             }
-                            .padding(.vertical, 14)
+                            .padding(.vertical, 12)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .padding(18)
@@ -102,6 +132,13 @@ struct OnboardingView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showScanner) {
+            QRScannerSheet { code in
+                if let err = viewModel.handleScannedQR(code) {
+                    validationError = err
+                }
+            }
+        }
     }
 
     private func submit() {

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		1F5CD88DD8756EADE8E6C4E4 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78A82B5E24AFC641B8AD26F0 /* AppViewModel.swift */; };
+		2E91E3CAF8D16B4299C3A038 /* QRScannerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7858DBD2208F36BAEAA74FEC /* QRScannerSheet.swift */; };
 		463BF09D19353492F3ACD8E1 /* NativeSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 939A9891A2990EAB2B9F87D5 /* NativeSettingsSheet.swift */; };
 		77E30BEB014BA8B6A7D8C7D7 /* WebViewContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7C56A6207DB257C1787927 /* WebViewContainer.swift */; };
 		953AF29BB2E851E02540D3B5 /* AntigravityMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3985C8FA0987EA651F61E3A1 /* AntigravityMobileApp.swift */; };
@@ -27,6 +28,7 @@
 		5C448AF880C5261450DD457B /* AntigravityMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AntigravityMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6336D334D9FBAF41CF2535DD /* AntigravityMobile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AntigravityMobile.entitlements; sourceTree = "<group>"; };
 		64D7EAAE66070591E2456E5A /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		7858DBD2208F36BAEAA74FEC /* QRScannerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerSheet.swift; sourceTree = "<group>"; };
 		78A82B5E24AFC641B8AD26F0 /* AppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModel.swift; sourceTree = "<group>"; };
 		939A9891A2990EAB2B9F87D5 /* NativeSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsSheet.swift; sourceTree = "<group>"; };
 		B5F51D20EC3A9B35E1584A65 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -42,6 +44,7 @@
 				64D7EAAE66070591E2456E5A /* ContentView.swift */,
 				939A9891A2990EAB2B9F87D5 /* NativeSettingsSheet.swift */,
 				F19A8AF9F2FF4E6ED8E418F5 /* OnboardingView.swift */,
+				7858DBD2208F36BAEAA74FEC /* QRScannerSheet.swift */,
 				3A7C56A6207DB257C1787927 /* WebViewContainer.swift */,
 			);
 			path = Views;
@@ -180,6 +183,7 @@
 				463BF09D19353492F3ACD8E1 /* NativeSettingsSheet.swift in Sources */,
 				E77B293263A2DBDBC1F6B169 /* NetworkRouter.swift in Sources */,
 				D50181CCB1D7F19CDB31851B /* OnboardingView.swift in Sources */,
+				2E91E3CAF8D16B4299C3A038 /* QRScannerSheet.swift in Sources */,
 				AF04E221599F768E49D67DB9 /* ServerConfig.swift in Sources */,
 				77E30BEB014BA8B6A7D8C7D7 /* WebViewContainer.swift in Sources */,
 			);

@@ -198,6 +198,25 @@ final class WebViewControllerBridge {
             )
         }
     }
+
+    func autoSubmitEnrollmentFormIfMatches(token: String) async {
+        guard let webView, !token.isEmpty else { return }
+        let script = """
+        const form = document.querySelector('form[action="/__agy/login"]');
+        const input = form && form.querySelector('input[name="t"]');
+        if (form && input && input.value === expectedToken) {
+          form.submit();
+          return true;
+        }
+        return false;
+        """
+        _ = try? await webView.callAsyncJavaScript(
+            script,
+            arguments: ["expectedToken": token],
+            in: nil,
+            contentWorld: .page
+        )
+    }
 }
 
 struct WebViewContainer: UIViewRepresentable {

@@ -202,6 +202,9 @@ func CheckSameOrigin(r *http.Request, trusted []*net.IPNet, publicURL string) (a
 
 	xfp := TrustedForwardedProto(r, trusted)
 	isSecure := RequestIsSecure(r, trusted)
+	if publicURL != "" && originsExplicitlyEqual(sourceURL, publicURL) {
+		return true, false
+	}
 	if isSecure && normOriginScheme != "https" {
 		return false, false
 	}
@@ -211,9 +214,6 @@ func CheckSameOrigin(r *http.Request, trusted []*net.IPNet, publicURL string) (a
 
 	verifiable := IsLoopbackHost(originHost)
 	if publicURL != "" {
-		if originsExplicitlyEqual(sourceURL, publicURL) {
-			return true, false
-		}
 		if pu, perr := url.Parse(publicURL); perr == nil && pu.Host != "" {
 			if strings.EqualFold(originHost, pu.Hostname()) && normalizeHTTPWSScheme(pu.Scheme) == "https" && normOriginScheme != "https" {
 				return false, false

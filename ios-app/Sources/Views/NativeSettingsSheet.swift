@@ -9,6 +9,7 @@ struct NativeSettingsSheet: View {
     @State private var newLANDraft: String = ""
     @State private var preferLAN: Bool = true
     @State private var lanError: String?
+    @State private var showScanner: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -36,6 +37,12 @@ struct NativeSettingsSheet: View {
                         if viewModel.isRouting {
                             ProgressView()
                         }
+                    }
+
+                    Button {
+                        showScanner = true
+                    } label: {
+                        Label("扫描电脑端二维码（自动配地址并登录）", systemImage: "qrcode.viewfinder")
                     }
 
                     Button {
@@ -207,6 +214,15 @@ struct NativeSettingsSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showScanner) {
+            QRScannerSheet { code in
+                if let err = viewModel.handleScannedQR(code) {
+                    viewModel.showToast(err)
+                } else {
+                    dismiss()
+                }
+            }
+        }
     }
 
     private var apnsStatusText: String {

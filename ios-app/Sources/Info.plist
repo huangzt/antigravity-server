@@ -27,6 +27,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描 Antigravity Server 二维码，自动填入服务器地址并一键免密登录。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在家或公司 Wi-Fi 环境下自动直连你的 Mac，获得更快的响应速度。</string>
 	<key>UILaunchScreen</key>

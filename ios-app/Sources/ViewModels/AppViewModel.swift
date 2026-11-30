@@ -18,6 +18,7 @@ final class AppViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var lastRouteCheckAt: Date = .distantPast
     private var toastTask: Task<Void, Never>?
+    private var pendingAutoEnrollToken: String?
 
     init() {
         self.config = ServerConfig.load()
@@ -58,6 +59,51 @@ final class AppViewModel: ObservableObject {
         Task {
             await evaluateAndConnect(forceSwitch: true, showToastOnSwitch: false)
         }
+    }
+
+    @discardableResult
+    func handleScannedQR(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let comps = URLComponents(string: trimmed),
+              let origin = ServerConfig.normalizeOrigin(trimmed) else {
+            return "二维码内容不是有效的服务器地址"
+        }
+
+        let isLAN = ServerConfig.isLANOrigin(origin)
+        var next = config
+        if isLAN {
+            if !next.lanURLs.contains(origin) {
+                next.lanURLs.insert(origin, at: 0)
+            }
+        } else {
+            next.publicURL = origin
+        }
+        next.preferLAN = true
+        next.lastActiveOrigin = origin
+        config = next
+        config.save()
+
+        activeOrigin = origin
+        activeKind = isLAN ? .lan : .publicDomain
+        activeLatencyMs = nil
+        isOffline = false
+        showSettingsSheet = false
+        lastRouteCheckAt = Date()
+
+        let token = comps.queryItems?.first(where: { $0.name == "t" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if comps.path == "/__agy/login", !token.isEmpty, let fullURL = comps.url {
+            pendingAutoEnrollToken = token
+            bridge.load(url: fullURL)
+            showToast("扫码成功，正在自动登录…")
+            return nil
+        }
+
+        pendingAutoEnrollToken = nil
+        if let url = URL(string: origin + "/") {
+            bridge.load(url: url)
+        }
+        showToast("已自动配置服务器地址")
+        return nil
     }
 
     func onSceneBecomeActive() {
@@ -182,8 +228,14 @@ final class AppViewModel: ObservableObject {
         activeKind = ServerConfig.isLANOrigin(origin) ? .lan : .publicDomain
         isOffline = false
 
-        // Skip post-auth sync while on login page
+        // Skip post-auth sync while on login page; auto-complete QR enrollment if just scanned
         if url.path.hasPrefix("/__agy/login") {
+            if let tok = pendingAutoEnrollToken {
+                pendingAutoEnrollToken = nil
+                Task {
+                    await bridge.autoSubmitEnrollmentFormIfMatches(token: tok)
+                }
+            }
             return
         }
 
