@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>消息推送提醒 · Antigravity</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #111113;
+      color: #f4f4f5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #1b1b1f;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px;
+      padding: 24px;
+    }
+    h1 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+    p.desc { margin: 0 0 20px; font-size: 14px; color: #a1a1aa; line-height: 1.6; }
+    .badge {
+      display: inline-block;
+      font-size: 13px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(34,197,94,0.16);
+      color: #4ade80;
+      margin-bottom: 16px;
+    }
+    .actions { display: flex; flex-direction: column; gap: 10px; }
+    button {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.15);
+      background: transparent;
+      color: #f4f4f5;
+      font-size: 15px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .msg { margin-top: 14px; font-size: 13px; line-height: 1.5; }
+    .msg.ok { color: #4ade80; }
+    .msg.err { color: #f87171; }
+    .msg.warn { color: #fbbf24; }
+    .back {
+      display: block;
+      margin-top: 20px;
+      text-align: center;
+      color: #93c5fd;
+      text-decoration: none;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>消息推送提醒</h1>
+    <p class="desc">开启后，当 AI 回复完成或有操作需要你确认时，即使锁屏或切到后台，手机也能收到系统通知。</p>
+    <div id="content">正在检查本机推送状态…</div>
+    <div id="feedback" class="msg"></div>
+    <a class="back" href="/">← 返回 Antigravity 对话</a>
+  </div>
+  <script>
+    (function () {
+      var contentEl = document.getElementById("content");
+      var fbEl = document.getElementById("feedback");
+      var currentEndpoint = "";
+
+      function setFeedback(text, cls) {
+        fbEl.textContent = text || "";
+        fbEl.className = "msg" + (cls ? " " + cls : "");
+      }
+      function isIOS() {
+        var ua = navigator.userAgent || "";
+        return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      }
+      function isStandalone() {
+        return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+      }
+      function b64ToBytes(s) {
+        var p = "=".repeat((4 - (s.length % 4)) % 4);
+        var raw = atob((s + p).replace(/-/g, "+").replace(/_/g, "/"));
+        var out = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+        return out;
+      }
+      function api(path, opts) {
+        return fetch(path, Object.assign({ credentials: "same-origin" }, opts || {})).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (d) {
+            if (!r.ok) throw new Error(d.error || "操作失败");
+            return d;
+          });
+        });
+      }
+      function getReg() {
+        return navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(function () {
+          return navigator.serviceWorker.ready;
+        });
+      }
+
+      function renderOff() {
+        contentEl.innerHTML = '<div class="actions"><button id="btn-on" class="primary">开启推送提醒</button></div>';
+        document.getElementById("btn-on").onclick = function () {
+          var btn = this;
+          btn.disabled = true;
+          setFeedback("", "");
+          Notification.requestPermission().then(function (perm) {
+            if (perm !== "granted") {
+              setFeedback(perm === "denied" ? "通知权限已被关闭，请在手机「设置 → 通知 → Antigravity」中重新开启。" : "未开启通知权限。", "warn");
+              btn.disabled = false;
+              return;
+            }
+            return Promise.all([getReg(), api("/__agy/api/push/config")]).then(function (res) {
+              var reg = res[0], cfg = res[1];
+              return reg.pushManager.getSubscription().then(function (sub) {
+                if (sub) return sub;
+                return reg.pushManager.subscribe({
+                  userVisibleOnly: true,
+                  applicationServerKey: b64ToBytes(cfg.publicKey)
+                });
+              });
+            }).then(function (sub) {
+              var j = sub.toJSON ? sub.toJSON() : {};
+              return api("/__agy/api/push/subscribe", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ endpoint: sub.endpoint, keys: j.keys || {} })
+              }).then(function (d) {
+                currentEndpoint = sub.endpoint;
+                renderOn(d.subscribedCount || 1);
+                setFeedback("已开启本机推送！可以点下方按钮发一条测试通知。", "ok");
+              });
+            });
+          }).catch(function (e) {
+            setFeedback((e && e.message) || "开启失败，请重试", "err");
+            btn.disabled = false;
+          });
+        };
+      }
+
+      function renderOn(count) {
+        contentEl.innerHTML =
+          '<div class="badge">已开启本机推送' + (count > 1 ? "（共 " + count + " 台设备）" : "") + '</div>' +
+          '<div class="actions">' +
+          '<button id="btn-test" class="primary">发一条测试通知</button>' +
+          '<button id="btn-off">关闭本机推送</button>' +
+          '</div>';
+        document.getElementById("btn-test").onclick = function () {
+          var btn = this;
+          btn.disabled = true;
+          setFeedback("", "");
+          api("/__agy/api/push/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ endpoint: currentEndpoint })
+          }).then(function () {
+            setFeedback("已发送测试通知，请查看锁屏或通知中心。", "ok");
+          }).catch(function (e) {
+            setFeedback((e && e.message) || "发送失败", "err");
+          }).then(function () { btn.disabled = false; });
+        };
+        document.getElementById("btn-off").onclick = function () {
+          var btn = this;
+          btn.disabled = true;
+          setFeedback("", "");
+          getReg().then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+            var ep = (sub && sub.endpoint) || currentEndpoint;
+            var p = sub ? sub.unsubscribe().catch(function () {}) : Promise.resolve();
+            return p.then(function () {
+              if (!ep) return {};
+              return api("/__agy/api/push/unsubscribe", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ endpoint: ep })
+              });
+            });
+          }).then(function () {
+            currentEndpoint = "";
+            renderOff();
+            setFeedback("已关闭本机推送提醒。", "ok");
+          }).catch(function (e) {
+            setFeedback((e && e.message) || "关闭失败", "err");
+            btn.disabled = false;
+          });
+        };
+      }
+
+      if (!window.isSecureContext) {
+        contentEl.textContent = "请通过 HTTPS 地址打开本页面，浏览器仅在 HTTPS 下支持消息推送。";
+        return;
+      }
+      if (isIOS() && !isStandalone()) {
+        contentEl.textContent = "请先点击 Safari 底部分享按钮，选择「添加到主屏幕」，再从主屏幕图标打开本应用即可开启锁屏推送。";
+        return;
+      }
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        contentEl.textContent = "当前浏览器暂不支持后台消息推送（iPhone 需 iOS 16.4 以上并从主屏幕图标打开）。";
+        return;
+      }
+      if (Notification.permission === "denied") {
+        contentEl.textContent = "通知权限已被关闭，请在手机「设置 → 通知 → Antigravity」中重新允许通知。";
+        return;
+      }
+      Promise.all([getReg(), api("/__agy/api/push/config").catch(function () { return {}; })]).then(function (res) {
+        var reg = res[0], cfg = res[1] || {};
+        return reg.pushManager.getSubscription().then(function (sub) {
+          if (sub && sub.endpoint) {
+            currentEndpoint = sub.endpoint;
+            renderOn(cfg.subscribedCount || 1);
+          } else {
+            renderOff();
+          }
+        });
+      }).catch(function () { renderOff(); });
+    })();
+  </script>
+</body>
+</html>

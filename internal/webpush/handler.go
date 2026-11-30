@@ -1,0 +1,264 @@
+package webpush
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/AFSlayer/antigravity-server/internal/auth"
+)
+
+const (
+	// ServiceWorkerPath is registered at root scope so iOS/Android PWAs can
+	// receive Web Push events for the whole origin.
+	ServiceWorkerPath = "/sw.js"
+	PagePath          = "/__agy/push"
+	ClientScriptPath  = "/__agy/push/client.js"
+	ConfigAPIPath     = "/__agy/api/push/config"
+	SubscribeAPIPath  = "/__agy/api/push/subscribe"
+	UnsubscribePath   = "/__agy/api/push/unsubscribe"
+	TestAPIPath       = "/__agy/api/push/test"
+)
+
+//go:embed files/sw.js
+var swScript string
+
+//go:embed files/client.js
+var clientScript string
+
+//go:embed files/push.html
+var pushPageHTML string
+
+var clientVersion = func() string {
+	sum := sha256.Sum256([]byte(clientScript))
+	return hex.EncodeToString(sum[:6])
+}()
+
+// ClientScriptURL includes a content hash so browsers refresh the client UI
+// immediately after an upgrade.
+var ClientScriptURL = ClientScriptPath + "?v=" + clientVersion
+
+// IsPublicPath reports whether path must be served without session cookies.
+// Only /sw.js is public so iOS/Chrome background Service Worker update checks
+// never fail with a redirect to login.
+func IsPublicPath(path string) bool {
+	return path == ServiceWorkerPath
+}
+
+// Handler serves the Service Worker, push settings UI, and subscription APIs.
+type Handler struct {
+	vapid     *VAPIDKeys
+	store     *Store
+	sender    *Sender
+	trusted   []*net.IPNet
+	publicURL string
+}
+
+// NewHandler creates the HTTP handler for Web Push.
+func NewHandler(vapid *VAPIDKeys, store *Store, sender *Sender) *Handler {
+	return &Handler{
+		vapid:  vapid,
+		store:  store,
+		sender: sender,
+	}
+}
+
+// WithSameOrigin enables Origin/Host enforcement on state-changing API routes.
+func (h *Handler) WithSameOrigin(trusted []*net.IPNet, publicURL string) *Handler {
+	h.trusted = trusted
+	h.publicURL = publicURL
+	return h
+}
+
+// Register mounts all Web Push routes onto mux.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc(ServiceWorkerPath, h.handleSW)
+	mux.HandleFunc(PagePath, h.handlePage)
+	mux.HandleFunc(ClientScriptPath, h.handleClientScript)
+	mux.HandleFunc(ConfigAPIPath, h.handleConfig)
+	mux.HandleFunc(SubscribeAPIPath, h.handleSubscribe)
+	mux.HandleFunc(UnsubscribePath, h.handleUnsubscribe)
+	mux.HandleFunc(TestAPIPath, h.handleTest)
+}
+
+func (h *Handler) handleSW(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, swScript)
+	}
+}
+
+func (h *Handler) handlePage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, pushPageHTML)
+	}
+}
+
+func (h *Handler) handleClientScript(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, clientScript)
+	}
+}
+
+func (h *Handler) checkSameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if ok, _ := auth.CheckSameOrigin(r, h.trusted, h.publicURL); ok {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{"error": "请求来源校验未通过"})
+	return false
+}
+
+func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"publicKey":       h.vapid.PublicKey,
+		"subscribedCount": h.store.Count(),
+		"enabled":         true,
+	})
+}
+
+func (h *Handler) handleSubscribe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无法读取订阅信息"})
+		return
+	}
+	var req struct {
+		Endpoint string           `json:"endpoint"`
+		Keys     SubscriptionKeys `json:"keys"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "订阅数据格式不正确"})
+		return
+	}
+	sub := Subscription{
+		Endpoint:  strings.TrimSpace(req.Endpoint),
+		Keys:      req.Keys,
+		Label:     labelFromUserAgent(r.UserAgent()),
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := h.store.Add(sub); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"subscribedCount": h.store.Count(),
+	})
+}
+
+func (h *Handler) handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求无效"})
+		return
+	}
+	var req struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
+		return
+	}
+	if err := h.store.Remove(req.Endpoint); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "保存设置失败"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"subscribedCount": h.store.Count(),
+	})
+}
+
+func (h *Handler) handleTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	var req struct {
+		Endpoint string `json:"endpoint"`
+	}
+	_ = json.Unmarshal(body, &req)
+
+	note := Notification{
+		Title: "Antigravity 推送测试成功",
+		Body:  "后续 AI 回复完成或需要确认时，你会在这里收到提醒。",
+		URL:   "/",
+		Tag:   "agy-test",
+	}
+
+	if ep := strings.TrimSpace(req.Endpoint); ep != "" {
+		if err := h.sender.SendToEndpoint(r.Context(), ep, note); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": 1})
+		return
+	}
+
+	sent, err := h.sender.Broadcast(r.Context(), note)
+	if sent == 0 {
+		msg := "没有已开启推送的设备"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": msg})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": sent})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

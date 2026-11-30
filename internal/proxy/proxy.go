@@ -30,6 +30,7 @@ import (
 
 	"github.com/AFSlayer/antigravity-server/internal/auth"
 	"github.com/AFSlayer/antigravity-server/internal/patches"
+	"github.com/AFSlayer/antigravity-server/internal/webpush"
 )
 
 // ReportFunc receives the patch outcome the first time each document is served.
@@ -382,8 +383,11 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 		opts.WebSocketTransportMissing = p.wsTransportMissing.Load()
 	}
 	patched, report := patches.Apply(target, body, opts)
-	if target == patches.HTML && p.opts.TargetCSRFToken != "" {
-		patched = injectAppConfigCSRFToken(patched, p.opts.TargetCSRFToken)
+	if target == patches.HTML {
+		if p.opts.TargetCSRFToken != "" {
+			patched = injectAppConfigCSRFToken(patched, p.opts.TargetCSRFToken)
+		}
+		patched = injectWebPushClientScript(patched)
 	}
 	if target == patches.MainJS {
 		p.wsTransportMissing.Store(transportPatchMissing(report))
@@ -448,6 +452,25 @@ func injectAppConfigCSRFToken(html []byte, token string) []byte {
 	out.WriteString(`"csrfToken":`)
 	out.Write(encoded)
 	out.Write(html[loc[1]:])
+	return out.Bytes()
+}
+
+// injectWebPushClientScript inserts the Web Push client loader before </head>
+// so iOS/Android PWAs register /sw.js and expose push settings in Appearance.
+func injectWebPushClientScript(html []byte) []byte {
+	if bytes.Contains(html, []byte(`id="agy-webpush-client"`)) {
+		return html
+	}
+	idx := bytes.Index(html, []byte("</head>"))
+	if idx < 0 {
+		return html
+	}
+	tag := `<script id="agy-webpush-client" src="` + webpush.ClientScriptURL + `"></script>`
+	var out bytes.Buffer
+	out.Grow(len(html) + len(tag))
+	out.Write(html[:idx])
+	out.WriteString(tag)
+	out.Write(html[idx:])
 	return out.Bytes()
 }
 

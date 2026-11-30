@@ -30,6 +30,7 @@ import (
 	"github.com/AFSlayer/antigravity-server/internal/ui"
 	"github.com/AFSlayer/antigravity-server/internal/updater"
 	"github.com/AFSlayer/antigravity-server/internal/upload"
+	"github.com/AFSlayer/antigravity-server/internal/webpush"
 )
 
 type runMode int
@@ -418,7 +419,7 @@ func (r *runner) start(runCtx context.Context) error {
 		Trusted:      trusted,
 		PublicURL:    r.cfg.PublicURL,
 		LoginPage:    ui.LoginPage(r.mode == modeLocal && !localTokenMissing(r.mode, instance)),
-		IsPublic:     assets.IsPublicPath,
+		IsPublic:     func(p string) bool { return assets.IsPublicPath(p) || webpush.IsPublicPath(p) },
 		AllowSidecar: p.ValidateSidecarCapability,
 	})
 
@@ -446,6 +447,19 @@ func (r *runner) start(runCtx context.Context) error {
 	rulesMgr.Register(publicMux)
 
 	customplugins.New(r.cfg.Path("custom-plugins")).WithSameOrigin(trusted, r.cfg.PublicURL).WithWorkspace(effectiveWS).Register(publicMux)
+
+	if vapid, verr := webpush.LoadOrCreateVAPID(r.cfg.Path("webpush-vapid.json")); verr != nil {
+		warn("could not initialize web push keys: %v", verr)
+	} else if pushStore, serr := webpush.NewStore(r.cfg.Path("webpush-subscriptions.json")); serr != nil {
+		warn("could not open web push subscriptions: %v", serr)
+	} else {
+		pushSender := webpush.NewSender(vapid, pushStore)
+		webpush.NewHandler(vapid, pushStore, pushSender).WithSameOrigin(trusted, r.cfg.PublicURL).Register(publicMux)
+		pushWatcher := webpush.NewWatcher(instance, pushSender, 3*time.Second)
+		startBackground(func() {
+			pushWatcher.Run(lifecycleCtx)
+		})
+	}
 
 	ports := &loopbackPortPolicy{
 		static:             staticReserved,
