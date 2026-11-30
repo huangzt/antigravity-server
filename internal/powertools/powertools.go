@@ -6,8 +6,10 @@ package powertools
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,13 +40,25 @@ const (
 	ContextAPIPath     = "/__agy/api/powertools/context"
 	LocaleAPIPath      = "/__agy/api/powertools/locale"
 	ProjectsAPIPath    = "/__agy/api/powertools/projects"
+	NetworkAPIPath     = "/__agy/api/powertools/network"
+	PingAPIPath        = "/__agy/api/powertools/ping"
+	HandoffAPIPath     = "/__agy/api/powertools/handoff"
+	HandoffRedeemPath  = "/__agy/handoff"
 	RefreshQuotaPath   = "/__agy/api/powertools/refresh-quotas"
 	SwitchAccountPath  = "/__agy/api/powertools/switch-account"
 	nodeBridgeTimeout  = 45 * time.Second
 	contextBridgeLimit = 10 * time.Second
 	contextCacheTTL    = 2 * time.Second
 	projectsCacheTTL   = 15 * time.Second
+	handoffTTL         = 45 * time.Second
+	maxHandoffTokens   = 64
 )
+
+// IsPublicPath reports whether path should bypass session auth (the CORS ping
+// probe and single-use handoff redemption endpoint).
+func IsPublicPath(path string) bool {
+	return path == PingAPIPath || path == HandoffRedeemPath
+}
 
 //go:embed files/effects.js
 var effectsScript string
@@ -145,22 +160,39 @@ type cachedContext struct {
 	payload    map[string]any
 }
 
+// NetworkEndpoint describes one reachable host address (LAN IP or public URL).
+type NetworkEndpoint struct {
+	URL   string `json:"url"`
+	IP    string `json:"ip,omitempty"`
+	Iface string `json:"iface,omitempty"`
+	Kind  string `json:"kind"` // "public" | "lan" | "vpn"
+}
+
+type handoffEntry struct {
+	expiresAt time.Time
+	nextPath  string
+}
+
 // Handler serves the powertools mobile UI assets and quota/account APIs.
 type Handler struct {
-	instance      *lsproc.Instance
-	pluginDir     string
-	dataDir       string
-	appDataDir    string
-	trusted       []*net.IPNet
-	publicURL     string
-	opMu          sync.Mutex // serializes refresh/switch Node calls
-	ctxMu         sync.Mutex
-	ctxCache      map[string]cachedContext
-	localeMu      sync.Mutex
-	localeCache   map[string][]byte
-	projectsMu    sync.Mutex
-	projectsAt    time.Time
-	projectsCache []ProjectPathView
+	instance       *lsproc.Instance
+	pluginDir      string
+	dataDir        string
+	appDataDir     string
+	trusted        []*net.IPNet
+	publicURL      string
+	listenPort     int
+	sessionStarter func(http.ResponseWriter, *http.Request) error
+	opMu           sync.Mutex // serializes refresh/switch Node calls
+	ctxMu          sync.Mutex
+	ctxCache       map[string]cachedContext
+	localeMu       sync.Mutex
+	localeCache    map[string][]byte
+	projectsMu     sync.Mutex
+	projectsAt     time.Time
+	projectsCache  []ProjectPathView
+	handoffMu      sync.Mutex
+	handoffs       map[string]handoffEntry
 }
 
 // NewHandler builds a powertools handler targeting instance and auto-discovering
@@ -181,8 +213,10 @@ func NewHandler(instance *lsproc.Instance) *Handler {
 		pluginDir:   pluginDir,
 		dataDir:     dataDir,
 		appDataDir:  appDataDir,
+		listenPort:  8765,
 		ctxCache:    make(map[string]cachedContext),
 		localeCache: make(map[string][]byte),
+		handoffs:    make(map[string]handoffEntry),
 	}
 }
 
@@ -190,6 +224,21 @@ func NewHandler(instance *lsproc.Instance) *Handler {
 func (h *Handler) WithSameOrigin(trusted []*net.IPNet, publicURL string) *Handler {
 	h.trusted = trusted
 	h.publicURL = publicURL
+	return h
+}
+
+// WithListenPort sets the local HTTP listen port used when building LAN URLs.
+func (h *Handler) WithListenPort(port int) *Handler {
+	if port > 0 {
+		h.listenPort = port
+	}
+	return h
+}
+
+// WithSessionStarter wires Authenticator.StartSession for seamless single-use
+// cross-origin network handoff without re-typing the password.
+func (h *Handler) WithSessionStarter(fn func(http.ResponseWriter, *http.Request) error) *Handler {
+	h.sessionStarter = fn
 	return h
 }
 
@@ -202,6 +251,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(ContextAPIPath, h.handleContext)
 	mux.HandleFunc(LocaleAPIPath, h.handleLocalePack)
 	mux.HandleFunc(ProjectsAPIPath, h.handleProjects)
+	mux.HandleFunc(NetworkAPIPath, h.handleNetwork)
+	mux.HandleFunc(PingAPIPath, h.handlePing)
+	mux.HandleFunc(HandoffAPIPath, h.handleCreateHandoff)
+	mux.HandleFunc(HandoffRedeemPath, h.handleRedeemHandoff)
 	mux.HandleFunc(RefreshQuotaPath, h.handleRefreshQuotas)
 	mux.HandleFunc(SwitchAccountPath, h.handleSwitchAccount)
 }
@@ -380,6 +433,218 @@ console.log(JSON.stringify({ lang, available: Boolean(pack), pack: pack || null 
 		}
 	}
 	return nil, errors.New("empty locale pack output")
+}
+
+func (h *Handler) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	port := h.listenPort
+	if port <= 0 {
+		port = 8765
+	}
+	endpoints := make([]NetworkEndpoint, 0, 4)
+	if pub := strings.TrimRight(strings.TrimSpace(h.publicURL), "/"); pub != "" {
+		endpoints = append(endpoints, NetworkEndpoint{URL: pub, Kind: "public"})
+	}
+	for _, lan := range discoverLANEndpoints(port) {
+		endpoints = append(endpoints, lan)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"publicUrl":   strings.TrimRight(strings.TrimSpace(h.publicURL), "/"),
+		"listenPort":  port,
+		"endpoints":   endpoints,
+		"hasHandoff":  h.sessionStarter != nil,
+		"fetchedAtMs": time.Now().UnixMilli(),
+	})
+}
+
+func (h *Handler) handlePing(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Private-Network", "true")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}
+}
+
+func sanitizeRelativeNext(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsAny(s, "\r\n\\") {
+		return "/"
+	}
+	return s
+}
+
+func (h *Handler) handleCreateHandoff(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	if h.sessionStarter == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"token": ""})
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 2048))
+	var req struct {
+		Next string `json:"next"`
+	}
+	_ = json.Unmarshal(body, &req)
+	nextPath := sanitizeRelativeNext(req.Next)
+
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to create handoff token"})
+		return
+	}
+	tok := base64.RawURLEncoding.EncodeToString(buf)
+
+	h.handoffMu.Lock()
+	if h.handoffs == nil {
+		h.handoffs = make(map[string]handoffEntry)
+	}
+	now := time.Now()
+	for k, v := range h.handoffs {
+		if now.After(v.expiresAt) {
+			delete(h.handoffs, k)
+		}
+	}
+	if len(h.handoffs) >= maxHandoffTokens {
+		h.handoffs = make(map[string]handoffEntry)
+	}
+	h.handoffs[tok] = handoffEntry{expiresAt: now.Add(handoffTTL), nextPath: nextPath}
+	h.handoffMu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token": tok,
+		"next":  nextPath,
+	})
+}
+
+func (h *Handler) handleRedeemHandoff(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+
+	tok := strings.TrimSpace(r.URL.Query().Get("t"))
+	fallbackNext := sanitizeRelativeNext(r.URL.Query().Get("next"))
+	if tok == "" || h.sessionStarter == nil {
+		http.Redirect(w, r, fallbackNext, http.StatusFound)
+		return
+	}
+
+	h.handoffMu.Lock()
+	entry, ok := h.handoffs[tok]
+	delete(h.handoffs, tok)
+	h.handoffMu.Unlock()
+
+	if !ok || time.Now().After(entry.expiresAt) {
+		http.Redirect(w, r, fallbackNext, http.StatusFound)
+		return
+	}
+	if err := h.sessionStarter(w, r); err != nil {
+		http.Redirect(w, r, fallbackNext, http.StatusFound)
+		return
+	}
+	dest := entry.nextPath
+	if dest == "" {
+		dest = fallbackNext
+	}
+	http.Redirect(w, r, dest, http.StatusFound)
+}
+
+func discoverLANEndpoints(port int) []NetworkEndpoint {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []NetworkEndpoint
+	seen := map[string]bool{}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		name := strings.ToLower(iface.Name)
+		if strings.HasPrefix(name, "lo") || strings.HasPrefix(name, "awdl") || strings.HasPrefix(name, "llw") ||
+			strings.HasPrefix(name, "anpi") || strings.HasPrefix(name, "bridge") || strings.HasPrefix(name, "docker") ||
+			strings.HasPrefix(name, "veth") || strings.HasPrefix(name, "virbr") || strings.HasPrefix(name, "vmnet") {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok || ipNet.IP == nil {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsLinkLocalMulticast() {
+				continue
+			}
+			ipStr := ip4.String()
+			if seen[ipStr] {
+				continue
+			}
+			kind := ""
+			if strings.HasPrefix(name, "utun") || strings.HasPrefix(name, "tun") || strings.HasPrefix(name, "wg") || strings.HasPrefix(name, "tailscale") {
+				if isPrivateRFC1918(ip4) || isCGNAT(ip4) {
+					kind = "vpn"
+				} else {
+					continue
+				}
+			} else if isPrivateRFC1918(ip4) {
+				kind = "lan"
+			} else if isCGNAT(ip4) {
+				kind = "vpn"
+			} else {
+				continue
+			}
+			seen[ipStr] = true
+			out = append(out, NetworkEndpoint{
+				URL:   fmt.Sprintf("http://%s:%d", ipStr, port),
+				IP:    ipStr,
+				Iface: iface.Name,
+				Kind:  kind,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind == "lan"
+		}
+		return out[i].Iface < out[j].Iface
+	})
+	return out
+}
+
+func isPrivateRFC1918(ip net.IP) bool {
+	return ip[0] == 10 ||
+		(ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) ||
+		(ip[0] == 192 && ip[1] == 168)
+}
+
+func isCGNAT(ip net.IP) bool {
+	return ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127
 }
 
 func (h *Handler) handleOverview(w http.ResponseWriter, r *http.Request) {

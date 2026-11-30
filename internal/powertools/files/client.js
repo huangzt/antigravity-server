@@ -1350,6 +1350,13 @@
     '.agy-pt-slider{flex:1;accent-color:#3b82f6;height:4px;cursor:pointer}',
     '.agy-pt-slider-val{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;min-width:34px;text-align:right;color:var(--muted-foreground,#a1a1aa)}',
     '.agy-pt-sb-preview{position:relative;margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid var(--border,rgba(128,128,128,0.18));background:var(--card,#141419);display:flex;align-items:center;justify-content:space-between;gap:8px;overflow:hidden}',
+    '.agy-pt-net-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--border,rgba(128,128,128,0.14))}',
+    '.agy-pt-net-url{font-size:12.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.agy-pt-net-meta{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:11px;color:var(--muted-foreground,#9ca3af)}',
+    '.agy-pt-net-add{display:flex;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border,rgba(128,128,128,0.14))}',
+    '.agy-pt-input{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--border,rgba(128,128,128,0.26));background:var(--card,#18181f);color:var(--foreground,#f4f4f5);font-size:12px;outline:none}',
+    '.agy-pt-input:focus{border-color:#3b82f6}',
+    '#agy-pt-net-banner{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 74px);transform:translateX(-50%);z-index:9990;display:flex;align-items:center;gap:8px;max-width:min(94vw,420px);padding:8px 10px 8px 13px;border-radius:999px;background:rgba(20,20,26,0.94);color:#f4f4f5;border:1px solid rgba(52,211,153,0.42);box-shadow:0 8px 28px rgba(0,0,0,0.45);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font:500 12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}',
     '.agy-pt-footer{text-align:center;font-size:11px;color:var(--muted-foreground,#71717a);opacity:0.75;padding-top:4px}'
   ].join("\n");
   (document.head || document.documentElement).appendChild(styleEl);
@@ -2359,6 +2366,9 @@
     html += "</div>";
     html += "</div>";
 
+    // Card 3: Network Route Switcher (Domain <-> Wi-Fi / Ethernet LAN IP)
+    html += renderNetworkCard();
+
     html += '<div class="agy-pt-footer">Antigravity Server Enhanced</div>';
     return html;
   }
@@ -2992,7 +3002,10 @@
           activeTab = next;
           confirmSwitchId = "";
           renderSheet();
-          if (activeTab === "settings" && window.__agyWebPush) window.__agyWebPush.refresh();
+          if (activeTab === "settings") {
+            if (window.__agyWebPush) window.__agyWebPush.refresh();
+            refreshNetworkRoutes(true);
+          }
         }
       };
     });
@@ -3030,6 +3043,25 @@
     if (langSel) langSel.onchange = function () { applyLang(langSel.value); };
     var compactSwitch = document.getElementById("agy-pt-switch-compact");
     if (compactSwitch) compactSwitch.onclick = function () { applyCompact(!compactEnabled); };
+
+    // Network Switcher Card bindings
+    var netProbeBtn = document.getElementById("agy-pt-net-probe");
+    if (netProbeBtn) netProbeBtn.onclick = function () { refreshNetworkRoutes(true); };
+    backdropEl.querySelectorAll("[data-net-switch]").forEach(function (b) {
+      b.onclick = function () { switchNetworkRoute(b.getAttribute("data-net-switch")); };
+    });
+    backdropEl.querySelectorAll("[data-net-del]").forEach(function (b) {
+      b.onclick = function () { removeCustomRoute(b.getAttribute("data-net-del")); };
+    });
+    var netAddBtn = document.getElementById("agy-pt-net-add-btn");
+    var netAddInput = document.getElementById("agy-pt-net-add-input");
+    if (netAddBtn && netAddInput) {
+      var doAdd = function () {
+        if (addCustomRoute(netAddInput.value)) netAddInput.value = "";
+      };
+      netAddBtn.onclick = doAdd;
+      netAddInput.onkeydown = function (ev) { if (ev.key === "Enter") { ev.preventDefault(); doAdd(); } };
+    }
 
     // Motion & Glow tab controls
     var fxApi = window.__agyPowertoolsEffects;
@@ -3533,6 +3565,579 @@
     }
   }
 
+  // 9. Network Route Switcher (Domain <-> Wi-Fi / Ethernet LAN IP, auto-probe & 1-tap handoff)
+  var KEY_CUSTOM_ROUTES = "agy_pt_custom_routes_v1";
+  var NET_STRINGS = {
+    "zh-CN": {
+      title: "网络线路切换",
+      desc: "外出用域名、在家或公司用局域网 IP；切换自动免密直达当前会话。仅在测通可用时才主动提示。",
+      probeBtn: "检测连通",
+      probing: "检测中…",
+      kindPublic: "外网域名",
+      kindLan: "局域网直连",
+      kindVpn: "组网 IP",
+      kindCustom: "自定义",
+      statusCurrent: "当前使用",
+      statusOnline: "已连通 · {ms}ms",
+      statusOffline: "未连通",
+      statusManual: "需手动直连",
+      statusChecking: "检测中…",
+      switchBtn: "切换",
+      directBtn: "直连",
+      switching: "切换中…",
+      addPlaceholder: "添加备用地址，如 http://192.168.1.10:8765",
+      addBtn: "添加",
+      httpsHint: "当前为安全域名访问，Safari 不允许静默探测局域网 HTTP IP；回到家或公司 Wi-Fi 后可直接点上方「直连」。",
+      bannerOnline: "{kind}已连通 ({ms}ms)",
+      bannerSwitch: "切换"
+    },
+    "zh-TW": {
+      title: "網路線路切換",
+      desc: "外出用網域、在家或公司用區域網路 IP；切換自動免密直達目前會話，僅在測通時主動提示。",
+      probeBtn: "檢測連通",
+      probing: "檢測中…",
+      kindPublic: "外網網域",
+      kindLan: "區網直連",
+      kindVpn: "組網 IP",
+      kindCustom: "自訂",
+      statusCurrent: "目前使用",
+      statusOnline: "已連通 · {ms}ms",
+      statusOffline: "未連通",
+      statusManual: "需手動直連",
+      statusChecking: "檢測中…",
+      switchBtn: "切換",
+      directBtn: "直連",
+      switching: "切換中…",
+      addPlaceholder: "新增備用網址，如 http://192.168.1.10:8765",
+      addBtn: "新增",
+      httpsHint: "目前為安全網域存取，Safari 不允許靜默探測區網 HTTP IP；回到家或公司 Wi-Fi 後可直接點上方「直連」。",
+      bannerOnline: "{kind}已連通 ({ms}ms)",
+      bannerSwitch: "切換"
+    },
+    "en": {
+      title: "Network Switcher",
+      desc: "Use your public domain outside and LAN IP on home/office Wi-Fi. Switching keeps your login & current chat; alerts only show when verified reachable.",
+      probeBtn: "Check",
+      probing: "Checking…",
+      kindPublic: "Public Domain",
+      kindLan: "LAN Direct",
+      kindVpn: "VPN IP",
+      kindCustom: "Custom",
+      statusCurrent: "Current",
+      statusOnline: "Online · {ms}ms",
+      statusOffline: "Unreachable",
+      statusManual: "Manual direct",
+      statusChecking: "Checking…",
+      switchBtn: "Switch",
+      directBtn: "Open",
+      switching: "Switching…",
+      addPlaceholder: "Add URL, e.g. http://192.168.1.10:8765",
+      addBtn: "Add",
+      httpsHint: "While on HTTPS, Safari blocks silent probing of HTTP LAN IPs. Tap Open above once connected to home/office Wi-Fi.",
+      bannerOnline: "{kind} reachable ({ms}ms)",
+      bannerSwitch: "Switch"
+    },
+    "ja": {
+      title: "ネットワーク切替",
+      desc: "外出時はドメイン、自宅・社内では LAN IP へパスワード不要で切替。接続確認できた場合のみ通知します。",
+      probeBtn: "接続確認",
+      probing: "確認中…",
+      kindPublic: "外部ドメイン",
+      kindLan: "LAN 直結",
+      kindVpn: "VPN IP",
+      kindCustom: "カスタム",
+      statusCurrent: "使用中",
+      statusOnline: "接続可 · {ms}ms",
+      statusOffline: "未接続",
+      statusManual: "手動接続",
+      statusChecking: "確認中…",
+      switchBtn: "切替",
+      directBtn: "開く",
+      switching: "切替中…",
+      addPlaceholder: "予備URLを追加 (例 http://192.168.1.10:8765)",
+      addBtn: "追加",
+      httpsHint: "HTTPS 閲覧中は Safari の制限で HTTP LAN を自動検出できません。同じ Wi-Fi 接続後に上の「開く」を押してください。",
+      bannerOnline: "{kind} 接続可能 ({ms}ms)",
+      bannerSwitch: "切替"
+    },
+    "ko": {
+      title: "네트워크 전환",
+      desc: "외출 시 도메인, 집/회사 Wi-Fi에서는 LAN IP로 재로그인 없이 전환합니다. 연결이 확인될 때만 안내합니다.",
+      probeBtn: "연결 확인",
+      probing: "확인 중…",
+      kindPublic: "외부 도메인",
+      kindLan: "LAN 직결",
+      kindVpn: "VPN IP",
+      kindCustom: "사용자 지정",
+      statusCurrent: "사용 중",
+      statusOnline: "연결됨 · {ms}ms",
+      statusOffline: "연결 불가",
+      statusManual: "수동 연결",
+      statusChecking: "확인 중…",
+      switchBtn: "전환",
+      directBtn: "열기",
+      switching: "전환 중…",
+      addPlaceholder: "예비 주소 추가 (예: http://192.168.1.10:8765)",
+      addBtn: "추가",
+      httpsHint: "HTTPS 페이지에서는 Safari 보안 정책상 HTTP LAN 자동 탐지가 제한됩니다. 같은 Wi-Fi 연결 후 '열기'를 눌러 주세요.",
+      bannerOnline: "{kind} 연결 가능 ({ms}ms)",
+      bannerSwitch: "전환"
+    },
+    "fr": {
+      title: "Changement de réseau",
+      desc: "Domaine public à l'extérieur, IP locale au bureau ou à la maison. Bascule sans ressaisir le mot de passe ; alerte uniquement si joignable.",
+      probeBtn: "Tester",
+      probing: "Test…",
+      kindPublic: "Domaine public",
+      kindLan: "LAN direct",
+      kindVpn: "IP VPN",
+      kindCustom: "Personnalisé",
+      statusCurrent: "Actuel",
+      statusOnline: "En ligne · {ms}ms",
+      statusOffline: "Hors ligne",
+      statusManual: "Accès manuel",
+      statusChecking: "Test…",
+      switchBtn: "Basculer",
+      directBtn: "Ouvrir",
+      switching: "Bascule…",
+      addPlaceholder: "Ajouter une URL, ex. http://192.168.1.10:8765",
+      addBtn: "Ajouter",
+      httpsHint: "En HTTPS, Safari bloque le test silencieux des IP LAN HTTP. Appuyez sur Ouvrir une fois sur le Wi-Fi local.",
+      bannerOnline: "{kind} joignable ({ms}ms)",
+      bannerSwitch: "Basculer"
+    },
+    "de": {
+      title: "Netzwerkwechsel",
+      desc: "Unterwegs per Domain, im WLAN per LAN-IP — nahtloser Wechsel im selben Chat. Hinweis nur bei bestätigter Erreichbarkeit.",
+      probeBtn: "Prüfen",
+      probing: "Prüfe…",
+      kindPublic: "Domain",
+      kindLan: "LAN direkt",
+      kindVpn: "VPN-IP",
+      kindCustom: "Benutzerdef.",
+      statusCurrent: "Aktiv",
+      statusOnline: "Online · {ms}ms",
+      statusOffline: "Nicht erreichbar",
+      statusManual: "Manuell öffnen",
+      statusChecking: "Prüfe…",
+      switchBtn: "Wechseln",
+      directBtn: "Öffnen",
+      switching: "Wechsle…",
+      addPlaceholder: "URL hinzufügen, z. B. http://192.168.1.10:8765",
+      addBtn: "Hinzuf.",
+      httpsHint: "Auf HTTPS blockiert Safari stille Prüfungen von HTTP-LAN-IPs. Im lokalen WLAN einfach oben auf Öffnen tippen.",
+      bannerOnline: "{kind} erreichbar ({ms}ms)",
+      bannerSwitch: "Wechseln"
+    },
+    "es": {
+      title: "Cambio de red",
+      desc: "Usa tu dominio fuera y la IP local en casa u oficina sin volver a iniciar sesión. Solo avisa cuando está accesible.",
+      probeBtn: "Comprobar",
+      probing: "Probando…",
+      kindPublic: "Dominio público",
+      kindLan: "LAN directa",
+      kindVpn: "IP VPN",
+      kindCustom: "Personalizada",
+      statusCurrent: "Actual",
+      statusOnline: "En línea · {ms}ms",
+      statusOffline: "Sin conexión",
+      statusManual: "Acceso manual",
+      statusChecking: "Probando…",
+      switchBtn: "Cambiar",
+      directBtn: "Abrir",
+      switching: "Cambiando…",
+      addPlaceholder: "Añadir URL, ej. http://192.168.1.10:8765",
+      addBtn: "Añadir",
+      httpsHint: "En HTTPS, Safari bloquea la detección automática de IP LAN HTTP. Toca Abrir al conectarte al Wi-Fi local.",
+      bannerOnline: "{kind} disponible ({ms}ms)",
+      bannerSwitch: "Cambiar"
+    },
+    "pt-BR": {
+      title: "Troca de rede",
+      desc: "Use o domínio fora e o IP local no Wi-Fi de casa ou trabalho sem redigitar senha. Avisa somente quando acessível.",
+      probeBtn: "Testar",
+      probing: "Testando…",
+      kindPublic: "Domínio público",
+      kindLan: "LAN direta",
+      kindVpn: "IP VPN",
+      kindCustom: "Personalizado",
+      statusCurrent: "Atual",
+      statusOnline: "Online · {ms}ms",
+      statusOffline: "Indisponível",
+      statusManual: "Acesso manual",
+      statusChecking: "Testando…",
+      switchBtn: "Trocar",
+      directBtn: "Abrir",
+      switching: "Trocando…",
+      addPlaceholder: "Adicionar URL, ex. http://192.168.1.10:8765",
+      addBtn: "Add",
+      httpsHint: "Em HTTPS, o Safari bloqueia o teste silencioso de IPs LAN HTTP. Toque em Abrir quando estiver no Wi-Fi local.",
+      bannerOnline: "{kind} disponível ({ms}ms)",
+      bannerSwitch: "Trocar"
+    },
+    "ru": {
+      title: "Переключение сети",
+      desc: "Домен вне дома и локальный IP в Wi-Fi без повторного входа. Подсказка появляется только если адрес реально доступен.",
+      probeBtn: "Проверить",
+      probing: "Проверка…",
+      kindPublic: "Внешний домен",
+      kindLan: "Локальная сеть",
+      kindVpn: "VPN IP",
+      kindCustom: "Свой адрес",
+      statusCurrent: "Текущий",
+      statusOnline: "Доступен · {ms}мс",
+      statusOffline: "Недоступен",
+      statusManual: "Вручную",
+      statusChecking: "Проверка…",
+      switchBtn: "Перейти",
+      directBtn: "Открыть",
+      switching: "Переход…",
+      addPlaceholder: "Добавить URL, напр. http://192.168.1.10:8765",
+      addBtn: "Добавить",
+      httpsHint: "С HTTPS Safari блокирует фоновую проверку HTTP LAN IP. В локальном Wi-Fi просто нажмите «Открыть».",
+      bannerOnline: "{kind} доступен ({ms}мс)",
+      bannerSwitch: "Перейти"
+    },
+    "vi": {
+      title: "Chuyển mạng",
+      desc: "Dùng tên miền khi ra ngoài, IP nội bộ khi ở nhà/công ty mà không cần đăng nhập lại. Chỉ gợi ý khi kiểm tra thông.",
+      probeBtn: "Kiểm tra",
+      probing: "Đang kiểm tra…",
+      kindPublic: "Tên miền",
+      kindLan: "LAN nội bộ",
+      kindVpn: "IP VPN",
+      kindCustom: "Tùy chỉnh",
+      statusCurrent: "Hiện tại",
+      statusOnline: "Thông · {ms}ms",
+      statusOffline: "Không thông",
+      statusManual: "Mở thủ công",
+      statusChecking: "Đang kiểm tra…",
+      switchBtn: "Chuyển",
+      directBtn: "Mở",
+      switching: "Đang chuyển…",
+      addPlaceholder: "Thêm địa chỉ, VD http://192.168.1.10:8765",
+      addBtn: "Thêm",
+      httpsHint: "Khi đang ở HTTPS, Safari chặn dò ngầm IP LAN HTTP. Hãy nhấn Mở khi đã kết nối Wi-Fi nội bộ.",
+      bannerOnline: "{kind} đã thông ({ms}ms)",
+      bannerSwitch: "Chuyển"
+    },
+    "tr": {
+      title: "Ağ Değiştirici",
+      desc: "Dışarıda alan adı, evde/ofiste yerel IP ile şifresiz geçiş. Yalnızca erişilebilir olduğu doğrulandığında bildirir.",
+      probeBtn: "Kontrol et",
+      probing: "Kontrol…",
+      kindPublic: "Genel Alan Adı",
+      kindLan: "Yerel Ağ (LAN)",
+      kindVpn: "VPN IP",
+      kindCustom: "Özel",
+      statusCurrent: "Mevcut",
+      statusOnline: "Erişilebilir · {ms}ms",
+      statusOffline: "Erişilemiyor",
+      statusManual: "Elle aç",
+      statusChecking: "Kontrol…",
+      switchBtn: "Geç",
+      directBtn: "Aç",
+      switching: "Geçiliyor…",
+      addPlaceholder: "URL ekle, ör. http://192.168.1.10:8765",
+      addBtn: "Ekle",
+      httpsHint: "HTTPS üzerinden Safari, HTTP LAN IP kontrolünü engeller. Yerel Wi-Fi'a bağlanınca yukarıdan Aç'a dokunun.",
+      bannerOnline: "{kind} erişilebilir ({ms}ms)",
+      bannerSwitch: "Geç"
+    }
+  };
+
+  function tn(key, vars) {
+    var d = NET_STRINGS[currentLang] || NET_STRINGS["zh-CN"];
+    var out = d[key] || NET_STRINGS["en"][key] || key;
+    if (vars) {
+      for (var k in vars) {
+        if (Object.prototype.hasOwnProperty.call(vars, k)) {
+          out = out.split("{" + k + "}").join(String(vars[k]));
+        }
+      }
+    }
+    return out;
+  }
+
+  var networkState = {
+    routes: [], // { url, origin, kind, iface, custom, status: 'current'|'checking'|'online'|'offline'|'manual', latencyMs }
+    probing: false,
+    switchingUrl: "",
+    dismissedBannerOrigin: ""
+  };
+  try { networkState.dismissedBannerOrigin = sessionStorage.getItem("agy_pt_net_dismissed") || ""; } catch (e) {}
+
+  function normalizeOrigin(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "";
+    if (!/^https?:\/\//i.test(s)) s = "http://" + s;
+    try {
+      var u = new URL(s);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      return u.origin;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function loadCustomRoutes() {
+    try {
+      var raw = localStorage.getItem(KEY_CUSTOM_ROUTES);
+      var arr = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(arr)) return [];
+      return arr.map(normalizeOrigin).filter(Boolean);
+    } catch (e) { return []; }
+  }
+
+  function saveCustomRoutes(list) {
+    try { localStorage.setItem(KEY_CUSTOM_ROUTES, JSON.stringify(list)); } catch (e) {}
+  }
+
+  function addCustomRoute(raw) {
+    var origin = normalizeOrigin(raw);
+    if (!origin) return false;
+    var list = loadCustomRoutes();
+    if (list.indexOf(origin) === -1) {
+      list.push(origin);
+      saveCustomRoutes(list);
+    }
+    refreshNetworkRoutes(true);
+    return true;
+  }
+
+  function removeCustomRoute(origin) {
+    var list = loadCustomRoutes().filter(function (x) { return x !== origin; });
+    saveCustomRoutes(list);
+    refreshNetworkRoutes(false);
+  }
+
+  function routeKindLabel(kind) {
+    if (kind === "public") return tn("kindPublic");
+    if (kind === "lan") return tn("kindLan");
+    if (kind === "vpn") return tn("kindVpn");
+    return tn("kindCustom");
+  }
+
+  function probeSingleRoute(route) {
+    var curOrigin = location.origin;
+    if (route.origin === curOrigin) {
+      route.status = "current";
+      route.latencyMs = 0;
+      return Promise.resolve(route);
+    }
+    var isMixedBlock = location.protocol === "https:" && route.origin.indexOf("http://") === 0;
+    route.status = "checking";
+    var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 1500);
+    var t0 = Date.now();
+    return fetch(route.origin + "/__agy/api/powertools/ping", {
+      method: "GET",
+      mode: "cors",
+      cache: "no-store",
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (r) {
+      clearTimeout(timer);
+      if (r && r.ok) {
+        route.status = "online";
+        route.latencyMs = Math.max(1, Date.now() - t0);
+      } else {
+        route.status = isMixedBlock ? "manual" : "offline";
+        route.latencyMs = null;
+      }
+      return route;
+    }).catch(function () {
+      clearTimeout(timer);
+      route.status = isMixedBlock ? "manual" : "offline";
+      route.latencyMs = null;
+      return route;
+    });
+  }
+
+  function renderNetworkBanner() {
+    var old = document.getElementById("agy-pt-net-banner");
+    if (sheetOpen || location.pathname.indexOf("/__agy/") === 0) {
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      return;
+    }
+    // Only suggest an alternate route that is ACTUALLY verified online right now!
+    var curIsLan = /^http:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.)/.test(location.origin);
+    var best = null;
+    for (var i = 0; i < networkState.routes.length; i++) {
+      var r = networkState.routes[i];
+      if (r.status !== "online" || r.origin === location.origin) continue;
+      if (r.origin === networkState.dismissedBannerOrigin) continue;
+      // On public domain -> prefer any reachable LAN/VPN/custom route; on LAN -> suggest only faster LAN or public if desired
+      if (!curIsLan && (r.kind === "lan" || r.kind === "vpn" || r.custom)) {
+        if (!best || (r.latencyMs || 9999) < (best.latencyMs || 9999)) best = r;
+      } else if (curIsLan && r.kind === "lan") {
+        if (!best || (r.latencyMs || 9999) < (best.latencyMs || 9999)) best = r;
+      }
+    }
+    if (!best) {
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      return;
+    }
+    if (!document.body) return;
+    var el = old || document.createElement("div");
+    el.id = "agy-pt-net-banner";
+    el.setAttribute("data-agy-no-translate", "1");
+    el.innerHTML =
+      '<span style="width:7px;height:7px;border-radius:50%;background:#34d399;flex-shrink:0"></span>'
+      + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(tn("bannerOnline", { kind: routeKindLabel(best.kind), ms: best.latencyMs || 1 })) + "</span>"
+      + '<button type="button" class="agy-pt-btn sm primary" id="agy-pt-net-banner-go" style="padding:4px 10px;border-radius:999px;flex-shrink:0">' + esc(tn("bannerSwitch")) + "</button>"
+      + '<button type="button" id="agy-pt-net-banner-x" aria-label="' + esc(t("close")) + '" style="border:none;background:transparent;color:#a1a1aa;cursor:pointer;padding:2px 4px;font-size:14px;line-height:1">×</button>';
+    if (!el.isConnected) document.body.appendChild(el);
+    var goBtn = document.getElementById("agy-pt-net-banner-go");
+    if (goBtn) goBtn.onclick = function () { switchNetworkRoute(best.origin); };
+    var xBtn = document.getElementById("agy-pt-net-banner-x");
+    if (xBtn) xBtn.onclick = function () {
+      networkState.dismissedBannerOrigin = best.origin;
+      try { sessionStorage.setItem("agy_pt_net_dismissed", best.origin); } catch (e) {}
+      renderNetworkBanner();
+    };
+  }
+
+  function refreshNetworkRoutes(runProbe) {
+    return api("/__agy/api/powertools/network").then(function (d) {
+      var list = [];
+      var seen = {};
+      var serverRoutes = (d && Array.isArray(d.endpoints)) ? d.endpoints : [];
+      for (var i = 0; i < serverRoutes.length; i++) {
+        var orig = normalizeOrigin(serverRoutes[i].url);
+        if (!orig || seen[orig]) continue;
+        seen[orig] = true;
+        list.push({
+          url: orig,
+          origin: orig,
+          kind: serverRoutes[i].kind || "lan",
+          iface: serverRoutes[i].iface || "",
+          custom: false,
+          status: orig === location.origin ? "current" : "checking",
+          latencyMs: null
+        });
+      }
+      var custom = loadCustomRoutes();
+      for (var j = 0; j < custom.length; j++) {
+        if (seen[custom[j]]) continue;
+        seen[custom[j]] = true;
+        list.push({
+          url: custom[j],
+          origin: custom[j],
+          kind: "custom",
+          iface: "",
+          custom: true,
+          status: custom[j] === location.origin ? "current" : "checking",
+          latencyMs: null
+        });
+      }
+      if (!seen[location.origin]) {
+        list.unshift({
+          url: location.origin,
+          origin: location.origin,
+          kind: location.protocol === "https:" ? "public" : "lan",
+          iface: "",
+          custom: false,
+          status: "current",
+          latencyMs: 0
+        });
+      }
+      networkState.routes = list;
+      if (!runProbe) {
+        if (sheetOpen) renderSheet();
+        return list;
+      }
+      networkState.probing = true;
+      if (sheetOpen) renderSheet();
+      return Promise.all(list.map(probeSingleRoute)).then(function () {
+        networkState.probing = false;
+        renderNetworkBanner();
+        if (sheetOpen) renderSheet();
+        return networkState.routes;
+      });
+    }).catch(function () {
+      networkState.probing = false;
+      return networkState.routes;
+    });
+  }
+
+  function switchNetworkRoute(targetOrigin) {
+    if (!targetOrigin || targetOrigin === location.origin) return;
+    networkState.switchingUrl = targetOrigin;
+    if (sheetOpen) renderSheet();
+    var nextPath = (location.pathname || "/") + (location.search || "");
+    api("/__agy/api/powertools/handoff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ next: nextPath })
+    }).then(function (d) {
+      if (d && d.token) {
+        window.location.href = targetOrigin + "/__agy/handoff?t=" + encodeURIComponent(d.token) + "&next=" + encodeURIComponent(nextPath);
+      } else {
+        window.location.href = targetOrigin + nextPath;
+      }
+    }).catch(function () {
+      window.location.href = targetOrigin + nextPath;
+    });
+  }
+
+  function renderNetworkCard() {
+    var routes = networkState.routes || [];
+    var hasManualHttp = routes.some(function (r) { return r.status === "manual"; });
+    var html = '<div class="agy-pt-card">';
+    html += '<div class="agy-pt-card-head" style="margin-bottom:4px">';
+    html += '<div class="agy-pt-card-title-row">';
+    html += '<div class="agy-pt-sec-icon green">'
+      + '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>'
+      + "</svg></div>";
+    html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(tn("title")) + "</div></div>";
+    html += "</div>";
+    html += '<button type="button" class="agy-pt-btn sm" id="agy-pt-net-probe"' + (networkState.probing ? " disabled" : "") + ">" + esc(networkState.probing ? tn("probing") : tn("probeBtn")) + "</button>";
+    html += "</div>";
+    html += '<div class="agy-pt-sub" style="margin-top:0;margin-bottom:8px">' + esc(tn("desc")) + "</div>";
+
+    for (var i = 0; i < routes.length; i++) {
+      var r = routes[i];
+      var displayHost = r.origin.replace(/^https?:\/\//i, "");
+      var kindLbl = routeKindLabel(r.kind) + (r.iface ? " (" + r.iface + ")" : "");
+      var statusBadge = "";
+      var actionBtn = "";
+      if (r.status === "current") {
+        statusBadge = '<span class="agy-pt-pill-badge green">' + esc(tn("statusCurrent")) + "</span>";
+      } else if (r.status === "online") {
+        statusBadge = '<span style="color:#4ade80;font-weight:600">' + esc(tn("statusOnline", { ms: r.latencyMs || 1 })) + "</span>";
+        actionBtn = '<button type="button" class="agy-pt-btn sm primary" data-net-switch="' + esc(r.origin) + '"' + (networkState.switchingUrl ? " disabled" : "") + ">" + esc(networkState.switchingUrl === r.origin ? tn("switching") : tn("switchBtn")) + "</button>";
+      } else if (r.status === "manual") {
+        statusBadge = '<span>' + esc(tn("statusManual")) + "</span>";
+        actionBtn = '<button type="button" class="agy-pt-btn sm" data-net-switch="' + esc(r.origin) + '"' + (networkState.switchingUrl ? " disabled" : "") + ">" + esc(networkState.switchingUrl === r.origin ? tn("switching") : tn("directBtn")) + "</button>";
+      } else if (r.status === "checking") {
+        statusBadge = '<span>' + esc(tn("statusChecking")) + "</span>";
+      } else {
+        statusBadge = '<span>' + esc(tn("statusOffline")) + "</span>";
+      }
+      html += '<div class="agy-pt-net-item">';
+      html += '<div style="min-width:0;flex:1"><div class="agy-pt-net-url">' + esc(displayHost) + '</div><div class="agy-pt-net-meta"><span>' + esc(kindLbl) + "</span>" + (r.status !== "current" ? "<span>·</span>" + statusBadge : "") + "</div></div>";
+      html += '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">';
+      if (r.status === "current") html += statusBadge;
+      else if (actionBtn) html += actionBtn;
+      if (r.custom && r.status !== "current") {
+        html += '<button type="button" class="agy-pt-btn sm" data-net-del="' + esc(r.origin) + '" style="padding:4px 7px;opacity:.7" aria-label="Remove">×</button>';
+      }
+      html += "</div></div>";
+    }
+
+    if (hasManualHttp) {
+      html += '<div class="agy-pt-callout" style="margin-top:8px">' + esc(tn("httpsHint")) + "</div>";
+    }
+
+    html += '<div class="agy-pt-net-add">'
+      + '<input type="url" id="agy-pt-net-add-input" class="agy-pt-input" placeholder="' + esc(tn("addPlaceholder")) + '">'
+      + '<button type="button" id="agy-pt-net-add-btn" class="agy-pt-btn sm">' + esc(tn("addBtn")) + "</button>"
+      + "</div>";
+    html += "</div>";
+    return html;
+  }
+
   // Escape key closes sheet
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && sheetOpen) closeSheet();
@@ -3546,6 +4151,7 @@
     bindPushController();
     fetchOverview();
     fetchProjects(false);
+    refreshNetworkRoutes(true);
     installProjectPathMenuFeature();
     ensureHeaderButton();
     if (typeof MutationObserver === "function" && document.body) {
@@ -3566,6 +4172,9 @@
     if (!document.hidden && !switchingId) fetchOverview();
   }, 120000);
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && !switchingId) fetchOverview();
+    if (!document.hidden && !switchingId) {
+      fetchOverview();
+      refreshNetworkRoutes(true);
+    }
   });
 })();

@@ -314,3 +314,66 @@ func TestProjectsEndpointDecodesFileURIs(t *testing.T) {
 		t.Fatalf("unexpected projects: %+v", parsed.Projects)
 	}
 }
+
+func TestNetworkPingAndSingleUseHandoff(t *testing.T) {
+	sessionsIssued := 0
+	h := &Handler{
+		publicURL:  "https://mac.example.com:8444",
+		listenPort: 8765,
+		sessionStarter: func(w http.ResponseWriter, r *http.Request) error {
+			sessionsIssued++
+			http.SetCookie(w, &http.Cookie{Name: "agy_session", Value: "issued-session", Path: "/"})
+			return nil
+		},
+		handoffs: make(map[string]handoffEntry),
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	if !IsPublicPath(PingAPIPath) || !IsPublicPath(HandoffRedeemPath) || IsPublicPath(NetworkAPIPath) || IsPublicPath(HandoffAPIPath) {
+		t.Fatal("unexpected IsPublicPath policy")
+	}
+
+	// 1. Ping returns CORS + Private-Network headers
+	recPing := httptest.NewRecorder()
+	mux.ServeHTTP(recPing, httptest.NewRequest(http.MethodGet, PingAPIPath, nil))
+	if recPing.Code != http.StatusOK || recPing.Header().Get("Access-Control-Allow-Private-Network") != "true" {
+		t.Fatalf("unexpected ping response: %d headers=%v", recPing.Code, recPing.Header())
+	}
+
+	// 2. Network discovery includes publicUrl and listenPort
+	recNet := httptest.NewRecorder()
+	mux.ServeHTTP(recNet, httptest.NewRequest(http.MethodGet, NetworkAPIPath, nil))
+	if recNet.Code != http.StatusOK || !strings.Contains(recNet.Body.String(), "https://mac.example.com:8444") {
+		t.Fatalf("unexpected network response: %d %s", recNet.Code, recNet.Body.String())
+	}
+
+	// 3. Create single-use handoff token & redeem once; second redemption must not issue a session
+	createReq := httptest.NewRequest(http.MethodPost, HandoffAPIPath, strings.NewReader(`{"next":"/c/abc-123"}`))
+	createReq.Host = "mac.example.com:8444"
+	createReq.Header.Set("Origin", "https://mac.example.com:8444")
+	recCreate := httptest.NewRecorder()
+	mux.ServeHTTP(recCreate, createReq)
+	if recCreate.Code != http.StatusOK {
+		t.Fatalf("handoff create status=%d body=%s", recCreate.Code, recCreate.Body.String())
+	}
+	var created struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil || created.Token == "" {
+		t.Fatalf("expected non-empty handoff token, got %s", recCreate.Body.String())
+	}
+
+	recRedeem1 := httptest.NewRecorder()
+	mux.ServeHTTP(recRedeem1, httptest.NewRequest(http.MethodGet, HandoffRedeemPath+"?t="+created.Token+"&next=/c/abc-123", nil))
+	if recRedeem1.Code != http.StatusFound || recRedeem1.Header().Get("Location") != "/c/abc-123" || sessionsIssued != 1 {
+		t.Fatalf("first redeem failed: code=%d loc=%s sessions=%d", recRedeem1.Code, recRedeem1.Header().Get("Location"), sessionsIssued)
+	}
+
+	// Replay attempt must not issue another session
+	recRedeem2 := httptest.NewRecorder()
+	mux.ServeHTTP(recRedeem2, httptest.NewRequest(http.MethodGet, HandoffRedeemPath+"?t="+created.Token+"&next=/c/abc-123", nil))
+	if sessionsIssued != 1 {
+		t.Fatalf("expected single-use handoff token to block replay, sessions=%d", sessionsIssued)
+	}
+}

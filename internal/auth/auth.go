@@ -424,6 +424,13 @@ func (a *Authenticator) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
+// StartSession issues a new authenticated session cookie on w for r.
+// Callers must verify their own authorization (such as a single-use handoff token)
+// before calling this method.
+func (a *Authenticator) StartSession(w http.ResponseWriter, r *http.Request) error {
+	return a.startSession(w, r)
+}
+
 func (a *Authenticator) startSession(w http.ResponseWriter, r *http.Request) error {
 	raw, err := a.sessions.Create(r.UserAgent(), ClientIP(r, a.trusted))
 	if err != nil {

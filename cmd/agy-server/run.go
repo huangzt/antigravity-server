@@ -420,7 +420,7 @@ func (r *runner) start(runCtx context.Context) error {
 		Trusted:      trusted,
 		PublicURL:    r.cfg.PublicURL,
 		LoginPage:    ui.LoginPage(r.mode == modeLocal && !localTokenMissing(r.mode, instance)),
-		IsPublic:     func(p string) bool { return assets.IsPublicPath(p) || webpush.IsPublicPath(p) },
+		IsPublic:     func(p string) bool { return assets.IsPublicPath(p) || webpush.IsPublicPath(p) || powertools.IsPublicPath(p) },
 		AllowSidecar: p.ValidateSidecarCapability,
 	})
 
@@ -448,7 +448,11 @@ func (r *runner) start(runCtx context.Context) error {
 	rulesMgr.Register(publicMux)
 
 	customplugins.New(r.cfg.Path("custom-plugins")).WithSameOrigin(trusted, r.cfg.PublicURL).WithWorkspace(effectiveWS).Register(publicMux)
-	powertools.NewHandler(instance).WithSameOrigin(trusted, r.cfg.PublicURL).Register(publicMux)
+	powertools.NewHandler(instance).
+		WithSameOrigin(trusted, r.cfg.PublicURL).
+		WithListenPort(r.cfg.Port).
+		WithSessionStarter(authenticator.StartSession).
+		Register(publicMux)
 
 	if vapid, verr := webpush.LoadOrCreateVAPID(r.cfg.Path("webpush-vapid.json")); verr != nil {
 		warn("could not initialize web push keys: %v", verr)
