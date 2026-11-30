@@ -240,11 +240,11 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
     private func configureSession() {
         guard !isConfigured else { return }
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
 
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
+            session.commitConfiguration()
             DispatchQueue.main.async {
                 self.onFailure?("当前设备不支持相机扫码（请使用真机，或返回手动输入地址）")
             }
@@ -254,6 +254,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
 
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else {
+            session.commitConfiguration()
             DispatchQueue.main.async {
                 self.onFailure?("无法初始化二维码识别组件")
             }
@@ -263,6 +264,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         output.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
         output.metadataObjectTypes = [.qr]
 
+        session.commitConfiguration()
         isConfigured = true
         session.startRunning()
     }
