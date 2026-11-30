@@ -1,0 +1,393 @@
+import SwiftUI
+import UIKit
+import WebKit
+
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+    init(_ delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+@MainActor
+final class WebViewControllerBridge {
+    weak var webView: WKWebView?
+    private var pendingURL: URL?
+
+    func attach(_ webView: WKWebView) {
+        self.webView = webView
+        if let pendingURL {
+            self.pendingURL = nil
+            webView.load(URLRequest(url: pendingURL))
+        }
+    }
+
+    func load(url: URL) {
+        guard let webView else {
+            pendingURL = url
+            return
+        }
+        webView.load(URLRequest(url: url))
+    }
+
+    func reload() {
+        webView?.reload()
+    }
+
+    func currentPath() async -> String {
+        guard let webView else { return "/" }
+        do {
+            let val = try await webView.evaluateJavaScript("(location.pathname || '/') + (location.search || '')")
+            if let path = val as? String, path.hasPrefix("/"), !path.hasPrefix("//"), !path.hasPrefix("/__agy/") {
+                return path
+            }
+        } catch {}
+        return "/"
+    }
+
+    func handoff(to targetOrigin: String, overridePath: String? = nil) async {
+        guard let webView else {
+            if let url = URL(string: targetOrigin + (overridePath ?? "/")) {
+                pendingURL = url
+            }
+            return
+        }
+        let nextPath: String
+        if let overridePath, overridePath.hasPrefix("/") {
+            nextPath = overridePath
+        } else {
+            nextPath = await currentPath()
+        }
+
+        let script = """
+        const r = await fetch('/__agy/api/powertools/handoff', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ next: nextPath })
+        });
+        if (!r.ok) return '';
+        const d = await r.json();
+        return (d && d.token) ? String(d.token) : '';
+        """
+
+        var token = ""
+        do {
+            let res = try await webView.callAsyncJavaScript(
+                script,
+                arguments: ["nextPath": nextPath],
+                in: nil,
+                contentWorld: .page
+            )
+            if let s = res as? String {
+                token = s
+            }
+        } catch {}
+
+        if !token.isEmpty {
+            var comps = URLComponents(string: targetOrigin + "/__agy/handoff")
+            comps?.queryItems = [
+                URLQueryItem(name: "t", value: token),
+                URLQueryItem(name: "next", value: nextPath),
+            ]
+            if let handoffURL = comps?.url {
+                webView.load(URLRequest(url: handoffURL))
+                return
+            }
+        }
+        if let directURL = URL(string: targetOrigin + nextPath) {
+            webView.load(URLRequest(url: directURL))
+        }
+    }
+
+    func fetchDiscoveredLANURLs() async -> [String] {
+        guard let webView else { return [] }
+        let script = """
+        const r = await fetch('/__agy/api/powertools/network', { credentials: 'same-origin' });
+        if (!r.ok) return [];
+        const d = await r.json();
+        if (!d || !Array.isArray(d.endpoints)) return [];
+        return d.endpoints.map(e => String(e.url || '')).filter(Boolean);
+        """
+        do {
+            let res = try await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+            if let arr = res as? [String] {
+                return arr
+            }
+        } catch {}
+        return []
+    }
+
+    func registerAPNS(token: String, sandbox: Bool, label: String) async -> (ok: Bool, configured: Bool, error: String?) {
+        guard let webView else { return (false, false, nil) }
+        let script = """
+        const r = await fetch('/__agy/api/push/apns/register', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token, sandbox, label })
+        });
+        const d = await r.json().catch(() => ({}));
+        return { ok: Boolean(r.ok && d.ok), configured: Boolean(d.apnsConfigured), error: d.error ? String(d.error) : '' };
+        """
+        do {
+            let res = try await webView.callAsyncJavaScript(
+                script,
+                arguments: ["token": token, "sandbox": sandbox, "label": label],
+                in: nil,
+                contentWorld: .page
+            )
+            if let dict = res as? [String: Any] {
+                let ok = (dict["ok"] as? Bool) ?? false
+                let configured = (dict["configured"] as? Bool) ?? false
+                let err = (dict["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                return (ok, configured, err)
+            }
+        } catch {}
+        return (false, false, nil)
+    }
+
+    func sendTestPush(token: String?) async -> (ok: Bool, message: String) {
+        guard let webView else { return (false, "页面尚未加载完成") }
+        let nextPath = await currentPath()
+        let script = """
+        const r = await fetch('/__agy/api/push/apns/test', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: token || '', url: nextPath || '/' })
+        });
+        const d = await r.json().catch(() => ({}));
+        return { ok: Boolean(r.ok && d.ok), error: d.error ? String(d.error) : '' };
+        """
+        do {
+            let res = try await webView.callAsyncJavaScript(
+                script,
+                arguments: ["token": token ?? "", "nextPath": nextPath],
+                in: nil,
+                contentWorld: .page
+            )
+            if let dict = res as? [String: Any] {
+                if (dict["ok"] as? Bool) == true {
+                    return (true, "已发送测试通知，请留意顶部横幅")
+                }
+                if let err = dict["error"] as? String, !err.isEmpty {
+                    return (false, err)
+                }
+            }
+        } catch {}
+        return (false, "发送失败，请确认已登录并配置好服务端推送密钥")
+    }
+
+    func syncNativeBridgeState(apnsReady: Bool, apnsHint: String?) {
+        guard let webView else { return }
+        let script = """
+        if (window.__agyNativeApp && typeof window.__agyNativeApp._updateState === 'function') {
+          window.__agyNativeApp._updateState({ apnsReady, apnsHint: apnsHint || '' });
+        }
+        """
+        Task {
+            _ = try? await webView.callAsyncJavaScript(
+                script,
+                arguments: ["apnsReady": apnsReady, "apnsHint": apnsHint ?? ""],
+                in: nil,
+                contentWorld: .page
+            )
+        }
+    }
+}
+
+struct WebViewContainer: UIViewRepresentable {
+    @ObservedObject var viewModel: AppViewModel
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(viewModel: viewModel)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let contentController = WKUserContentController()
+        let bridgeScript = WKUserScript(
+            source: Self.nativeBridgeJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        contentController.addUserScript(bridgeScript)
+        contentController.add(WeakScriptMessageHandler(context.coordinator), name: "agyNative")
+
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        cfg.userContentController = contentController
+        cfg.allowsInlineMediaPlayback = true
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        let webView = WKWebView(frame: .zero, configuration: cfg)
+        let darkBg = UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1)
+        webView.isOpaque = false
+        webView.backgroundColor = darkBg
+        webView.scrollView.backgroundColor = darkBg
+        webView.allowsBackForwardNavigationGestures = true
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+
+        viewModel.bridge.attach(webView)
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    private static let nativeBridgeJS = """
+    (function () {
+      if (window.__agyNativeApp && window.__agyNativeApp.isNative) return;
+      var _state = { apnsReady: false, apnsHint: "" };
+      function post(payload) {
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) {
+            window.webkit.messageHandlers.agyNative.postMessage(payload);
+          }
+        } catch (e) {}
+      }
+      window.__agyNativeApp = {
+        isNative: true,
+        platform: "ios",
+        copyText: function (text) {
+          post({ action: "copyText", text: String(text == null ? "" : text) });
+        },
+        openSettings: function () {
+          post({ action: "openSettings" });
+        },
+        sendTestPush: function () {
+          post({ action: "sendTestPush" });
+        },
+        switchRoute: function (origin) {
+          post({ action: "switchRoute", origin: String(origin || "") });
+        },
+        getState: function () {
+          return Object.assign({}, _state);
+        },
+        _updateState: function (patch) {
+          if (patch && typeof patch === "object") {
+            _state = Object.assign({}, _state, patch);
+          }
+        }
+      };
+    })();
+    """
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        private let viewModel: AppViewModel
+
+        init(viewModel: AppViewModel) {
+            self.viewModel = viewModel
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "agyNative",
+                  let body = message.body as? [String: Any],
+                  let action = body["action"] as? String else { return }
+
+            Task { @MainActor in
+                switch action {
+                case "copyText":
+                    if let text = body["text"] as? String {
+                        UIPasteboard.general.string = text
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                case "openSettings":
+                    viewModel.showSettingsSheet = true
+                case "sendTestPush":
+                    viewModel.sendTestPush()
+                case "switchRoute":
+                    if let origin = body["origin"] as? String {
+                        let kind: RouteKind = ServerConfig.isLANOrigin(origin) ? .lan : .publicDomain
+                        await viewModel.switchToRoute(origin, kind: kind, latencyMs: nil, currentReachable: true, showToast: true)
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            let url = webView.url
+            Task { @MainActor in
+                viewModel.onPageLoaded(url: url)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            let nsErr = error as NSError
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
+            let url = webView.url
+            Task { @MainActor in
+                viewModel.onPageLoadFailed(url: url)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            let nsErr = error as NSError
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
+            let url = webView.url
+            Task { @MainActor in
+                viewModel.onPageLoadFailed(url: url)
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+                if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    UIApplication.shared.open(url)
+                }
+            }
+            return nil
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptAlertPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping () -> Void
+        ) {
+            guard let top = Self.topViewController() else {
+                completionHandler()
+                return
+            }
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
+            top.present(alert, animated: true)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptConfirmPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping (Bool) -> Void
+        ) {
+            guard let top = Self.topViewController() else {
+                completionHandler(false)
+                return
+            }
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+            top.present(alert, animated: true)
+        }
+
+        private static func topViewController() -> UIViewController? {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+            var top = keyWindow?.rootViewController
+            while let presented = top?.presentedViewController {
+                top = presented
+            }
+            return top
+        }
+    }
+}

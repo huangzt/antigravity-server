@@ -10,13 +10,16 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -447,5 +450,139 @@ func TestWatcherStreamFiltersSubagentsAndCLISources(t *testing.T) {
 	case n := <-noteCh:
 		t.Fatalf("USER_CANCELED should not notify, got %+v", n)
 	case <-time.After(80 * time.Millisecond):
+	}
+}
+
+func writeTestAPNSKey(t *testing.T, dir string) (string, *ecdsa.PublicKey) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "AuthKey_TESTKEY123.p8")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return keyPath, &priv.PublicKey
+}
+
+func TestAPNSJWTAndDeliveryAndPruning(t *testing.T) {
+	dir := t.TempDir()
+	keyPath, pub := writeTestAPNSKey(t, dir)
+
+	var (
+		mu          sync.Mutex
+		gotAuth     string
+		gotTopic    string
+		gotPushType string
+		gotPath     string
+		gotPayload  map[string]any
+		respStatus  = http.StatusOK
+		respBody    = ""
+	)
+	apnsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotAuth = r.Header.Get("authorization")
+		gotTopic = r.Header.Get("apns-topic")
+		gotPushType = r.Header.Get("apns-push-type")
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotPayload)
+		st := respStatus
+		rb := respBody
+		mu.Unlock()
+		w.WriteHeader(st)
+		if rb != "" {
+			_, _ = w.Write([]byte(rb))
+		}
+	}))
+	defer apnsSrv.Close()
+
+	store, err := NewAPNSStore(filepath.Join(dir, "apns-devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apnsSender, err := NewAPNSSender(APNSConfig{
+		KeyPath:  keyPath,
+		KeyID:    "TESTKEY123",
+		TeamID:   "TEAM987654",
+		BundleID: "com.antigravity.mobile",
+	}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apnsSender.client = apnsSrv.Client()
+	apnsSender.baseURL = apnsSrv.URL
+
+	// Verify ES256 provider JWT signature with public key
+	tok, err := apnsSender.providerJWT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("malformed APNs JWT: %s", tok)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sig) != 64 {
+		t.Fatalf("bad ES256 signature len=%d err=%v", len(sig), err)
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if !ecdsa.Verify(pub, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
+		t.Fatal("APNs provider JWT ES256 verification failed")
+	}
+
+	// Wire into Handler & Sender (0 Web Push subs, 1 APNs device)
+	vapid, _ := LoadOrCreateVAPID(filepath.Join(dir, "vapid.json"))
+	webStore, _ := NewStore(filepath.Join(dir, "subs.json"))
+	sender := NewSender(vapid, webStore).WithAPNS(apnsSender)
+	mux := http.NewServeMux()
+	NewHandler(vapid, webStore, sender).Register(mux)
+
+	devToken := strings.Repeat("ab", 32) // 64 hex chars
+	regReq := httptest.NewRequest(http.MethodPost, APNSRegisterPath, strings.NewReader(`{"token":"`+devToken+`","sandbox":true,"label":"iPhone 16 Pro"}`))
+	regReq.Host = "mac.ngrok.ydlims.net:8444"
+	regReq.Header.Set("Origin", "https://mac.ngrok.ydlims.net:8444")
+	recReg := httptest.NewRecorder()
+	mux.ServeHTTP(recReg, regReq)
+	if recReg.Code != http.StatusOK || store.Count() != 1 {
+		t.Fatalf("APNs register failed: code=%d body=%s count=%d", recReg.Code, recReg.Body.String(), store.Count())
+	}
+	if sender.SubscriberCount() != 1 {
+		t.Fatalf("SubscriberCount() = %d, want 1", sender.SubscriberCount())
+	}
+
+	// Trigger test APNs push via HTTP handler
+	testReq := httptest.NewRequest(http.MethodPost, APNSTestPath, strings.NewReader(`{"token":"`+devToken+`","url":"/c/abc-123"}`))
+	testReq.Host = "mac.ngrok.ydlims.net:8444"
+	testReq.Header.Set("Origin", "https://mac.ngrok.ydlims.net:8444")
+	recTest := httptest.NewRecorder()
+	mux.ServeHTTP(recTest, testReq)
+	if recTest.Code != http.StatusOK {
+		t.Fatalf("APNs test failed: code=%d body=%s", recTest.Code, recTest.Body.String())
+	}
+
+	mu.Lock()
+	if !strings.HasPrefix(gotAuth, "bearer ") || gotTopic != "com.antigravity.mobile" || gotPushType != "alert" || gotPath != "/3/device/"+devToken {
+		t.Fatalf("unexpected APNs request: auth=%q topic=%q pushType=%q path=%q", gotAuth, gotTopic, gotPushType, gotPath)
+	}
+	if gotPayload["url"] != "/c/abc-123" {
+		t.Fatalf("unexpected APNs url payload: %+v", gotPayload)
+	}
+	// Simulate 410 Gone -> Broadcast should auto-prune the stale token
+	respStatus = http.StatusGone
+	respBody = `{"reason":"Unregistered"}`
+	mu.Unlock()
+
+	sent, _ := sender.Broadcast(context.Background(), Notification{Title: "Done", Body: "Finished", URL: "/c/abc-123"})
+	if sent != 0 {
+		t.Fatalf("expected 0 sent on 410, got %d", sent)
+	}
+	if store.Count() != 0 {
+		t.Fatalf("expected stale token to be pruned on 410, count=%d", store.Count())
 	}
 }

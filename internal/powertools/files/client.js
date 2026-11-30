@@ -2295,43 +2295,75 @@
 
     var html = "";
 
-    // Card 1: Push Notifications
+    // Card 1: Push Notifications (Native iOS APNs when running inside iOS companion app)
+    var nativeApp = window.__agyNativeApp;
     html += '<div class="agy-pt-card">';
-    html += '<div class="agy-pt-card-head" style="margin-bottom:6px">';
-    html += '<div class="agy-pt-card-title-row">';
-    html += '<div class="agy-pt-sec-icon ' + (ps.status === "on" ? "green" : "blue") + '">'
-      + '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-      + '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>'
-      + '<path d="M13.73 21a2 2 0 0 1-3.46 0"/>'
-      + "</svg></div>";
-    html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(t("pushTitle")) + "</div></div>";
-    html += "</div>";
-    html += '<span class="agy-pt-pill-badge ' + badgeClass + '">' + esc(badgeText) + "</span>";
-    html += "</div>";
-    html += '<div class="agy-pt-sub" style="margin-top:0;margin-bottom:4px">' + esc(t("pushDesc")) + "</div>";
-
-    if (ps.status === "on") {
-      html += '<div class="agy-pt-actions">'
-        + '<button type="button" class="agy-pt-btn primary" id="agy-pt-push-test"' + (ps.busy ? " disabled" : "") + ">" + esc(t("pushTestBtn")) + "</button>"
-        + '<button type="button" class="agy-pt-btn ghost-danger" id="agy-pt-push-disable"' + (ps.busy ? " disabled" : "") + ">" + esc(t("pushDisableBtn")) + "</button>"
+    if (nativeApp && nativeApp.isNative) {
+      var nState = (typeof nativeApp.getState === "function" ? nativeApp.getState() : null) || {};
+      var nBadgeClass = nState.apnsReady ? "green" : "amber";
+      var nBadgeText = nState.apnsReady
+        ? (currentLang.indexOf("zh") === 0 ? "原生推送已就绪" : "Native Push Ready")
+        : (currentLang.indexOf("zh") === 0 ? "待配置或授权" : "Setup Needed");
+      html += '<div class="agy-pt-card-head" style="margin-bottom:6px">';
+      html += '<div class="agy-pt-card-title-row">';
+      html += '<div class="agy-pt-sec-icon ' + (nState.apnsReady ? "green" : "blue") + '">'
+        + '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        + '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>'
+        + '<path d="M13.73 21a2 2 0 0 1-3.46 0"/>'
+        + "</svg></div>";
+      html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(t("pushTitle")) + "</div></div>";
+      html += "</div>";
+      html += '<span class="agy-pt-pill-badge ' + nBadgeClass + '">' + esc(nBadgeText) + "</span>";
+      html += "</div>";
+      html += '<div class="agy-pt-sub" style="margin-top:0;margin-bottom:8px">'
+        + esc(currentLang.indexOf("zh") === 0
+          ? "已接入 iPhone 系统原生推送，无论连公网域名还是局域网直连，任务完成或等待确认都会第一时间震动提醒。"
+          : "Connected to native iOS push notifications across both LAN and public routes.")
         + "</div>";
-    } else if (ps.status === "off") {
+      if (nState.apnsHint) {
+        html += '<div class="agy-pt-callout" style="margin-bottom:8px">' + esc(nState.apnsHint) + "</div>";
+      }
       html += '<div class="agy-pt-actions">'
-        + '<button type="button" class="agy-pt-btn primary" id="agy-pt-push-enable"' + (ps.busy ? " disabled" : "") + ">" + esc(t("pushEnableBtn")) + "</button>"
+        + '<button type="button" class="agy-pt-btn primary" id="agy-pt-apns-test">' + esc(t("pushTestBtn")) + "</button>"
+        + '<button type="button" class="agy-pt-btn" id="agy-pt-native-settings">' + esc(currentLang.indexOf("zh") === 0 ? "App 网络与推送设置" : "App Settings") + "</button>"
         + "</div>";
-    } else if (ps.status === "ios-browser") {
-      html += '<div class="agy-pt-callout">' + esc(t("pushIosGuide")) + "</div>";
-    } else if (ps.status === "denied") {
-      html += '<div class="agy-pt-callout">' + esc(t("pushDeniedGuide")) + "</div>";
-    } else if (ps.status === "insecure") {
-      html += '<div class="agy-pt-callout">' + esc(t("pushInsecureGuide")) + "</div>";
-    } else if (ps.status === "unsupported") {
-      html += '<div class="agy-pt-callout">' + esc(t("pushUnsupportedGuide")) + "</div>";
-    }
+    } else {
+      html += '<div class="agy-pt-card-head" style="margin-bottom:6px">';
+      html += '<div class="agy-pt-card-title-row">';
+      html += '<div class="agy-pt-sec-icon ' + (ps.status === "on" ? "green" : "blue") + '">'
+        + '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        + '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>'
+        + '<path d="M13.73 21a2 2 0 0 1-3.46 0"/>'
+        + "</svg></div>";
+      html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(t("pushTitle")) + "</div></div>";
+      html += "</div>";
+      html += '<span class="agy-pt-pill-badge ' + badgeClass + '">' + esc(badgeText) + "</span>";
+      html += "</div>";
+      html += '<div class="agy-pt-sub" style="margin-top:0;margin-bottom:4px">' + esc(t("pushDesc")) + "</div>";
 
-    if (ps.notice) {
-      html += '<div class="agy-pt-banner ' + (ps.notice.kind === "ok" ? "ok" : "err") + '" style="margin-top:10px;margin-bottom:0">'
-        + esc(pushNoticeText(ps.notice)) + "</div>";
+      if (ps.status === "on") {
+        html += '<div class="agy-pt-actions">'
+          + '<button type="button" class="agy-pt-btn primary" id="agy-pt-push-test"' + (ps.busy ? " disabled" : "") + ">" + esc(t("pushTestBtn")) + "</button>"
+          + '<button type="button" class="agy-pt-btn ghost-danger" id="agy-pt-push-disable"' + (ps.busy ? " disabled" : "") + ">" + esc(t("pushDisableBtn")) + "</button>"
+          + "</div>";
+      } else if (ps.status === "off") {
+        html += '<div class="agy-pt-actions">'
+          + '<button type="button" class="agy-pt-btn primary" id="agy-pt-push-enable"' + (ps.busy ? " disabled" : "") + ">" + esc(t("pushEnableBtn")) + "</button>"
+          + "</div>";
+      } else if (ps.status === "ios-browser") {
+        html += '<div class="agy-pt-callout">' + esc(t("pushIosGuide")) + "</div>";
+      } else if (ps.status === "denied") {
+        html += '<div class="agy-pt-callout">' + esc(t("pushDeniedGuide")) + "</div>";
+      } else if (ps.status === "insecure") {
+        html += '<div class="agy-pt-callout">' + esc(t("pushInsecureGuide")) + "</div>";
+      } else if (ps.status === "unsupported") {
+        html += '<div class="agy-pt-callout">' + esc(t("pushUnsupportedGuide")) + "</div>";
+      }
+
+      if (ps.notice) {
+        html += '<div class="agy-pt-banner ' + (ps.notice.kind === "ok" ? "ok" : "err") + '" style="margin-top:10px;margin-bottom:0">'
+          + esc(pushNoticeText(ps.notice)) + "</div>";
+      }
     }
     html += "</div>";
 
@@ -3038,6 +3070,18 @@
     if (pushTestBtn && window.__agyWebPush) pushTestBtn.onclick = function () { window.__agyWebPush.sendTest(); };
     var pushDisableBtn = document.getElementById("agy-pt-push-disable");
     if (pushDisableBtn && window.__agyWebPush) pushDisableBtn.onclick = function () { window.__agyWebPush.disable(); };
+    var apnsTestBtn = document.getElementById("agy-pt-apns-test");
+    if (apnsTestBtn && window.__agyNativeApp && typeof window.__agyNativeApp.sendTestPush === "function") {
+      apnsTestBtn.onclick = function () { window.__agyNativeApp.sendTestPush(); };
+    }
+    var nativeSettingsBtn = document.getElementById("agy-pt-native-settings");
+    if (nativeSettingsBtn && window.__agyNativeApp && typeof window.__agyNativeApp.openSettings === "function") {
+      nativeSettingsBtn.onclick = function () { closeSheet(); window.__agyNativeApp.openSettings(); };
+    }
+    var nativeSettingsNetBtn = document.getElementById("agy-pt-native-settings-net");
+    if (nativeSettingsNetBtn && window.__agyNativeApp && typeof window.__agyNativeApp.openSettings === "function") {
+      nativeSettingsNetBtn.onclick = function () { closeSheet(); window.__agyNativeApp.openSettings(); };
+    }
 
     var langSel = document.getElementById("agy-pt-lang-select");
     if (langSel) langSel.onchange = function () { applyLang(langSel.value); };
@@ -3423,6 +3467,12 @@
   }
 
   function copyTextMobileSafe(str) {
+    if (window.__agyNativeApp && typeof window.__agyNativeApp.copyText === "function") {
+      try {
+        window.__agyNativeApp.copyText(String(str));
+        return Promise.resolve();
+      } catch (e) {}
+    }
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       return navigator.clipboard.writeText(str).catch(function () {
         return fallbackCopyText(str);
@@ -3973,6 +4023,10 @@
         if (!best || (r.latencyMs || 9999) < (best.latencyMs || 9999)) best = r;
       }
     }
+    if (window.__agyNativeApp && window.__agyNativeApp.isNative) {
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      return;
+    }
     if (!best) {
       if (old && old.parentNode) old.parentNode.removeChild(old);
       return;
@@ -4092,7 +4146,12 @@
       + "</svg></div>";
     html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(tn("title")) + "</div></div>";
     html += "</div>";
+    html += '<div style="display:flex;align-items:center;gap:6px">';
+    if (window.__agyNativeApp && window.__agyNativeApp.isNative) {
+      html += '<button type="button" class="agy-pt-btn sm" id="agy-pt-native-settings-net">' + esc(currentLang.indexOf("zh") === 0 ? "App 路由设置" : "App Routes") + "</button>";
+    }
     html += '<button type="button" class="agy-pt-btn sm" id="agy-pt-net-probe"' + (networkState.probing ? " disabled" : "") + ">" + esc(networkState.probing ? tn("probing") : tn("probeBtn")) + "</button>";
+    html += "</div>";
     html += "</div>";
     html += '<div class="agy-pt-sub" style="margin-top:0;margin-bottom:8px">' + esc(tn("desc")) + "</div>";
 

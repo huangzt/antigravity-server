@@ -85,6 +85,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(SubscribeAPIPath, h.handleSubscribe)
 	mux.HandleFunc(UnsubscribePath, h.handleUnsubscribe)
 	mux.HandleFunc(TestAPIPath, h.handleTest)
+	mux.HandleFunc(APNSRegisterPath, h.handleAPNSRegister)
+	mux.HandleFunc(APNSUnregisterPath, h.handleAPNSUnregister)
+	mux.HandleFunc(APNSTestPath, h.handleAPNSTest)
 }
 
 func (h *Handler) handleSW(w http.ResponseWriter, r *http.Request) {
@@ -140,9 +143,19 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
 		return
 	}
+	apnsConfigured := false
+	apnsDevices := 0
+	if h.sender != nil && h.sender.APNS() != nil {
+		apnsConfigured = h.sender.APNS().Configured()
+		if st := h.sender.APNS().Store(); st != nil {
+			apnsDevices = st.Count()
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"publicKey":       h.vapid.PublicKey,
 		"subscribedCount": h.store.Count(),
+		"apnsConfigured":  apnsConfigured,
+		"apnsDeviceCount": apnsDevices,
 		"enabled":         true,
 	})
 }
@@ -253,6 +266,126 @@ func (h *Handler) handleTest(w http.ResponseWriter, r *http.Request) {
 	sent, err := h.sender.Broadcast(r.Context(), note)
 	if sent == 0 {
 		msg := "没有已开启推送的设备"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": msg})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": sent})
+}
+
+func (h *Handler) handleAPNSRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	apns := h.sender.APNS()
+	if apns == nil || apns.Store() == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "服务端未初始化 APNs 存储"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求无效"})
+		return
+	}
+	var req struct {
+		Token   string `json:"token"`
+		Sandbox bool   `json:"sandbox"`
+		Label   string `json:"label"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "参数格式不正确"})
+		return
+	}
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		label = "iOS App"
+	}
+	if err := apns.Store().Upsert(APNSDevice{
+		Token:   req.Token,
+		Sandbox: req.Sandbox,
+		Label:   label,
+	}); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"apnsConfigured": apns.Configured(),
+		"deviceCount":    apns.Store().Count(),
+	})
+}
+
+func (h *Handler) handleAPNSUnregister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	apns := h.sender.APNS()
+	if apns == nil || apns.Store() == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	var req struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(body, &req)
+	_ = apns.Store().Remove(req.Token)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"deviceCount": apns.Store().Count(),
+	})
+}
+
+func (h *Handler) handleAPNSTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	apns := h.sender.APNS()
+	if apns == nil || !apns.Configured() {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "服务端尚未配置 APNs .p8 推送密钥（请配置 ~/.agy-remote/apns.json）"})
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	var req struct {
+		Token string `json:"token"`
+		URL   string `json:"url"`
+	}
+	_ = json.Unmarshal(body, &req)
+	targetURL := "/"
+	if u := strings.TrimSpace(req.URL); strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") && !strings.HasPrefix(u, "/__agy/") {
+		targetURL = u
+	}
+	note := Notification{
+		Title: "Antigravity 原生推送测试成功",
+		Body:  "点击通知可直接回到对应对话。",
+		URL:   targetURL,
+		Tag:   "agy-apns-test",
+	}
+	if tok := strings.TrimSpace(req.Token); tok != "" {
+		if err := apns.SendToToken(r.Context(), tok, note); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": 1})
+		return
+	}
+	sent, err := apns.Broadcast(r.Context(), note)
+	if sent == 0 {
+		msg := "没有已注册的 iOS 原生设备"
 		if err != nil {
 			msg = err.Error()
 		}

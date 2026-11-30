@@ -25,6 +25,7 @@ import (
 type Sender struct {
 	vapid   *VAPIDKeys
 	store   *Store
+	apns    *APNSSender
 	subject string
 	client  *http.Client
 	sendFn  func(ctx context.Context, client *http.Client, vapid *VAPIDKeys, sub Subscription, note Notification) error
@@ -60,36 +61,76 @@ func (s *Sender) WithPublicURL(publicURL string) *Sender {
 	return s
 }
 
-// Broadcast sends note to all subscribed devices. Returns how many succeeded
-// and the last error if all failed.
-func (s *Sender) Broadcast(ctx context.Context, note Notification) (sent int, lastErr error) {
-	subs := s.store.List()
-	if len(subs) == 0 {
-		return 0, nil
+// WithAPNS attaches a native iOS APNs sender so broadcasts reach both PWA
+// Web Push subscribers and native iOS companion app devices.
+func (s *Sender) WithAPNS(apns *APNSSender) *Sender {
+	s.apns = apns
+	return s
+}
+
+// APNS returns the configured native iOS APNs sender, if any.
+func (s *Sender) APNS() *APNSSender {
+	return s.apns
+}
+
+// SubscriberCount returns the total number of active push targets (Web Push +
+// native iOS APNs when configured).
+func (s *Sender) SubscriberCount() int {
+	n := 0
+	if s.store != nil {
+		n += s.store.Count()
 	}
+	if s.apns != nil && s.apns.Configured() && s.apns.Store() != nil {
+		n += s.apns.Store().Count()
+	}
+	return n
+}
+
+// Broadcast sends note to all subscribed devices (Web Push + native APNs).
+// Returns how many succeeded and the last error if any failed.
+func (s *Sender) Broadcast(ctx context.Context, note Notification) (sent int, lastErr error) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	for _, sub := range subs {
-		wg.Add(1)
-		go func(sub Subscription) {
-			defer wg.Done()
-			err := s.sendFn(ctx, s.client, s.vapid, sub, note)
-			if err == nil {
+
+	if s.store != nil {
+		subs := s.store.List()
+		for _, sub := range subs {
+			wg.Add(1)
+			go func(sub Subscription) {
+				defer wg.Done()
+				err := s.sendFn(ctx, s.client, s.vapid, sub, note)
+				if err == nil {
+					mu.Lock()
+					sent++
+					mu.Unlock()
+					return
+				}
+				if errors.Is(err, ErrSubscriptionGone) {
+					_ = s.store.Remove(sub.Endpoint)
+					return
+				}
 				mu.Lock()
-				sent++
+				lastErr = err
 				mu.Unlock()
-				return
-			}
-			if errors.Is(err, ErrSubscriptionGone) {
-				_ = s.store.Remove(sub.Endpoint)
-				return
-			}
-			mu.Lock()
-			lastErr = err
-			mu.Unlock()
-			log.Printf("[webpush] send to %s failed: %v", sub.Label, err)
-		}(sub)
+				log.Printf("[webpush] send to %s failed: %v", sub.Label, err)
+			}(sub)
+		}
 	}
+
+	if s.apns != nil && s.apns.Configured() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			apnsSent, apnsErr := s.apns.Broadcast(ctx, note)
+			mu.Lock()
+			sent += apnsSent
+			if apnsErr != nil {
+				lastErr = apnsErr
+			}
+			mu.Unlock()
+		}()
+	}
+
 	wg.Wait()
 	return sent, lastErr
 }
@@ -160,7 +201,7 @@ func (w *Watcher) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if w.sender.store.Count() == 0 {
+		if w.sender.SubscriberCount() == 0 {
 			w.resetState()
 			select {
 			case <-ctx.Done():
@@ -180,7 +221,7 @@ func (w *Watcher) Run(ctx context.Context) {
 				case <-streamCtx.Done():
 					return
 				case <-t.C:
-					if w.sender.store.Count() == 0 {
+					if w.sender.SubscriberCount() == 0 {
 						cancelStream()
 						return
 					}
@@ -193,7 +234,7 @@ func (w *Watcher) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil && w.sender.store.Count() > 0 {
+		if err != nil && w.sender.SubscriberCount() > 0 {
 			log.Printf("[webpush] summary stream disconnected (%v), reconnecting…", err)
 		}
 		w.resetState()

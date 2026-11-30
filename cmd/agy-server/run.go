@@ -460,6 +460,11 @@ func (r *runner) start(runCtx context.Context) error {
 		warn("could not open web push subscriptions: %v", serr)
 	} else {
 		pushSender := webpush.NewSender(vapid, pushStore).WithPublicURL(r.cfg.PublicURL)
+		if apnsSender, aerr := webpush.LoadAPNSFromEnvOrFile(r.cfg.Path("apns.json"), r.cfg.Path("apns-devices.json")); aerr != nil {
+			warn("could not initialize native APNs push: %v", aerr)
+		} else if apnsSender != nil {
+			pushSender.WithAPNS(apnsSender)
+		}
 		webpush.NewHandler(vapid, pushStore, pushSender).WithSameOrigin(trusted, r.cfg.PublicURL).Register(publicMux)
 		pushWatcher := webpush.NewWatcher(instance, pushSender, 3*time.Second)
 		startBackground(func() {

@@ -9,3 +9,13 @@
 
 # Private maintenance notes, not part of the project
 /.agents/
+
+# Apple Push keys & local secrets (never commit)
+*.p8
+apns.json
+apns-devices.json
+
+# Xcode user-specific & build artifacts
+ios-app/**/xcuserdata/
+ios-app/**/DerivedData/
+ios-app/.build/

@@ -1,0 +1,319 @@
+import Combine
+import SwiftUI
+import UIKit
+
+@MainActor
+final class AppViewModel: ObservableObject {
+    @Published var config: ServerConfig
+    @Published var activeOrigin: String?
+    @Published var activeKind: RouteKind = .publicDomain
+    @Published var activeLatencyMs: Int?
+    @Published var probeResults: [RouteProbeResult] = []
+    @Published var isRouting: Bool = false
+    @Published var isOffline: Bool = false
+    @Published var showSettingsSheet: Bool = false
+    @Published var toastMessage: String?
+
+    let bridge = WebViewControllerBridge()
+    private var cancellables = Set<AnyCancellable>()
+    private var lastRouteCheckAt: Date = .distantPast
+    private var toastTask: Task<Void, Never>?
+
+    init() {
+        self.config = ServerConfig.load()
+        setupObservers()
+    }
+
+    private func setupObservers() {
+        PushCoordinator.shared.$deviceTokenHex
+            .compactMap { $0 }
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    await self?.registerAPNSIfPossible()
+                }
+            }
+            .store(in: &cancellables)
+
+        PushCoordinator.shared.$pendingDeepLinkPath
+            .compactMap { $0 }
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.openPendingDeepLinkIfPossible()
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    func saveInitialSetup(publicRaw: String, lanRaw: String) {
+        var next = config
+        if let pub = ServerConfig.normalizeOrigin(publicRaw) {
+            next.publicURL = pub
+        }
+        if let lan = ServerConfig.normalizeOrigin(lanRaw) {
+            next.lanURLs = [lan]
+        }
+        next.preferLAN = true
+        config = next
+        config.save()
+        Task {
+            await evaluateAndConnect(forceSwitch: true, showToastOnSwitch: false)
+        }
+    }
+
+    func onSceneBecomeActive() {
+        PushCoordinator.shared.clearBadge()
+        PushCoordinator.shared.refreshAuthorizationStatus()
+        guard config.hasAnyRoute else { return }
+        // Avoid spamming probes on quick control-center flicks (< 3s)
+        if activeOrigin != nil && Date().timeIntervalSince(lastRouteCheckAt) < 3.0 {
+            openPendingDeepLinkIfPossible()
+            return
+        }
+        Task {
+            await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
+        }
+    }
+
+    func evaluateAndConnect(forceSwitch: Bool, showToastOnSwitch: Bool) async {
+        guard config.hasAnyRoute else { return }
+        guard !isRouting else { return }
+        isRouting = true
+        lastRouteCheckAt = Date()
+        defer { isRouting = false }
+
+        let (best, all) = await NetworkRouter.findBestRoute(config: config)
+        probeResults = all
+
+        guard let target = best else {
+            if activeOrigin == nil {
+                isOffline = true
+            } else {
+                showToast("当前网络暂不可达，请检查 Wi-Fi 或蜂窝网络")
+            }
+            return
+        }
+
+        isOffline = false
+        let current = activeOrigin
+
+        if current == nil {
+            let deepLink = PushCoordinator.shared.consumeDeepLinkPath() ?? "/"
+            activeOrigin = target.origin
+            activeKind = target.kind
+            activeLatencyMs = target.latencyMs
+            config.lastActiveOrigin = target.origin
+            config.save()
+            if let url = URL(string: target.origin + deepLink) {
+                bridge.load(url: url)
+            }
+            if showToastOnSwitch, let ms = target.latencyMs {
+                showToast("已连接\(target.kind.displayName) · \(ms)ms")
+            }
+            return
+        }
+
+        if current == target.origin {
+            activeKind = target.kind
+            activeLatencyMs = target.latencyMs
+            openPendingDeepLinkIfPossible()
+            return
+        }
+
+        // Check whether current origin is still reachable before switching
+        let currentStillAlive = all.first(where: { $0.origin == current })?.reachable ?? false
+        let shouldSwitch: Bool
+        if forceSwitch || !currentStillAlive {
+            shouldSwitch = true
+        } else if config.preferLAN && target.kind == .lan && activeKind == .publicDomain {
+            shouldSwitch = true
+        } else {
+            shouldSwitch = false
+        }
+
+        if shouldSwitch {
+            await switchToRoute(target.origin, kind: target.kind, latencyMs: target.latencyMs, currentReachable: currentStillAlive, showToast: showToastOnSwitch)
+        } else {
+            openPendingDeepLinkIfPossible()
+        }
+    }
+
+    func switchToRoute(_ targetOrigin: String, kind: RouteKind, latencyMs: Int?, currentReachable: Bool, showToast shouldToast: Bool) async {
+        guard let norm = ServerConfig.normalizeOrigin(targetOrigin) else { return }
+        let deepLink = PushCoordinator.shared.consumeDeepLinkPath()
+
+        activeOrigin = norm
+        activeKind = kind
+        activeLatencyMs = latencyMs
+        isOffline = false
+        config.lastActiveOrigin = norm
+        config.save()
+
+        if currentReachable {
+            await bridge.handoff(to: norm, overridePath: deepLink)
+        } else {
+            let path: String
+            if let deepLink {
+                path = deepLink
+            } else {
+                path = await bridge.currentPath()
+            }
+            if let url = URL(string: norm + path) {
+                bridge.load(url: url)
+            }
+        }
+
+        if shouldToast {
+            if let ms = latencyMs {
+                showToast("已切换至\(kind.displayName) · \(ms)ms")
+            } else {
+                showToast("已切换至\(kind.displayName)")
+            }
+        }
+    }
+
+    func onPageLoaded(url: URL?) {
+        guard let url, let scheme = url.scheme, let host = url.host else { return }
+        var origin = "\(scheme)://\(host)"
+        if let port = url.port {
+            let isDefault = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
+            if !isDefault { origin += ":\(port)" }
+        }
+        activeOrigin = origin
+        activeKind = ServerConfig.isLANOrigin(origin) ? .lan : .publicDomain
+        isOffline = false
+
+        // Skip post-auth sync while on login page
+        if url.path.hasPrefix("/__agy/login") {
+            return
+        }
+
+        Task {
+            await syncDiscoveredLANRoutes()
+            await registerAPNSIfPossible()
+            openPendingDeepLinkIfPossible()
+        }
+    }
+
+    func onPageLoadFailed(url: URL?) {
+        // If current route failed (for example, walked out of Wi-Fi while on LAN), failover immediately
+        guard config.hasAnyRoute else { return }
+        Task {
+            await evaluateAndConnect(forceSwitch: true, showToastOnSwitch: true)
+        }
+    }
+
+    func openPendingDeepLinkIfPossible() {
+        guard let origin = activeOrigin,
+              let path = PushCoordinator.shared.consumeDeepLinkPath(),
+              let url = URL(string: origin + path) else { return }
+        bridge.load(url: url)
+    }
+
+    private func syncDiscoveredLANRoutes() async {
+        let discovered = await bridge.fetchDiscoveredLANURLs()
+        guard !discovered.isEmpty else { return }
+        var updated = config
+        var changed = false
+        for raw in discovered {
+            guard let norm = ServerConfig.normalizeOrigin(raw) else { continue }
+            if ServerConfig.isLANOrigin(norm) {
+                if !updated.lanURLs.contains(norm) {
+                    updated.lanURLs.append(norm)
+                    changed = true
+                }
+            } else if updated.publicURL.isEmpty {
+                updated.publicURL = norm
+                changed = true
+            }
+        }
+        if changed {
+            config = updated
+            config.save()
+        }
+    }
+
+    func registerAPNSIfPossible() async {
+        guard activeOrigin != nil else { return }
+        guard let token = PushCoordinator.shared.deviceTokenHex else {
+            let hint: String
+            if PushCoordinator.shared.authorizationStatus == .denied {
+                hint = "请在 iPhone「设置 → 通知 → Antigravity」中开启允许通知。"
+            } else {
+                hint = "正在向系统申请推送权限，真机签名运行后会自动激活。"
+            }
+            bridge.syncNativeBridgeState(apnsReady: false, apnsHint: hint)
+            return
+        }
+        let res = await bridge.registerAPNS(
+            token: token,
+            sandbox: PushCoordinator.shared.isSandbox,
+            label: UIDevice.current.name
+        )
+        if res.ok {
+            PushCoordinator.shared.serverAPNSConfigured = res.configured
+            if res.configured {
+                bridge.syncNativeBridgeState(apnsReady: true, apnsHint: nil)
+            } else {
+                bridge.syncNativeBridgeState(
+                    apnsReady: false,
+                    apnsHint: "设备已登记，请在 Mac 端配置 ~/.agy-remote/apns.json 后重启 agy-server 即可开启原生推送。"
+                )
+            }
+        }
+    }
+
+    func sendTestPush() {
+        Task {
+            let res = await bridge.sendTestPush(token: PushCoordinator.shared.deviceTokenHex)
+            showToast(res.message)
+        }
+    }
+
+    func updatePublicURL(_ raw: String) {
+        var next = config
+        next.publicURL = ServerConfig.normalizeOrigin(raw) ?? ""
+        config = next
+        config.save()
+    }
+
+    func addLANURL(_ raw: String) -> Bool {
+        guard let norm = ServerConfig.normalizeOrigin(raw) else { return false }
+        var next = config
+        if !next.lanURLs.contains(norm) {
+            next.lanURLs.append(norm)
+            config = next
+            config.save()
+        }
+        return true
+    }
+
+    func removeLANURL(_ origin: String) {
+        var next = config
+        next.lanURLs.removeAll { $0 == origin }
+        config = next
+        config.save()
+    }
+
+    func setPreferLAN(_ prefer: Bool) {
+        var next = config
+        next.preferLAN = prefer
+        config = next
+        config.save()
+    }
+
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) {
+            toastMessage = message
+        }
+        toastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(.easeIn(duration: 0.2)) {
+                    self.toastMessage = nil
+                }
+            }
+        }
+    }
+}

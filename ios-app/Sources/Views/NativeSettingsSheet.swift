@@ -1,0 +1,231 @@
+import SwiftUI
+
+struct NativeSettingsSheet: View {
+    @ObservedObject var viewModel: AppViewModel
+    @ObservedObject private var push = PushCoordinator.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var publicDraft: String = ""
+    @State private var newLANDraft: String = ""
+    @State private var preferLAN: Bool = true
+    @State private var lanError: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("当前连接") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(viewModel.isOffline ? Color.red : (viewModel.activeKind == .lan ? Color.green : Color.blue))
+                                    .frame(width: 8, height: 8)
+                                Text(viewModel.isOffline ? "未连接" : viewModel.activeKind.displayName)
+                                    .font(.headline)
+                                if let ms = viewModel.activeLatencyMs, !viewModel.isOffline {
+                                    Text("\(ms)ms")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(viewModel.activeOrigin ?? "尚未选择线路")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if viewModel.isRouting {
+                            ProgressView()
+                        }
+                    }
+
+                    Button {
+                        Task {
+                            await viewModel.evaluateAndConnect(forceSwitch: true, showToastOnSwitch: true)
+                        }
+                    } label: {
+                        Label("重新测速并自动选最快线路", systemImage: "bolt.horizontal.circle")
+                    }
+                    .disabled(viewModel.isRouting)
+
+                    Toggle("在家/公司优先使用局域网直连", isOn: $preferLAN)
+                        .onChange(of: preferLAN) { newVal in
+                            viewModel.setPreferLAN(newVal)
+                        }
+                }
+
+                if !viewModel.probeResults.isEmpty {
+                    Section("可用线路（点击立即切换）") {
+                        ForEach(viewModel.probeResults) { item in
+                            Button {
+                                guard item.origin != viewModel.activeOrigin else { return }
+                                let curAlive = viewModel.probeResults.first(where: { $0.origin == viewModel.activeOrigin })?.reachable ?? false
+                                Task {
+                                    await viewModel.switchToRoute(
+                                        item.origin,
+                                        kind: item.kind,
+                                        latencyMs: item.latencyMs,
+                                        currentReachable: curAlive,
+                                        showToast: true
+                                    )
+                                    dismiss()
+                                }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.displayHost)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        Text(item.kind.displayName)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if item.origin == viewModel.activeOrigin {
+                                        Text("当前")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.green)
+                                    } else if item.reachable, let ms = item.latencyMs {
+                                        Text("\(ms)ms")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.green)
+                                    } else {
+                                        Text("不可达")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("公网域名") {
+                    HStack {
+                        TextField("https://your-domain.example.com", text: $publicDraft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        Button("保存") {
+                            viewModel.updatePublicURL(publicDraft)
+                            viewModel.showToast("已保存公网地址")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+                Section {
+                    ForEach(viewModel.config.lanURLs, id: \.self) { lan in
+                        Text(lan)
+                            .font(.subheadline)
+                    }
+                    .onDelete { offsets in
+                        for idx in offsets {
+                            let target = viewModel.config.lanURLs[idx]
+                            viewModel.removeLANURL(target)
+                        }
+                    }
+
+                    HStack {
+                        TextField("新增局域网地址，如 192.168.3.21:8765", text: $newLANDraft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        Button("添加") {
+                            if viewModel.addLANURL(newLANDraft) {
+                                newLANDraft = ""
+                                lanError = nil
+                            } else {
+                                lanError = "地址格式不正确"
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if let lanError {
+                        Text(lanError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("局域网直连地址")
+                } footer: {
+                    Text("登录成功后，App 也会自动同步 Mac 当前的 Wi-Fi / 有线局域网地址。")
+                }
+
+                Section("iPhone 原生推送") {
+                    HStack {
+                        Text("推送状态")
+                        Spacer()
+                        Text(apnsStatusText)
+                            .font(.subheadline)
+                            .foregroundStyle(apnsStatusColor)
+                    }
+
+                    if push.deviceTokenHex != nil {
+                        HStack {
+                            Text("推送环境")
+                            Spacer()
+                            Text(push.isSandbox ? "开发签名 (Sandbox)" : "正式签名 (Production)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if push.authorizationStatus == .denied {
+                        Button("前往系统设置开启通知权限") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                    } else {
+                        Button {
+                            viewModel.sendTestPush()
+                        } label: {
+                            Label("发送一条测试推送", systemImage: "bell.badge")
+                        }
+                    }
+                }
+
+                Section("页面") {
+                    Button {
+                        viewModel.bridge.reload()
+                        dismiss()
+                    } label: {
+                        Label("刷新当前页面", systemImage: "arrow.clockwise")
+                    }
+                }
+            }
+            .navigationTitle("网络与推送设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear {
+                publicDraft = viewModel.config.publicURL
+                preferLAN = viewModel.config.preferLAN
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var apnsStatusText: String {
+        if push.authorizationStatus == .denied {
+            return "系统通知已关闭"
+        }
+        if push.deviceTokenHex == nil {
+            return "等待真机授权"
+        }
+        if push.serverAPNSConfigured == false {
+            return "待配置服务端 .p8 密钥"
+        }
+        return "已就绪"
+    }
+
+    private var apnsStatusColor: Color {
+        if push.deviceTokenHex != nil && push.serverAPNSConfigured != false && push.authorizationStatus != .denied {
+            return .green
+        }
+        return .orange
+    }
+}
