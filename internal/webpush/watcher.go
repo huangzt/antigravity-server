@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -17,20 +19,41 @@ import (
 // Sender broadcasts notifications to subscribed devices and prunes expired
 // subscriptions (HTTP 404/410).
 type Sender struct {
-	vapid  *VAPIDKeys
-	store  *Store
-	client *http.Client
-	sendFn func(ctx context.Context, client *http.Client, vapid *VAPIDKeys, sub Subscription, note Notification) error
+	vapid   *VAPIDKeys
+	store   *Store
+	subject string
+	client  *http.Client
+	sendFn  func(ctx context.Context, client *http.Client, vapid *VAPIDKeys, sub Subscription, note Notification) error
 }
 
 // NewSender creates a push sender backed by vapid and store.
 func NewSender(vapid *VAPIDKeys, store *Store) *Sender {
-	return &Sender{
-		vapid:  vapid,
-		store:  store,
-		client: &http.Client{Timeout: 15 * time.Second},
-		sendFn: Send,
+	s := &Sender{
+		vapid:   vapid,
+		store:   store,
+		subject: defaultVAPIDSubject,
+		client:  &http.Client{Timeout: 15 * time.Second},
 	}
+	s.sendFn = func(ctx context.Context, client *http.Client, v *VAPIDKeys, sub Subscription, note Notification) error {
+		return SendWithSubject(ctx, client, v, s.subject, sub, note)
+	}
+	return s
+}
+
+// WithPublicURL derives a valid public HTTPS VAPID subject from publicURL when
+// available (e.g. "https://mac.ngrok.ydlims.net:8444" -> "https://mac.ngrok.ydlims.net"),
+// falling back to defaultVAPIDSubject for private/local addresses.
+func (s *Sender) WithPublicURL(publicURL string) *Sender {
+	u, err := url.Parse(strings.TrimSpace(publicURL))
+	if err != nil || u.Scheme != "https" {
+		return s
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") || net.ParseIP(host) != nil {
+		return s
+	}
+	s.subject = "https://" + host
+	return s
 }
 
 // Broadcast sends note to all subscribed devices. Returns how many succeeded

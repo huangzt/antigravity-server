@@ -453,7 +453,7 @@ func (r *runner) start(runCtx context.Context) error {
 	} else if pushStore, serr := webpush.NewStore(r.cfg.Path("webpush-subscriptions.json")); serr != nil {
 		warn("could not open web push subscriptions: %v", serr)
 	} else {
-		pushSender := webpush.NewSender(vapid, pushStore)
+		pushSender := webpush.NewSender(vapid, pushStore).WithPublicURL(r.cfg.PublicURL)
 		webpush.NewHandler(vapid, pushStore, pushSender).WithSameOrigin(trusted, r.cfg.PublicURL).Register(publicMux)
 		pushWatcher := webpush.NewWatcher(instance, pushSender, 3*time.Second)
 		startBackground(func() {

@@ -31,7 +31,9 @@ import (
 )
 
 const (
-	defaultVAPIDSubject = "mailto:noreply@antigravity.local"
+	// Apple's web.push.apple.com rejects .local/.localhost domains in VAPID "sub"
+	// with HTTP 403 BadJwtToken; use a valid public HTTPS URI as the fallback.
+	defaultVAPIDSubject = "https://github.com/AFSlayer/antigravity-server"
 	maxPayloadBytes     = 3072
 	recordSize          = 4096
 )
@@ -275,6 +277,12 @@ var ErrSubscriptionGone = errors.New("push subscription expired or unsubscribed"
 
 // Send encrypts note and delivers it to sub via the push service endpoint.
 func Send(ctx context.Context, client *http.Client, vapid *VAPIDKeys, sub Subscription, note Notification) error {
+	return SendWithSubject(ctx, client, vapid, defaultVAPIDSubject, sub, note)
+}
+
+// SendWithSubject encrypts note and delivers it to sub using the given VAPID
+// subject URI (mailto: or https:// with a public domain).
+func SendWithSubject(ctx context.Context, client *http.Client, vapid *VAPIDKeys, subject string, sub Subscription, note Notification) error {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -294,7 +302,7 @@ func Send(ctx context.Context, client *http.Client, vapid *VAPIDKeys, sub Subscr
 	if err != nil {
 		return err
 	}
-	authHeader, err := vapid.SignVAPID(sub.Endpoint, defaultVAPIDSubject, time.Now())
+	authHeader, err := vapid.SignVAPID(sub.Endpoint, subject, time.Now())
 	if err != nil {
 		return err
 	}
