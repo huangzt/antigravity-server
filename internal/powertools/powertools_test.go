@@ -106,3 +106,90 @@ func TestOverviewMergesLiveQuotaAndSanitizesAccounts(t *testing.T) {
 		t.Fatalf("expected 400 or 501 for bad accountId, got %d", recBad.Code)
 	}
 }
+
+func TestContextEndpointValidatesAndParsesPowertoolsData(t *testing.T) {
+	pluginDir := t.TempDir()
+	appDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(pluginDir, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &Handler{
+		pluginDir:  pluginDir,
+		appDataDir: appDir,
+		ctxCache:   make(map[string]cachedContext),
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	// Invalid conversationId rejected with 400.
+	recBad := httptest.NewRecorder()
+	mux.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, ContextAPIPath+"?conversationId=../escape", nil))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid conversationId, got %d", recBad.Code)
+	}
+
+	// Missing session-parser.mjs gracefully returns available=false.
+	recMiss := httptest.NewRecorder()
+	mux.ServeHTTP(recMiss, httptest.NewRequest(http.MethodGet, ContextAPIPath+"?conversationId=conv-123", nil))
+	if recMiss.Code != http.StatusOK || !strings.Contains(recMiss.Body.String(), `"available":false`) {
+		t.Fatalf("expected available:false when parser missing, got %d %s", recMiss.Code, recMiss.Body.String())
+	}
+
+	// Mock session-parser.mjs returns exact Powertools contextWindow payload without children bloat.
+	mockParser := `export function parseSessionData(id) {
+		return {
+			conversationId: id,
+			modelName: "Gemini 4 Neon (High)",
+			contextWindow: {
+				usedTokens: 80121,
+				maxTokens: 512000,
+				usedPercent: 15.6,
+				freePercent: 84.4,
+				compactedPending: false,
+				compactions: 1,
+				source: "provider-usage",
+				inputTokens: 22038,
+				cacheReadTokens: 58083,
+				outputTokens: 987,
+				categories: [
+					{ key: "group-0", label: "System Prompt", tokens: 3286, percent: 0.6, tone: "active", children: [{ label: "big", tokens: 3286 }] },
+					{ key: "free", label: "剩余空间", tokens: 431879, percent: 84.4, tone: "free" }
+				]
+			}
+		};
+	}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "lib", "session-parser.mjs"), []byte(mockParser), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	recOK := httptest.NewRecorder()
+	mux.ServeHTTP(recOK, httptest.NewRequest(http.MethodGet, ContextAPIPath+"?conversationId=conv-123", nil))
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", recOK.Code, recOK.Body.String())
+	}
+	body := recOK.Body.String()
+	if !strings.Contains(body, `"available":true`) || !strings.Contains(body, `"usedTokens":80121`) || !strings.Contains(body, `"usedPercent":15.6`) {
+		t.Fatalf("unexpected context payload: %s", body)
+	}
+	if strings.Contains(body, `"children"`) {
+		t.Fatalf("expected children stripped from context payload: %s", body)
+	}
+}
+
+func TestClientScriptUsesComposerSlotAndDeduplicatedRegistry(t *testing.T) {
+	if strings.Contains(clientScript, "agy-pt-pill") {
+		t.Fatal("client.js should no longer inject the top-bar floating #agy-pt-pill")
+	}
+	for _, want := range []string{
+		"__agyPowertoolsComposerSlot",
+		"__agyAppearanceRegistry",
+		"agy-pt-quota-trigger",
+		"agy-pt-account-trigger",
+		"context-usage-indicator",
+	} {
+		if !strings.Contains(clientScript, want) {
+			t.Fatalf("client.js missing expected symbol %q", want)
+		}
+	}
+}

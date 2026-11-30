@@ -281,25 +281,45 @@
     );
   }
 
-  // Wrap Settings > Appearance custom section cleanly so push settings appear right above Custom Plugins.
+  // Register into a shared idempotent Appearance section registry so multiple
+  // extensions (webpush, powertools, customplugins) never double-wrap each other.
+  function registerAppearanceSection(id, Component) {
+    var reg = window.__agyAppearanceRegistry;
+    if (!reg) {
+      reg = { order: [], items: {}, base: null, master: null };
+      reg.master = function AgyAppearanceExtras(props) {
+        var React = props.React;
+        var children = [];
+        for (var i = 0; i < reg.order.length; i++) {
+          var key = reg.order[i];
+          var Comp = reg.items[key];
+          if (Comp) children.push(React.createElement(Comp, { key: "agy-extra-" + key, React: React }));
+        }
+        if (reg.base) {
+          children.push(React.createElement(reg.base, Object.assign({ key: "agy-extra-base" }, props)));
+        }
+        return React.createElement(React.Fragment, null, children);
+      };
+      reg.master.__agyAppearanceMaster = true;
+      window.__agyAppearanceRegistry = reg;
+    }
+    if (id && Component) {
+      if (reg.order.indexOf(id) === -1) reg.order.push(id);
+      reg.items[id] = Component;
+    }
+    var cur = window.__agyCustomPluginsSection;
+    if (cur && cur !== reg.master && !cur.__agyAppearanceMaster) {
+      reg.base = cur;
+    }
+    window.__agyCustomPluginsSection = reg.master;
+  }
+
   function installSectionHook() {
-    var orig = window.__agyCustomPluginsSection;
-    if (orig && orig.__agyWebPushWrapped) return;
-    var wrapped = function (props) {
-      var React = props.React;
-      return React.createElement(
-        React.Fragment,
-        null,
-        React.createElement(PushSection, { React: React }),
-        orig ? React.createElement(orig, props) : null
-      );
-    };
-    wrapped.__agyWebPushWrapped = true;
-    window.__agyCustomPluginsSection = wrapped;
+    registerAppearanceSection("webpush", PushSection);
   }
 
   installSectionHook();
-  // Re-check once after loader.js finishes defining __agyCustomPluginsSection.
+  // Re-check briefly in case loader.js defines __agyCustomPluginsSection asynchronously.
   var tries = 0;
   var timer = setInterval(function () {
     installSectionHook();

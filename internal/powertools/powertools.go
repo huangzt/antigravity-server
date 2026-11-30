@@ -32,9 +32,12 @@ const (
 	ClientScriptPath   = "/__agy/powertools/client.js"
 	I18nScriptPath     = "/__agy/powertools/i18n.js"
 	OverviewAPIPath    = "/__agy/api/powertools/overview"
+	ContextAPIPath     = "/__agy/api/powertools/context"
 	RefreshQuotaPath   = "/__agy/api/powertools/refresh-quotas"
 	SwitchAccountPath  = "/__agy/api/powertools/switch-account"
 	nodeBridgeTimeout  = 45 * time.Second
+	contextBridgeLimit = 10 * time.Second
+	contextCacheTTL    = 2 * time.Second
 )
 
 //go:embed files/client.js
@@ -49,6 +52,7 @@ var clientVersion = func() string {
 var ClientScriptURL = ClientScriptPath + "?v=" + clientVersion
 
 var validAccountIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var validConvIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // QuotaBucket is one 5h or weekly remaining-quota bucket.
 type QuotaBucket struct {
@@ -92,14 +96,23 @@ type OverviewResponse struct {
 	FetchedAtMs  int64         `json:"fetchedAtMs"`
 }
 
+type cachedContext struct {
+	fetchedAt  time.Time
+	transcript int64
+	payload    map[string]any
+}
+
 // Handler serves the powertools mobile UI assets and quota/account APIs.
 type Handler struct {
-	instance  *lsproc.Instance
-	pluginDir string
-	dataDir   string
-	trusted   []*net.IPNet
-	publicURL string
-	opMu      sync.Mutex // serializes refresh/switch Node calls
+	instance   *lsproc.Instance
+	pluginDir  string
+	dataDir    string
+	appDataDir string
+	trusted    []*net.IPNet
+	publicURL  string
+	opMu       sync.Mutex // serializes refresh/switch Node calls
+	ctxMu      sync.Mutex
+	ctxCache   map[string]cachedContext
 }
 
 // NewHandler builds a powertools handler targeting instance and auto-discovering
@@ -110,11 +123,17 @@ func NewHandler(instance *lsproc.Instance) *Handler {
 	if pluginDir == "" {
 		pluginDir = filepath.Join(geminiDir, "config", "plugins", "agy-powertools")
 	}
-	dataDir := filepath.Join(geminiDir, "antigravity", "plugin_data", "agy-powertools")
+	appDataDir := strings.TrimSpace(os.Getenv("ANTIGRAVITY_APP_DATA_DIR"))
+	if appDataDir == "" {
+		appDataDir = filepath.Join(geminiDir, "antigravity")
+	}
+	dataDir := filepath.Join(appDataDir, "plugin_data", "agy-powertools")
 	return &Handler{
-		instance:  instance,
-		pluginDir: pluginDir,
-		dataDir:   dataDir,
+		instance:   instance,
+		pluginDir:  pluginDir,
+		dataDir:    dataDir,
+		appDataDir: appDataDir,
+		ctxCache:   make(map[string]cachedContext),
 	}
 }
 
@@ -130,6 +149,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(ClientScriptPath, h.handleClientScript)
 	mux.HandleFunc(I18nScriptPath, h.handleI18nScript)
 	mux.HandleFunc(OverviewAPIPath, h.handleOverview)
+	mux.HandleFunc(ContextAPIPath, h.handleContext)
 	mux.HandleFunc(RefreshQuotaPath, h.handleRefreshQuotas)
 	mux.HandleFunc(SwitchAccountPath, h.handleSwitchAccount)
 }
@@ -153,6 +173,14 @@ func (h *Handler) hasI18n() bool {
 
 func (h *Handler) canRunNodeBridge() bool {
 	if _, err := os.Stat(filepath.Join(h.pluginDir, "lib", "accounts.mjs")); err != nil {
+		return false
+	}
+	_, err := exec.LookPath("node")
+	return err == nil
+}
+
+func (h *Handler) canRunContextParser() bool {
+	if _, err := os.Stat(filepath.Join(h.pluginDir, "lib", "session-parser.mjs")); err != nil {
 		return false
 	}
 	_, err := exec.LookPath("node")
@@ -200,6 +228,138 @@ func (h *Handler) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	overview := h.buildOverview(r.Context())
 	writeJSON(w, http.StatusOK, overview)
+}
+
+func (h *Handler) handleContext(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	convID := strings.TrimSpace(r.URL.Query().Get("conversationId"))
+	if !validConvIDRe.MatchString(convID) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "会话参数无效"})
+		return
+	}
+	if !h.canRunContextParser() {
+		writeJSON(w, http.StatusOK, map[string]any{"available": false, "conversationId": convID})
+		return
+	}
+
+	appDir := h.appDataDir
+	if appDir == "" {
+		appDir = filepath.Join(config.GeminiDir(), "antigravity")
+	}
+	var transcriptMtime int64
+	if st, err := os.Stat(filepath.Join(appDir, "brain", convID, ".system_generated", "logs", "transcript.jsonl")); err == nil {
+		transcriptMtime = st.ModTime().UnixNano()
+	}
+
+	forceFresh := r.URL.Query().Get("fresh") == "1"
+	if !forceFresh {
+		h.ctxMu.Lock()
+		if cached, ok := h.ctxCache[convID]; ok && time.Since(cached.fetchedAt) < contextCacheTTL && cached.transcript == transcriptMtime {
+			payload := cached.payload
+			h.ctxMu.Unlock()
+			writeJSON(w, http.StatusOK, payload)
+			return
+		}
+		h.ctxMu.Unlock()
+	}
+
+	payload, err := h.runContextParser(r.Context(), convID, appDir)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"available": false, "conversationId": convID})
+		return
+	}
+
+	h.ctxMu.Lock()
+	if h.ctxCache == nil {
+		h.ctxCache = make(map[string]cachedContext)
+	}
+	if len(h.ctxCache) >= 32 {
+		// Evict expired entries first; clear if still full.
+		now := time.Now()
+		for k, v := range h.ctxCache {
+			if now.Sub(v.fetchedAt) >= contextCacheTTL {
+				delete(h.ctxCache, k)
+			}
+		}
+		if len(h.ctxCache) >= 32 {
+			h.ctxCache = make(map[string]cachedContext)
+		}
+	}
+	h.ctxCache[convID] = cachedContext{fetchedAt: time.Now(), transcript: transcriptMtime, payload: payload}
+	h.ctxMu.Unlock()
+
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (h *Handler) runContextParser(ctx context.Context, convID, appDir string) (map[string]any, error) {
+	cctx, cancel := context.WithTimeout(ctx, contextBridgeLimit)
+	defer cancel()
+
+	const script = `
+import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+
+const pluginDir = process.env.AGY_PT_PLUGIN_DIR;
+const appDataDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+const convId = process.argv[1];
+
+const { parseSessionData } = await import(pathToFileURL(join(pluginDir, 'lib', 'session-parser.mjs')).href);
+const data = parseSessionData(convId, { includeSessions: false, strict: true, appDataDir });
+const cw = data?.contextWindow || {};
+const categories = Array.isArray(cw.categories)
+  ? cw.categories.map(c => ({
+      key: c.key,
+      label: c.label,
+      tokens: c.tokens,
+      percent: c.percent,
+      tone: c.tone
+    }))
+  : [];
+
+console.log(JSON.stringify({
+  available: true,
+  conversationId: data?.conversationId || convId,
+  modelName: data?.modelName || '',
+  contextWindow: {
+    usedTokens: cw.usedTokens ?? 0,
+    maxTokens: cw.maxTokens ?? null,
+    estimatedUsedTokens: cw.estimatedUsedTokens ?? 0,
+    usedPercent: cw.usedPercent ?? null,
+    freePercent: cw.freePercent ?? null,
+    compactedPending: Boolean(cw.compactedPending),
+    preCompactPercent: cw.preCompactPercent ?? null,
+    compactions: cw.compactions ?? 0,
+    source: cw.source || '',
+    inputTokens: cw.inputTokens ?? 0,
+    cacheReadTokens: cw.cacheReadTokens ?? 0,
+    outputTokens: cw.outputTokens ?? 0,
+    categories
+  }
+}));
+`
+	cmd := exec.CommandContext(cctx, "node", "--input-type=module", "-e", script, convID)
+	cmd.Env = append(os.Environ(),
+		"AGY_PT_PLUGIN_DIR="+h.pluginDir,
+		"ANTIGRAVITY_APP_DATA_DIR="+appDir,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "{") {
+			var parsed map[string]any
+			if jerr := json.Unmarshal([]byte(line), &parsed); jerr == nil {
+				return parsed, nil
+			}
+		}
+	}
+	return nil, errors.New("empty parser output")
 }
 
 func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {

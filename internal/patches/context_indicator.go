@@ -180,6 +180,7 @@ const contextIndicatorComponent = `function(__agyP){` +
 	`(0,__agyR.useEffect)(()=>{if(!__agyO)return;var __agyH=__agyV=>{(__agyV.type==="keydown"?__agyV.key==="Escape":__agyRef.current&&!__agyRef.current.contains(__agyV.target))&&__agySetO(null)};` +
 	`document.addEventListener("pointerdown",__agyH,!0);document.addEventListener("keydown",__agyH,!0);` +
 	`return()=>{document.removeEventListener("pointerdown",__agyH,!0);document.removeEventListener("keydown",__agyH,!0)}},[__agyO]);` +
+	`if(window.__agyPowertoolsComposerSlot)return __agyE(window.__agyPowertoolsComposerSlot,{React:__agyR,conversationId:__agyP.conversationId,usage:__agyQ&&__agyQ.usage,compacted:!!(__agyQ&&__agyQ.compacted)});` +
 	`var __agyU=__agyQ&&__agyQ.usage,__agyT=Number(__agyU?.estimatedTokensUsed??0),__agyM=Number(__agyU?.maxContextTokens??0);if(!(__agyT>0&&__agyM>0))return null;` +
 	`var __agyF=Math.min(1,__agyT/__agyM),__agyPc=Math.round(__agyF*100),__agyA=!!__agyQ.compacted,__agyL=2*Math.PI*6,` +
 	`__agyZ=__agyV=>__agyV.endsWith(".0")?__agyV.slice(0,-2):__agyV,__agyN=__agyK=>__agyK<1E3?String(__agyK):__agyK<1E6?__agyZ((__agyK/1E3).toFixed(1))+"K":__agyZ((__agyK/1E6).toFixed(1))+"M",` +
