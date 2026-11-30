@@ -249,3 +249,30 @@ func TestLocalePackAndZhTWEndpoints(t *testing.T) {
 		t.Fatalf("unexpected zh-tw.js response: %d %s", recTW.Code, recTW.Body.String())
 	}
 }
+
+func TestEffectsScriptEmbeddedAndServedWithClient(t *testing.T) {
+	for _, want := range []string{
+		"__agyPowertoolsEffects",
+		"composerWorkingBeam: true",
+		"composerQuotaHalo: true",
+		"sidebarRunningBeam: true",
+		"agy-quota-halo-svg",
+		"agy-sb-beam-layer",
+	} {
+		if !strings.Contains(effectsScript, want) {
+			t.Fatalf("effects.js missing %q", want)
+		}
+	}
+	h := &Handler{}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ClientScriptPath, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for client.js, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "__agyPowertoolsEffects") || !strings.Contains(body, "__agyPowertoolsMobileLoaded") {
+		t.Fatal("combined client.js response must contain both effects.js and client.js")
+	}
+}

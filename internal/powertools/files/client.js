@@ -1205,6 +1205,9 @@
   function notify() {
     listeners.forEach(function (fn) { try { fn(); } catch (e) {} });
     updateHeaderButtonBadge();
+    if (window.__agyPowertoolsEffects && typeof window.__agyPowertoolsEffects.sync === "function") {
+      window.__agyPowertoolsEffects.sync();
+    }
     if (sheetOpen) renderSheet();
   }
 
@@ -1269,8 +1272,8 @@
 
     /* Segmented Tabs */
     '.agy-pt-tabs-wrap{padding:0 18px 12px;flex-shrink:0}',
-    '.agy-pt-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:12px;background:var(--secondary,rgba(128,128,128,0.12));border:1px solid var(--border,rgba(128,128,128,0.14))}',
-    '.agy-pt-tab{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;border-radius:9px;border:none;background:transparent;color:var(--muted-foreground,#a1a1aa);font-size:13px;font-weight:500;cursor:pointer;touch-action:manipulation;transition:background-color .16s,color .16s,box-shadow .16s}',
+    '.agy-pt-tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:4px;border-radius:12px;background:var(--secondary,rgba(128,128,128,0.12));border:1px solid var(--border,rgba(128,128,128,0.14))}',
+    '.agy-pt-tab{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:34px;padding:0 6px;border-radius:9px;border:none;background:transparent;color:var(--muted-foreground,#a1a1aa);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;touch-action:manipulation;transition:background-color .16s,color .16s,box-shadow .16s}',
     '.agy-pt-tab.active{background:var(--card,#1e1e26);color:var(--foreground,#fff);font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,0.22)}',
     '.agy-pt-tab-dot{width:6px;height:6px;border-radius:50%;background:#22c55e;flex-shrink:0}',
 
@@ -1339,6 +1342,14 @@
     '.agy-pt-switch[aria-checked="true"] .agy-pt-switch-knob{transform:translateX(18px)}',
 
     '.agy-pt-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}',
+    '.agy-pt-palettes{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}',
+    '.agy-pt-pal-btn{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;border:1px solid var(--border,rgba(128,128,128,0.26));background:var(--card,#1a1a22);color:var(--foreground,#e4e4e7);font-size:12px;font-weight:500;cursor:pointer;touch-action:manipulation;transition:border-color .15s,background-color .15s}',
+    '.agy-pt-pal-btn.active{border-color:#3b82f6;background:rgba(59,130,246,0.16);color:#60a5fa;font-weight:600}',
+    '.agy-pt-swatch{width:11px;height:11px;border-radius:50%;flex-shrink:0;display:inline-block;box-shadow:0 0 0 1px rgba(255,255,255,0.18)}',
+    '.agy-pt-slider-row{display:flex;align-items:center;gap:10px;margin-top:10px}',
+    '.agy-pt-slider{flex:1;accent-color:#3b82f6;height:4px;cursor:pointer}',
+    '.agy-pt-slider-val{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;min-width:34px;text-align:right;color:var(--muted-foreground,#a1a1aa)}',
+    '.agy-pt-sb-preview{position:relative;margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid var(--border,rgba(128,128,128,0.18));background:var(--card,#141419);display:flex;align-items:center;justify-content:space-between;gap:8px;overflow:hidden}',
     '.agy-pt-footer{text-align:center;font-size:11px;color:var(--muted-foreground,#71717a);opacity:0.75;padding-top:4px}'
   ].join("\n");
   (document.head || document.documentElement).appendChild(styleEl);
@@ -1631,6 +1642,41 @@
       percent: Math.round(Math.max(0, Math.min(1, bucket.remainingFraction)) * 100),
       resetTimeMs: bucket.resetTimeMs || null
     };
+  }
+
+  function resolveQuotaForEffects(windowMode, modelHint) {
+    var groups = activeGroups();
+    if (!groups.length) return null;
+    var hint = String(modelHint || "");
+    var targetGroup = null;
+    if (/claude|gpt|sonnet|opus|haiku|o3|o4/i.test(hint)) {
+      for (var i = 0; i < groups.length; i++) {
+        if (/claude|gpt/i.test(groups[i].displayName || "")) { targetGroup = groups[i]; break; }
+      }
+    } else if (/gemini|neon|flash|pro/i.test(hint)) {
+      for (var j = 0; j < groups.length; j++) {
+        if (/gemini/i.test(groups[j].displayName || "")) { targetGroup = groups[j]; break; }
+      }
+    }
+    if (!targetGroup) targetGroup = groups[0];
+    var b5 = findBucketByWindow(targetGroup, "5h");
+    var bw = findBucketByWindow(targetGroup, "weekly");
+    var chosen = null;
+    if (windowMode === "5h") chosen = b5;
+    else if (windowMode === "weekly") chosen = bw;
+    else {
+      if (b5 && b5.remainingFraction != null && bw && bw.remainingFraction != null) {
+        chosen = b5.remainingFraction <= bw.remainingFraction ? b5 : bw;
+      } else {
+        chosen = (b5 && b5.remainingFraction != null) ? b5 : bw;
+      }
+    }
+    if (!chosen || chosen.remainingFraction == null) return null;
+    return { fraction: chosen.remainingFraction, window: chosen.window || "5h" };
+  }
+
+  if (window.__agyPowertoolsEffects && typeof window.__agyPowertoolsEffects.setQuotaResolver === "function") {
+    window.__agyPowertoolsEffects.setQuotaResolver(resolveQuotaForEffects);
   }
 
   // Context Breakdown Palette & Localized Labels
@@ -2080,7 +2126,7 @@
 
   function openSheet(tab) {
     bindPushController();
-    if (tab === "accounts" || tab === "settings") activeTab = tab;
+    if (tab === "accounts" || tab === "motion" || tab === "settings") activeTab = tab;
     sheetOpen = true;
     confirmSwitchId = "";
     renderSheet();
@@ -2305,6 +2351,584 @@
     return html;
   }
 
+  // Motion & Glow i18n across all 12 supported languages
+  var MOTION_STRINGS = {
+    "zh-CN": {
+      tabMotion: "流光与动效",
+      beamTitle: "工作时输入框流光",
+      beamDesc: "Agent 工作时沿输入框边框旋转流光，空闲自动淡出，与额度光环无缝切换。",
+      paletteLabel: "流光配色",
+      speedLabel: "流光速度",
+      previewStart: "试用预览",
+      previewStop: "停止预览",
+      previewDesc: "空闲时也可临时点亮输入框流光，方便挑色板与调速。",
+      haloTitle: "输入框额度光环",
+      haloDesc: "沿输入框外框显示当前模型剩余额度光环（≥50% 青绿、20%–49% 琥珀、<20% 红色）。",
+      haloWinLabel: "光环额度周期",
+      haloWinAuto: "自动（较低项）",
+      haloWin5h: "5 小时限额",
+      haloWinWeekly: "周限额",
+      haloToneLabel: "光环配色",
+      haloToneSemantic: "语义彩色",
+      haloToneMono: "静谧单色",
+      sbTitle: "侧栏运行中会话流光",
+      sbDesc: "围绕侧栏运行中会话显示渐变流光边框，等待确认时自动切换琥珀色提示。",
+      sbStyleLabel: "流光样式",
+      sbStyleSweep: "底部扫光",
+      sbStyleInner: "内发光脉冲",
+      sbStyleOutside: "外光晕脉冲",
+      sbPaletteLabel: "侧栏流光配色",
+      sbSpeedLabel: "侧栏流光速度",
+      sbPreviewRow: "预览：进行中的会话",
+      sbPreviewBadge: "进行中",
+      sbHideSpinner: "隐藏原生四圆点旋转动画",
+      sbHideSpinnerDesc: "隐藏运行中会话右侧原生旋转图标，保留操作按钮。",
+      palSync: "跟随输入框",
+      palGemini: "Gemini",
+      palAurora: "极光",
+      palColorful: "炫彩",
+      palNeon: "霓虹",
+      palAccent: "主题色",
+      palQuota: "额度色"
+    },
+    "zh-TW": {
+      tabMotion: "流光與動效",
+      beamTitle: "工作時輸入框流光",
+      beamDesc: "Agent 工作時沿輸入框邊框旋轉流光，閒置自動淡出，與額度光環無縫切換。",
+      paletteLabel: "流光配色",
+      speedLabel: "流光速度",
+      previewStart: "試用預覽",
+      previewStop: "停止預覽",
+      previewDesc: "閒置時也可暫時點亮輸入框流光，方便挑色板與調速。",
+      haloTitle: "輸入框額度光環",
+      haloDesc: "沿輸入框外框顯示目前模型剩餘額度光環（≥50% 青綠、20%–49% 琥珀、<20% 紅色）。",
+      haloWinLabel: "光環額度週期",
+      haloWinAuto: "自動（較低項）",
+      haloWin5h: "5 小時限額",
+      haloWinWeekly: "每週限額",
+      haloToneLabel: "光環配色",
+      haloToneSemantic: "語意彩色",
+      haloToneMono: "靜謐單色",
+      sbTitle: "側欄執行中會話流光",
+      sbDesc: "圍繞側欄執行中會話顯示漸層流光邊框，等待確認時自動切換琥珀色提示。",
+      sbStyleLabel: "流光樣式",
+      sbStyleSweep: "底部掃光",
+      sbStyleInner: "內發光脈衝",
+      sbStyleOutside: "外光暈脈衝",
+      sbPaletteLabel: "側欄流光配色",
+      sbSpeedLabel: "側欄流光速度",
+      sbPreviewRow: "預覽：進行中的會話",
+      sbPreviewBadge: "進行中",
+      sbHideSpinner: "隱藏原生四圓點旋轉動畫",
+      sbHideSpinnerDesc: "隱藏執行中會話右側原生旋轉圖示，保留操作按鈕。",
+      palSync: "跟隨輸入框",
+      palGemini: "Gemini",
+      palAurora: "極光",
+      palColorful: "炫彩",
+      palNeon: "霓虹",
+      palAccent: "主題色",
+      palQuota: "額度色"
+    },
+    "en": {
+      tabMotion: "Glow & Motion",
+      beamTitle: "Composer Working Glow",
+      beamDesc: "Animated glow orbiting the input box while the agent works; fades out smoothly into the quota halo when idle.",
+      paletteLabel: "Glow Palette",
+      speedLabel: "Glow Speed",
+      previewStart: "Preview",
+      previewStop: "Stop Preview",
+      previewDesc: "Temporarily light up the input glow while idle to test palettes and speed.",
+      haloTitle: "Composer Quota Halo",
+      haloDesc: "Perimeter halo around the input showing remaining model quota (≥50% teal, 20–49% amber, <20% red).",
+      haloWinLabel: "Quota Cycle",
+      haloWinAuto: "Auto (Lower)",
+      haloWin5h: "5-Hour Limit",
+      haloWinWeekly: "Weekly Limit",
+      haloToneLabel: "Halo Tone",
+      haloToneSemantic: "Semantic Color",
+      haloToneMono: "Muted Mono",
+      sbTitle: "Sidebar Running Glow",
+      sbDesc: "Animated gradient border on running sidebar chats; switches to amber automatically when waiting for approval.",
+      sbStyleLabel: "Glow Style",
+      sbStyleSweep: "Bottom Sweep",
+      sbStyleInner: "Inner Pulse",
+      sbStyleOutside: "Outer Halo Pulse",
+      sbPaletteLabel: "Sidebar Palette",
+      sbSpeedLabel: "Sidebar Speed",
+      sbPreviewRow: "Preview: Running conversation",
+      sbPreviewBadge: "Running",
+      sbHideSpinner: "Hide native 4-dot spinner",
+      sbHideSpinnerDesc: "Hides the default spinning dots on glowing rows while keeping action buttons.",
+      palSync: "Follow Input",
+      palGemini: "Gemini",
+      palAurora: "Aurora",
+      palColorful: "Colorful",
+      palNeon: "Neon",
+      palAccent: "Theme",
+      palQuota: "Quota"
+    },
+    "ja": {
+      tabMotion: "発光・モーション",
+      beamTitle: "作業中の入力枠グロウ",
+      beamDesc: "応答中に入力枠を回転発光し、待機時は残量リングへ滑らかに切り替わります。",
+      paletteLabel: "カラーパレット",
+      speedLabel: "アニメーション速度",
+      previewStart: "プレビュー",
+      previewStop: "プレビュー停止",
+      previewDesc: "待機中でも一時的に発光させて色と速度を確認できます。",
+      haloTitle: "入力枠の残量ハロー",
+      haloDesc: "入力枠の外周にモデルの残量を表示（50%以上 緑、20〜49% 黄、20%未満 赤）。",
+      haloWinLabel: "対象の残量枠",
+      haloWinAuto: "自動（低い方）",
+      haloWin5h: "5時間上限",
+      haloWinWeekly: "週間上限",
+      haloToneLabel: "ハロー配色",
+      haloToneSemantic: "セマンティック",
+      haloToneMono: "モノクロ",
+      sbTitle: "サイドバー実行中グロウ",
+      sbDesc: "実行中の会話行を発光表示し、確認待ち時はアンバー色に自動切替します。",
+      sbStyleLabel: "発光スタイル",
+      sbStyleSweep: "ボトムスイープ",
+      sbStyleInner: "内発光パルス",
+      sbStyleOutside: "外光暈パルス",
+      sbPaletteLabel: "サイドバー配色",
+      sbSpeedLabel: "サイドバー速度",
+      sbPreviewRow: "プレビュー：実行中の会話",
+      sbPreviewBadge: "実行中",
+      sbHideSpinner: "標準の4点スピナーを隠す",
+      sbHideSpinnerDesc: "発光中の行にある標準の回転アイコンを非表示にします。",
+      palSync: "入力枠に連動",
+      palGemini: "Gemini",
+      palAurora: "オーロラ",
+      palColorful: "カラフル",
+      palNeon: "ネオン",
+      palAccent: "テーマ色",
+      palQuota: "残量色"
+    },
+    "ko": {
+      tabMotion: "글로우 및 모션",
+      beamTitle: "작업 중 입력창 글로우",
+      beamDesc: "작업 중 입력창 테두리를 따라 빛이 회전하며, 대기 시 할당량 링으로 부드럽게 전환됩니다.",
+      paletteLabel: "글로우 색상",
+      speedLabel: "속도",
+      previewStart: "미리보기",
+      previewStop: "미리보기 중지",
+      previewDesc: "대기 중에도 입력창 글로우를 켜서 색상과 속도를 바로 확인할 수 있습니다.",
+      haloTitle: "입력창 할당량 링",
+      haloDesc: "입력창 외곽에 남은 할당량을 표시합니다 (≥50% 청록, 20–49% 호박, <20% 빨강).",
+      haloWinLabel: "할당량 기준",
+      haloWinAuto: "자동 (낮은 항목)",
+      haloWin5h: "5시간 한도",
+      haloWinWeekly: "주간 한도",
+      haloToneLabel: "링 색상",
+      haloToneSemantic: "시맨틱 컬러",
+      haloToneMono: "단색 모노",
+      sbTitle: "사이드바 실행 중 글로우",
+      sbDesc: "실행 중인 대화 항목에 그라데이션 빛을 표시하고, 확인 대기 시 호박색으로 전환됩니다.",
+      sbStyleLabel: "글로우 스타일",
+      sbStyleSweep: "하단 스윕",
+      sbStyleInner: "내부 펄스",
+      sbStyleOutside: "외부 후광 펄스",
+      sbPaletteLabel: "사이드바 색상",
+      sbSpeedLabel: "사이드바 속도",
+      sbPreviewRow: "미리보기: 진행 중인 대화",
+      sbPreviewBadge: "진행 중",
+      sbHideSpinner: "기본 4점 스피너 숨기기",
+      sbHideSpinnerDesc: "글로우가 켜진 행의 기본 회전 아이콘을 숨깁니다.",
+      palSync: "입력창과 동일",
+      palGemini: "Gemini",
+      palAurora: "오로라",
+      palColorful: "컬러풀",
+      palNeon: "네온",
+      palAccent: "테마색",
+      palQuota: "할당량색"
+    },
+    "fr": {
+      tabMotion: "Lueur & Motion",
+      beamTitle: "Lueur de saisie active",
+      beamDesc: "Lueur animée autour du champ pendant le travail, avec fondu fluide vers le halo de quota.",
+      paletteLabel: "Palette",
+      speedLabel: "Vitesse",
+      previewStart: "Aperçu",
+      previewStop: "Arrêter l'aperçu",
+      previewDesc: "Allumer temporairement la lueur pour tester les palettes et la vitesse.",
+      haloTitle: "Halo de quota",
+      haloDesc: "Affiche le quota restant autour du champ (≥50% vert, 20–49% ambre, <20% rouge).",
+      haloWinLabel: "Cycle de quota",
+      haloWinAuto: "Auto (le plus bas)",
+      haloWin5h: "Limite 5 h",
+      haloWinWeekly: "Limite hebdo",
+      haloToneLabel: "Style de couleur",
+      haloToneSemantic: "Sémantique",
+      haloToneMono: "Monochrome",
+      sbTitle: "Lueur de la barre latérale",
+      sbDesc: "Bordure lumineuse sur les chats en cours ; passe en ambre en attente d'approbation.",
+      sbStyleLabel: "Style",
+      sbStyleSweep: "Balayage bas",
+      sbStyleInner: "Impulsion interne",
+      sbStyleOutside: "Halo externe",
+      sbPaletteLabel: "Palette latérale",
+      sbSpeedLabel: "Vitesse latérale",
+      sbPreviewRow: "Aperçu : conversation en cours",
+      sbPreviewBadge: "En cours",
+      sbHideSpinner: "Masquer le spinner natif",
+      sbHideSpinnerDesc: "Masque les 4 points rotatifs sur les lignes illuminées.",
+      palSync: "Suivre la saisie",
+      palGemini: "Gemini",
+      palAurora: "Aurore",
+      palColorful: "Coloré",
+      palNeon: "Néon",
+      palAccent: "Thème",
+      palQuota: "Quota"
+    },
+    "de": {
+      tabMotion: "Leuchten & Motion",
+      beamTitle: "Eingabefeld-Leuchten",
+      beamDesc: "Rotierender Lichteffekt während der Arbeit; wechselt im Leerlauf weich zum Kontingent-Halo.",
+      paletteLabel: "Farbpalette",
+      speedLabel: "Geschwindigkeit",
+      previewStart: "Vorschau",
+      previewStop: "Vorschau stoppen",
+      previewDesc: "Leuchten kurzzeitig aktivieren, um Farben und Tempo zu testen.",
+      haloTitle: "Kontingent-Halo",
+      haloDesc: "Zeigt das verbleibende Kontingent am Rahmen (≥50% Türkis, 20–49% Bernstein, <20% Rot).",
+      haloWinLabel: "Kontingent-Zyklus",
+      haloWinAuto: "Auto (niedriger)",
+      haloWin5h: "5-Std.-Limit",
+      haloWinWeekly: "Wochenlimit",
+      haloToneLabel: "Halo-Farbe",
+      haloToneSemantic: "Semantisch",
+      haloToneMono: "Dezent Mono",
+      sbTitle: "Seitenleisten-Leuchten",
+      sbDesc: "Leuchtender Rahmen für laufende Chats; wechselt bei Wartestatus auf Bernstein.",
+      sbStyleLabel: "Stil",
+      sbStyleSweep: "Unterer Sweep",
+      sbStyleInner: "Innerer Puls",
+      sbStyleOutside: "Äußerer Halo-Puls",
+      sbPaletteLabel: "Seitenleisten-Palette",
+      sbSpeedLabel: "Seitenleisten-Tempo",
+      sbPreviewRow: "Vorschau: Laufender Chat",
+      sbPreviewBadge: "Aktiv",
+      sbHideSpinner: "Standard-Spinner ausblenden",
+      sbHideSpinnerDesc: "Blendet die 4 Punkte bei leuchtenden Einträgen aus.",
+      palSync: "Wie Eingabefeld",
+      palGemini: "Gemini",
+      palAurora: "Aurora",
+      palColorful: "Bunt",
+      palNeon: "Neon",
+      palAccent: "Theme",
+      palQuota: "Kontingent"
+    },
+    "es": {
+      tabMotion: "Brillo y Motion",
+      beamTitle: "Brillo al trabajar",
+      beamDesc: "Borde luminoso animado mientras trabaja el agente; cambia suavemente al halo de cuota.",
+      paletteLabel: "Paleta",
+      speedLabel: "Velocidad",
+      previewStart: "Vista previa",
+      previewStop: "Detener vista previa",
+      previewDesc: "Ilumina temporalmente el cuadro para probar colores y velocidad.",
+      haloTitle: "Halo de cuota",
+      haloDesc: "Muestra la cuota restante alrededor del cuadro (≥50% verde, 20–49% ámbar, <20% rojo).",
+      haloWinLabel: "Ciclo de cuota",
+      haloWinAuto: "Auto (menor)",
+      haloWin5h: "Límite 5 h",
+      haloWinWeekly: "Límite semanal",
+      haloToneLabel: "Tono del halo",
+      haloToneSemantic: "Color semántico",
+      haloToneMono: "Monocromo",
+      sbTitle: "Brillo en barra lateral",
+      sbDesc: "Borde animado en chats activos; cambia a ámbar cuando espera confirmación.",
+      sbStyleLabel: "Estilo",
+      sbStyleSweep: "Barrido inferior",
+      sbStyleInner: "Pulso interior",
+      sbStyleOutside: "Halo exterior",
+      sbPaletteLabel: "Paleta lateral",
+      sbSpeedLabel: "Velocidad lateral",
+      sbPreviewRow: "Vista previa: chat en curso",
+      sbPreviewBadge: "Activo",
+      sbHideSpinner: "Ocultar spinner nativo",
+      sbHideSpinnerDesc: "Oculta los 4 puntos giratorios en filas iluminadas.",
+      palSync: "Seguir entrada",
+      palGemini: "Gemini",
+      palAurora: "Aurora",
+      palColorful: "Colorido",
+      palNeon: "Neón",
+      palAccent: "Tema",
+      palQuota: "Cuota"
+    },
+    "pt-BR": {
+      tabMotion: "Brilho e Motion",
+      beamTitle: "Brilho ao trabalhar",
+      beamDesc: "Brilho giratório na caixa de entrada enquanto o agente trabalha; alterna suavemente com o halo de cota.",
+      paletteLabel: "Paleta",
+      speedLabel: "Velocidade",
+      previewStart: "Pré-visualizar",
+      previewStop: "Parar prévia",
+      previewDesc: "Ative temporariamente o brilho para testar cores e velocidade.",
+      haloTitle: "Halo de cota",
+      haloDesc: "Mostra a cota restante ao redor da entrada (≥50% verde, 20–49% âmbar, <20% vermelho).",
+      haloWinLabel: "Ciclo da cota",
+      haloWinAuto: "Auto (menor)",
+      haloWin5h: "Limite 5 h",
+      haloWinWeekly: "Limite semanal",
+      haloToneLabel: "Cor do halo",
+      haloToneSemantic: "Cor semântica",
+      haloToneMono: "Monocromático",
+      sbTitle: "Brilho na barra lateral",
+      sbDesc: "Borda animada em conversas ativas; muda para âmbar quando aguarda confirmação.",
+      sbStyleLabel: "Estilo",
+      sbStyleSweep: "Varredura inferior",
+      sbStyleInner: "Pulso interno",
+      sbStyleOutside: "Halo externo",
+      sbPaletteLabel: "Paleta lateral",
+      sbSpeedLabel: "Velocidade lateral",
+      sbPreviewRow: "Prévia: conversa em andamento",
+      sbPreviewBadge: "Ativo",
+      sbHideSpinner: "Ocultar spinner nativo",
+      sbHideSpinnerDesc: "Oculta os 4 pontos giratórios nas linhas iluminadas.",
+      palSync: "Seguir entrada",
+      palGemini: "Gemini",
+      palAurora: "Aurora",
+      palColorful: "Colorido",
+      palNeon: "Neon",
+      palAccent: "Tema",
+      palQuota: "Cota"
+    },
+    "ru": {
+      tabMotion: "Свечение и эффекты",
+      beamTitle: "Свечение поля ввода",
+      beamDesc: "Анимированное свечение рамки во время работы агента; плавно сменяется кольцом квоты.",
+      paletteLabel: "Палитра",
+      speedLabel: "Скорость",
+      previewStart: "Предпросмотр",
+      previewStop: "Остановить",
+      previewDesc: "Временно подсветить поле ввода для выбора палитры и скорости.",
+      haloTitle: "Ореол квоты",
+      haloDesc: "Показывает остаток квоты по контуру (≥50% зелёный, 20–49% янтарный, <20% красный).",
+      haloWinLabel: "Период квоты",
+      haloWinAuto: "Авто (меньшее)",
+      haloWin5h: "Лимит 5 ч",
+      haloWinWeekly: "Недельный лимит",
+      haloToneLabel: "Цвет ореола",
+      haloToneSemantic: "Цветной",
+      haloToneMono: "Монохром",
+      sbTitle: "Свечение в боковой панели",
+      sbDesc: "Светящаяся рамка у активных чатов; становится янтарной при ожидании подтверждения.",
+      sbStyleLabel: "Стиль",
+      sbStyleSweep: "Нижний проход",
+      sbStyleInner: "Внутренний пульс",
+      sbStyleOutside: "Внешний ореол",
+      sbPaletteLabel: "Палитра панели",
+      sbSpeedLabel: "Скорость панели",
+      sbPreviewRow: "Превью: активный чат",
+      sbPreviewBadge: "В работе",
+      sbHideSpinner: "Скрыть штатный спиннер",
+      sbHideSpinnerDesc: "Скрывает вращающиеся точки у подсвеченных строк.",
+      palSync: "Как у поля ввода",
+      palGemini: "Gemini",
+      palAurora: "Аврора",
+      palColorful: "Яркая",
+      palNeon: "Неон",
+      palAccent: "Тема",
+      palQuota: "Квота"
+    },
+    "vi": {
+      tabMotion: "Ánh sáng & Hiệu ứng",
+      beamTitle: "Viền sáng khi làm việc",
+      beamDesc: "Viền phát sáng xoay quanh khung nhập khi AI làm việc, tự mờ dần khi rảnh.",
+      paletteLabel: "Bảng màu",
+      speedLabel: "Tốc độ",
+      previewStart: "Xem thử",
+      previewStop: "Dừng xem thử",
+      previewDesc: "Bật sáng tạm thời để chọn màu và tốc độ ngay cả khi rảnh.",
+      haloTitle: "Vòng hạn mức khung nhập",
+      haloDesc: "Hiển thị hạn mức còn lại quanh khung nhập (≥50% xanh, 20–49% vàng, <20% đỏ).",
+      haloWinLabel: "Chu kỳ hạn mức",
+      haloWinAuto: "Tự động (thấp hơn)",
+      haloWin5h: "Giới hạn 5 giờ",
+      haloWinWeekly: "Giới hạn tuần",
+      haloToneLabel: "Tông màu vòng",
+      haloToneSemantic: "Màu ngữ nghĩa",
+      haloToneMono: "Đơn sắc dịu",
+      sbTitle: "Viền sáng thanh bên",
+      sbDesc: "Hiển thị viền sáng cho cuộc trò chuyện đang chạy; tự chuyển màu hổ phách khi chờ xác nhận.",
+      sbStyleLabel: "Kiểu ánh sáng",
+      sbStyleSweep: "Quét đáy",
+      sbStyleInner: "Nhịp sáng trong",
+      sbStyleOutside: "Hào quang ngoài",
+      sbPaletteLabel: "Màu thanh bên",
+      sbSpeedLabel: "Tốc độ thanh bên",
+      sbPreviewRow: "Xem thử: Cuộc trò chuyện đang chạy",
+      sbPreviewBadge: "Đang chạy",
+      sbHideSpinner: "Ẩn biểu tượng xoay 4 chấm",
+      sbHideSpinnerDesc: "Ẩn biểu tượng xoay mặc định trên các dòng đang phát sáng.",
+      palSync: "Theo khung nhập",
+      palGemini: "Gemini",
+      palAurora: "Cực quang",
+      palColorful: "Rực rỡ",
+      palNeon: "Neon",
+      palAccent: "Màu chủ đề",
+      palQuota: "Màu hạn mức"
+    },
+    "tr": {
+      tabMotion: "Işık ve Hareket",
+      beamTitle: "Çalışırken Giriş Parıltısı",
+      beamDesc: "Ajan çalışırken giriş çerçevesinde dönen ışık; boştayken kota halkasına yumuşakça geçer.",
+      paletteLabel: "Renk paleti",
+      speedLabel: "Hız",
+      previewStart: "Önizle",
+      previewStop: "Önizlemeyi durdur",
+      previewDesc: "Renk ve hızı test etmek için parıltıyı geçici olarak açın.",
+      haloTitle: "Giriş Kota Halkası",
+      haloDesc: "Kalan kotayı giriş çevresinde gösterir (≥%50 yeşil, %20–49 kehribar, <%20 kırmızı).",
+      haloWinLabel: "Kota dönemi",
+      haloWinAuto: "Otomatik (düşük)",
+      haloWin5h: "5 saatlik sınır",
+      haloWinWeekly: "Haftalık sınır",
+      haloToneLabel: "Halka tonu",
+      haloToneSemantic: "Anlamsal renk",
+      haloToneMono: "Tek renk",
+      sbTitle: "Kenar Çubuğu Çalışma Parıltısı",
+      sbDesc: "Çalışan sohbetlerde animasyonlu kenarlık; onay beklerken kehribara döner.",
+      sbStyleLabel: "Parıltı stili",
+      sbStyleSweep: "Alt tarama",
+      sbStyleInner: "İç nabız",
+      sbStyleOutside: "Dış hale nabzı",
+      sbPaletteLabel: "Kenar çubuğu paleti",
+      sbSpeedLabel: "Kenar çubuğu hızı",
+      sbPreviewRow: "Önizleme: Çalışan sohbet",
+      sbPreviewBadge: "Çalışıyor",
+      sbHideSpinner: "Varsayılan 4 nokta animasyonunu gizle",
+      sbHideSpinnerDesc: "Parlayan satırlardaki varsayılan dönen simgeyi gizler.",
+      palSync: "Girişle eşle",
+      palGemini: "Gemini",
+      palAurora: "Aurora",
+      palColorful: "Renkli",
+      palNeon: "Neon",
+      palAccent: "Tema",
+      palQuota: "Kota"
+    }
+  };
+
+  function tm(key) {
+    var d = MOTION_STRINGS[currentLang] || MOTION_STRINGS["zh-CN"];
+    return d[key] || MOTION_STRINGS["en"][key] || key;
+  }
+
+  var PALETTE_SWATCHES = {
+    sync: "conic-gradient(#4285F4,#9B72CB,#EB4335,#FABC05,#34A853,#4285F4)",
+    gemini: "conic-gradient(#4285F4,#9B72CB,#EB4335,#FA8C33,#FABC05,#34A853,#4285F4)",
+    aurora: "linear-gradient(135deg,#29E09E,#26BDFA,#7561FA,#DB70FA)",
+    colorful: "linear-gradient(135deg,#33D170,#2E94F2,#AD57F2,#FA57A3,#FA9E38)",
+    neon: "linear-gradient(135deg,#00D6FA,#4766FF,#D133FA,#FA3394)",
+    accent: "var(--primary,#3b82f6)",
+    quota: "linear-gradient(135deg,#10B981,#F59E0B,#EF4444)"
+  };
+
+  function renderPalettePills(attrName, keys, activeKey) {
+    var labelKey = { sync: "palSync", gemini: "palGemini", aurora: "palAurora", colorful: "palColorful", neon: "palNeon", accent: "palAccent", quota: "palQuota" };
+    var out = '<div class="agy-pt-palettes">';
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      out += '<button type="button" class="agy-pt-pal-btn' + (activeKey === k ? " active" : "") + '" data-' + attrName + '="' + k + '">'
+        + '<span class="agy-pt-swatch" style="background:' + PALETTE_SWATCHES[k] + '"></span>'
+        + "<span>" + esc(tm(labelKey[k])) + "</span></button>";
+    }
+    out += "</div>";
+    return out;
+  }
+
+  function renderMotionTab() {
+    var fx = window.__agyPowertoolsEffects ? window.__agyPowertoolsEffects.getState() : {
+      composerWorkingBeam: true, composerWorkingBeamPalette: "gemini", composerWorkingBeamSpeed: 100,
+      composerQuotaHalo: true, composerQuotaHaloWindow: "auto", composerQuotaHaloTone: "semantic",
+      sidebarRunningBeam: true, sidebarRunningBeamStyle: "sweep", sidebarRunningBeamPalette: "sync",
+      sidebarRunningBeamSpeed: 100, sidebarHideNativeSpinner: true, beamPreview: false, sidebarPreview: false
+    };
+    var chevronSvg = '<span class="agy-pt-select-chevron" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>';
+    var beamSpeedFmt = (Math.max(25, Math.min(200, Number(fx.composerWorkingBeamSpeed) || 100)) / 100).toFixed(2).replace(/0$/, "");
+    var sbSpeedFmt = (Math.max(25, Math.min(200, Number(fx.sidebarRunningBeamSpeed) || 100)) / 100).toFixed(2).replace(/0$/, "");
+    var sbBeamMarkup = (window.__agyPowertoolsEffects && window.__agyPowertoolsEffects.buildSidebarBeamMarkup) ? window.__agyPowertoolsEffects.buildSidebarBeamMarkup() : "";
+
+    var html = "";
+
+    // Card 1: Composer Working Glow
+    html += '<div class="agy-pt-card">';
+    html += '<div class="agy-pt-setting-row" style="padding-top:0">';
+    html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(tm("beamTitle")) + '</div><div class="agy-pt-sub">' + esc(tm("beamDesc")) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-fx-beam" class="agy-pt-switch" aria-checked="' + (fx.composerWorkingBeam ? "true" : "false") + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
+    html += '<div style="padding-top:8px;border-top:1px solid var(--border,rgba(128,128,128,0.14))">';
+    html += '<div style="font-size:12px;font-weight:550;color:var(--muted-foreground,#a1a1aa)">' + esc(tm("paletteLabel")) + "</div>";
+    html += renderPalettePills("fx-beam-pal", ["gemini", "aurora", "colorful", "neon", "accent", "quota"], fx.composerWorkingBeamPalette);
+    html += '<div class="agy-pt-slider-row"><span style="font-size:12px;color:var(--muted-foreground,#a1a1aa);white-space:nowrap">' + esc(tm("speedLabel")) + "</span>"
+      + '<input type="range" id="agy-pt-fx-beam-speed" class="agy-pt-slider" min="25" max="200" step="5" value="' + (Number(fx.composerWorkingBeamSpeed) || 100) + '">'
+      + '<span class="agy-pt-slider-val" id="agy-pt-fx-beam-speed-val">' + beamSpeedFmt + "x</span></div>";
+    html += '<div class="agy-pt-setting-row" style="padding-bottom:0;margin-top:8px;border-top:1px solid var(--border,rgba(128,128,128,0.14))">';
+    html += '<div class="agy-pt-sub" style="margin-top:0">' + esc(tm("previewDesc")) + "</div>";
+    html += '<button type="button" class="agy-pt-btn sm' + (fx.beamPreview ? " primary" : "") + '" id="agy-pt-fx-beam-preview" style="flex-shrink:0">' + esc(fx.beamPreview ? "■ " + tm("previewStop") : "▷ " + tm("previewStart")) + "</button>";
+    html += "</div></div></div>";
+
+    // Card 2: Composer Quota Halo
+    html += '<div class="agy-pt-card">';
+    html += '<div class="agy-pt-setting-row" style="padding-top:0">';
+    html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(tm("haloTitle")) + '</div><div class="agy-pt-sub">' + esc(tm("haloDesc")) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-fx-halo" class="agy-pt-switch" aria-checked="' + (fx.composerQuotaHalo ? "true" : "false") + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
+    html += '<div class="agy-pt-setting-row">';
+    html += '<div style="font-size:12.5px;font-weight:500">' + esc(tm("haloWinLabel")) + "</div>";
+    html += '<div class="agy-pt-select-wrap"><select id="agy-pt-fx-halo-win" class="agy-pt-select">'
+      + '<option value="auto"' + (fx.composerQuotaHaloWindow === "auto" ? " selected" : "") + ">" + esc(tm("haloWinAuto")) + "</option>"
+      + '<option value="5h"' + (fx.composerQuotaHaloWindow === "5h" ? " selected" : "") + ">" + esc(tm("haloWin5h")) + "</option>"
+      + '<option value="weekly"' + (fx.composerQuotaHaloWindow === "weekly" ? " selected" : "") + ">" + esc(tm("haloWinWeekly")) + "</option>"
+      + "</select>" + chevronSvg + "</div></div>";
+    html += '<div class="agy-pt-setting-row" style="padding-bottom:0">';
+    html += '<div style="font-size:12.5px;font-weight:500">' + esc(tm("haloToneLabel")) + "</div>";
+    html += '<div class="agy-pt-select-wrap"><select id="agy-pt-fx-halo-tone" class="agy-pt-select">'
+      + '<option value="semantic"' + (fx.composerQuotaHaloTone === "semantic" ? " selected" : "") + ">" + esc(tm("haloToneSemantic")) + "</option>"
+      + '<option value="monochrome"' + (fx.composerQuotaHaloTone === "monochrome" ? " selected" : "") + ">" + esc(tm("haloToneMono")) + "</option>"
+      + "</select>" + chevronSvg + "</div></div>";
+    html += "</div>";
+
+    // Card 3: Sidebar Running Glow + Live Preview + Hide Native Spinner
+    html += '<div class="agy-pt-card">';
+    html += '<div class="agy-pt-setting-row" style="padding-top:0">';
+    html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(tm("sbTitle")) + '</div><div class="agy-pt-sub">' + esc(tm("sbDesc")) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-fx-sb" class="agy-pt-switch" aria-checked="' + (fx.sidebarRunningBeam ? "true" : "false") + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
+    html += '<div class="agy-pt-setting-row">';
+    html += '<div style="font-size:12.5px;font-weight:500">' + esc(tm("sbStyleLabel")) + "</div>";
+    html += '<div class="agy-pt-select-wrap"><select id="agy-pt-fx-sb-style" class="agy-pt-select">'
+      + '<option value="sweep"' + (fx.sidebarRunningBeamStyle === "sweep" ? " selected" : "") + ">" + esc(tm("sbStyleSweep")) + "</option>"
+      + '<option value="pulse-inner"' + (fx.sidebarRunningBeamStyle === "pulse-inner" ? " selected" : "") + ">" + esc(tm("sbStyleInner")) + "</option>"
+      + '<option value="pulse-outside"' + (fx.sidebarRunningBeamStyle === "pulse-outside" ? " selected" : "") + ">" + esc(tm("sbStyleOutside")) + "</option>"
+      + "</select>" + chevronSvg + "</div></div>";
+    html += '<div style="padding-top:8px;border-top:1px solid var(--border,rgba(128,128,128,0.14))">';
+    html += '<div style="font-size:12px;font-weight:550;color:var(--muted-foreground,#a1a1aa)">' + esc(tm("sbPaletteLabel")) + "</div>";
+    html += renderPalettePills("fx-sb-pal", ["sync", "gemini", "aurora", "colorful", "neon", "accent"], fx.sidebarRunningBeamPalette);
+    html += '<div class="agy-pt-slider-row"><span style="font-size:12px;color:var(--muted-foreground,#a1a1aa);white-space:nowrap">' + esc(tm("sbSpeedLabel")) + "</span>"
+      + '<input type="range" id="agy-pt-fx-sb-speed" class="agy-pt-slider" min="25" max="200" step="5" value="' + (Number(fx.sidebarRunningBeamSpeed) || 100) + '">'
+      + '<span class="agy-pt-slider-val" id="agy-pt-fx-sb-speed-val">' + sbSpeedFmt + "x</span></div>";
+    // Live inline sidebar beam preview bar
+    html += '<div class="agy-pt-sb-preview" data-agy-sb-running="' + (fx.sidebarRunningBeam ? "true" : "false") + '" data-agy-sb-state="running">'
+      + (fx.sidebarRunningBeam ? sbBeamMarkup : "")
+      + '<span style="font-size:12.5px;font-weight:500;position:relative;z-index:2">' + esc(tm("sbPreviewRow")) + "</span>"
+      + '<span class="agy-pt-pill-badge" style="background:rgba(59,130,246,0.16);color:#60a5fa;position:relative;z-index:2">' + esc(tm("sbPreviewBadge")) + "</span>"
+      + "</div>";
+    html += '<div class="agy-pt-setting-row" style="margin-top:8px;border-top:1px solid var(--border,rgba(128,128,128,0.14))">';
+    html += '<div style="min-width:0"><div style="font-size:12.5px;font-weight:500">' + esc(tm("sbHideSpinner")) + '</div><div class="agy-pt-sub">' + esc(tm("sbHideSpinnerDesc")) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-fx-sb-hide-sp" class="agy-pt-switch" aria-checked="' + (fx.sidebarHideNativeSpinner ? "true" : "false") + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
+    html += '<div class="agy-pt-setting-row" style="padding-bottom:0">';
+    html += '<div class="agy-pt-sub" style="margin-top:0">' + esc(tm("previewDesc")) + "</div>";
+    html += '<button type="button" class="agy-pt-btn sm' + (fx.sidebarPreview ? " primary" : "") + '" id="agy-pt-fx-sb-preview" style="flex-shrink:0">' + esc(fx.sidebarPreview ? "■ " + tm("previewStop") : "▷ " + tm("previewStart")) + "</button>";
+    html += "</div></div></div>";
+
+    html += '<div class="agy-pt-footer">Antigravity Server Enhanced</div>';
+    return html;
+  }
+
   function renderSheet() {
     if (!sheetOpen || !document.body) return;
     if (!backdropEl || !backdropEl.isConnected) {
@@ -2336,11 +2960,12 @@
 
     html += '<div class="agy-pt-tabs-wrap"><div class="agy-pt-tabs" role="tablist">';
     html += '<button type="button" role="tab" aria-selected="' + (activeTab === "accounts" ? "true" : "false") + '" class="agy-pt-tab' + (activeTab === "accounts" ? " active" : "") + '" data-pt-tab="accounts">' + esc(t("tabAccounts")) + "</button>";
+    html += '<button type="button" role="tab" aria-selected="' + (activeTab === "motion" ? "true" : "false") + '" class="agy-pt-tab' + (activeTab === "motion" ? " active" : "") + '" data-pt-tab="motion">' + esc(tm("tabMotion")) + "</button>";
     html += '<button type="button" role="tab" aria-selected="' + (activeTab === "settings" ? "true" : "false") + '" class="agy-pt-tab' + (activeTab === "settings" ? " active" : "") + '" data-pt-tab="settings">' + esc(t("tabSettings")) + pushDot + "</button>";
     html += "</div></div>";
 
     html += '<div class="agy-pt-body">';
-    html += activeTab === "settings" ? renderSettingsTab() : renderAccountsTab();
+    html += activeTab === "settings" ? renderSettingsTab() : (activeTab === "motion" ? renderMotionTab() : renderAccountsTab());
     html += "</div></div>";
 
     backdropEl.innerHTML = html;
@@ -2393,6 +3018,52 @@
     if (langSel) langSel.onchange = function () { applyLang(langSel.value); };
     var compactSwitch = document.getElementById("agy-pt-switch-compact");
     if (compactSwitch) compactSwitch.onclick = function () { applyCompact(!compactEnabled); };
+
+    // Motion & Glow tab controls
+    var fxApi = window.__agyPowertoolsEffects;
+    if (fxApi && activeTab === "motion") {
+      var fxCur = fxApi.getState();
+      var elBeam = document.getElementById("agy-pt-fx-beam");
+      if (elBeam) elBeam.onclick = function () { fxApi.setOptions({ composerWorkingBeam: !fxCur.composerWorkingBeam }); renderSheet(); };
+      var elBeamPrev = document.getElementById("agy-pt-fx-beam-preview");
+      if (elBeamPrev) elBeamPrev.onclick = function () { fxApi.setBeamPreview(!fxCur.beamPreview); renderSheet(); };
+      var elBeamSpd = document.getElementById("agy-pt-fx-beam-speed");
+      if (elBeamSpd) elBeamSpd.oninput = function () {
+        var v = Number(elBeamSpd.value) || 100;
+        fxApi.setOptions({ composerWorkingBeamSpeed: v });
+        var lbl = document.getElementById("agy-pt-fx-beam-speed-val");
+        if (lbl) lbl.textContent = (v / 100).toFixed(2).replace(/0$/, "") + "x";
+      };
+      backdropEl.querySelectorAll("[data-fx-beam-pal]").forEach(function (b) {
+        b.onclick = function () { fxApi.setOptions({ composerWorkingBeamPalette: b.getAttribute("data-fx-beam-pal") }); renderSheet(); };
+      });
+
+      var elHalo = document.getElementById("agy-pt-fx-halo");
+      if (elHalo) elHalo.onclick = function () { fxApi.setOptions({ composerQuotaHalo: !fxCur.composerQuotaHalo }); renderSheet(); };
+      var elHaloWin = document.getElementById("agy-pt-fx-halo-win");
+      if (elHaloWin) elHaloWin.onchange = function () { fxApi.setOptions({ composerQuotaHaloWindow: elHaloWin.value }); renderSheet(); };
+      var elHaloTone = document.getElementById("agy-pt-fx-halo-tone");
+      if (elHaloTone) elHaloTone.onchange = function () { fxApi.setOptions({ composerQuotaHaloTone: elHaloTone.value }); renderSheet(); };
+
+      var elSb = document.getElementById("agy-pt-fx-sb");
+      if (elSb) elSb.onclick = function () { fxApi.setOptions({ sidebarRunningBeam: !fxCur.sidebarRunningBeam }); renderSheet(); };
+      var elSbStyle = document.getElementById("agy-pt-fx-sb-style");
+      if (elSbStyle) elSbStyle.onchange = function () { fxApi.setOptions({ sidebarRunningBeamStyle: elSbStyle.value }); renderSheet(); };
+      var elSbSpd = document.getElementById("agy-pt-fx-sb-speed");
+      if (elSbSpd) elSbSpd.oninput = function () {
+        var v = Number(elSbSpd.value) || 100;
+        fxApi.setOptions({ sidebarRunningBeamSpeed: v });
+        var lbl = document.getElementById("agy-pt-fx-sb-speed-val");
+        if (lbl) lbl.textContent = (v / 100).toFixed(2).replace(/0$/, "") + "x";
+      };
+      backdropEl.querySelectorAll("[data-fx-sb-pal]").forEach(function (b) {
+        b.onclick = function () { fxApi.setOptions({ sidebarRunningBeamPalette: b.getAttribute("data-fx-sb-pal") }); renderSheet(); };
+      });
+      var elSbHide = document.getElementById("agy-pt-fx-sb-hide-sp");
+      if (elSbHide) elSbHide.onclick = function () { fxApi.setOptions({ sidebarHideNativeSpinner: !fxCur.sidebarHideNativeSpinner }); renderSheet(); };
+      var elSbPrev = document.getElementById("agy-pt-fx-sb-preview");
+      if (elSbPrev) elSbPrev.onclick = function () { fxApi.setSidebarPreview(!fxCur.sidebarPreview); renderSheet(); };
+    }
   }
 
   // Escape key closes sheet

@@ -42,11 +42,14 @@ const (
 	contextCacheTTL    = 2 * time.Second
 )
 
+//go:embed files/effects.js
+var effectsScript string
+
 //go:embed files/client.js
 var clientScript string
 
 var clientVersion = func() string {
-	sum := sha256.Sum256([]byte(clientScript))
+	sum := sha256.Sum256([]byte(effectsScript + "\n" + clientScript))
 	return hex.EncodeToString(sum[:6])
 }()
 
@@ -230,6 +233,8 @@ func (h *Handler) handleClientScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, effectsScript)
+		_, _ = io.WriteString(w, "\n")
 		_, _ = io.WriteString(w, clientScript)
 	}
 }
