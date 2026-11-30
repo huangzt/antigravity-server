@@ -177,16 +177,23 @@ func TestContextEndpointValidatesAndParsesPowertoolsData(t *testing.T) {
 	}
 }
 
-func TestClientScriptUsesComposerSlotAndDeduplicatedRegistry(t *testing.T) {
-	if strings.Contains(clientScript, "agy-pt-pill") {
-		t.Fatal("client.js should no longer inject the top-bar floating #agy-pt-pill")
+func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
+	if strings.Contains(clientScript, "#agy-pt-pill") {
+		t.Fatal("client.js should not inject a floating top-bar #agy-pt-pill")
+	}
+	if strings.Contains(clientScript, "__agyCustomPluginsSection") {
+		t.Fatal("client.js should keep official Settings > Appearance untouched")
 	}
 	for _, want := range []string{
 		"__agyPowertoolsComposerSlot",
-		"__agyAppearanceRegistry",
+		"__agyOpenEnhanceHub",
+		"agy-pt-header-btn",
 		"agy-pt-quota-trigger",
 		"agy-pt-account-trigger",
 		"context-usage-indicator",
+		`"zh-CN"`,
+		`"zh-TW"`,
+		`"en"`,
 	} {
 		if !strings.Contains(clientScript, want) {
 			t.Fatalf("client.js missing expected symbol %q", want)

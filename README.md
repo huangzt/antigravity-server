@@ -1,13 +1,53 @@
 <div align="center">
 
-# Antigravity Server
+# Antigravity Server — Enhanced Mobile & Desktop Companion Fork
 
-A second front door to your own Antigravity — one that fixes the mobile web UI,  
-keeps the UI off Google's relay, and runs unattended on a cheap Linux box.
+**A direct, mobile-first front door to your own Antigravity** — now with **Antigravity 2.34+ / 2.36+ Desktop Companion restored**, **native iOS & Android PWA lock-screen push notifications**, **Powertools-grade context & 5h/weekly quota rings**, and a **standalone multilingual Enhance Hub (`简体中文` / `繁體中文` / `English`)**.
 
-[![release](https://img.shields.io/github/v/release/AFSlayer/antigravity-server?style=flat-square&color=4f7cff)](https://github.com/AFSlayer/antigravity-server/releases/latest)
-[![ci](https://img.shields.io/github/actions/workflow/status/AFSlayer/antigravity-server/ci.yml?branch=main&style=flat-square)](https://github.com/AFSlayer/antigravity-server/actions/workflows/ci.yml)
+[![fork](https://img.shields.io/badge/fork-huangzt%2Fantigravity--server-4f7cff?style=flat-square)](https://github.com/huangzt/antigravity-server)
+[![upstream](https://img.shields.io/badge/upstream-AFSlayer%2Fantigravity--server-6e7681?style=flat-square)](https://github.com/AFSlayer/antigravity-server)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
+
+[中文文档 (README.zh-CN.md)](README.zh-CN.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [Português](README.pt-BR.md) · [Español](README.es.md)
+
+</div>
+
+---
+
+## ✨ What Makes This Fork Special?
+
+Built on top of the excellent [`AFSlayer/antigravity-server`](https://github.com/AFSlayer/antigravity-server) (100+ mobile UX patches, chunked uploads, seamless reconnect), this enhanced fork solves the biggest real-world pain points for daily iPhone / macOS / multi-account users:
+
+| Feature | Upstream `agy-server` | This Enhanced Fork (`huangzt/antigravity-server`) |
+| :--- | :--- | :--- |
+| **Antigravity 2.34+ / 2.36+ Desktop Companion** | Broken since 2.34.0 (blank page / missing CSRF, [#98](https://github.com/AFSlayer/antigravity-server/issues/98)) | **Restored & Zero-Config** — auto-discovers the running desktop daemon via `~/.gemini/antigravity/daemon/*.json`, injects CSRF cleanly, and hot-reconnects automatically whenever the desktop app restarts |
+| **iOS / Android Lock-Screen Push Alerts** | Browser-tab only (no iOS background push) | **Native PWA Web Push (Zero 3rd-Party Relay)** — pure-Go RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID), streams `JetboxSubscribeToSummaries` with official completion/approval filtering (no subagent spam!), taps jump straight into `/c/<conversationId>` |
+| **Accurate Context Window Ring** | Client tokenizer estimate only | **Aligned with `agy-powertools`** — reads exact provider input tokens & compaction state, with a rich multi-segment breakdown popover right inside the composer toolbar |
+| **Live 5h / Weekly Quota & Account Switching** | Desktop extensions not supported | **Built-in Composer 5h Quota Ring + Multi-Account Switcher** — live Gemini & Claude/GPT 5h/weekly bars, reset countdowns, one-tap refresh, and 2-step confirmed account switching with automatic desktop reconnect |
+| **Standalone Multilingual Enhance Hub** | Mixed into Settings or English-only | **Clean & Independent UI** — official Settings stays 100% untouched; Push Alerts, Accounts & Quotas, Compact Layout, and **简体中文 / 繁體中文 / English** live in a dedicated adaptive Dark/Light Hub (accessible from the top-right `✨` button or right beside the composer context ring) |
+
+### ⚡ 2-Minute Quick Start (macOS / Desktop 2.34+ Companion)
+
+Keep your Antigravity Desktop app running — no need to close it or run a separate Linux server:
+
+```bash
+git clone https://github.com/huangzt/antigravity-server.git
+cd antigravity-server
+go build -o ./agy-server ./cmd/agy-server
+
+# Start locally (or expose over HTTPS via ngrok / Caddy / Cloudflare Tunnel for iOS PWA Push)
+./agy-server --public-url https://your-domain.example.com --trusted-proxies 127.0.0.1/32
+```
+
+1. Open your HTTPS URL in **Safari on iPhone** → **Share (`⎋`) → Add to Home Screen** → launch from the Home Screen icon.
+2. Tap the top-right **`✨` Enhance Hub** button (or the icon beside the composer's context & 5h quota rings) to enable **Lock-Screen Push Alerts**, switch language (**简体中文 / 繁體中文 / English**), view multi-account quotas, or switch accounts.
+
+> [!TIP]
+> Works with or without `agy-powertools` installed: when `agy-powertools` is present in `~/.gemini/config/plugins/agy-powertools`, you automatically get full UI localization, exact provider context tokens, multi-account quota sync, and safe remote account switching.
+
+---
+
+<div align="center">
 
 | Official remote | Same server, through `agy-server` |
 | :---: | :---: |
@@ -15,8 +55,6 @@ keeps the UI off Google's relay, and runs unattended on a cheap Linux box.
 | No `+` on a project. No `⋮` on a conversation. | New conversation per project, and delete / rename / pin / archive per row. |
 
 <sub>One headless Linux box, two front doors, minutes apart.</sub>
-
-[한국어](README.ko.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português](README.pt-BR.md) · [Español](README.es.md)
 
 </div>
 
@@ -70,12 +108,10 @@ When accessing your server for the first time:
 
 ---
 
-### Desktop Companion: No Longer Works
+### Option 2: Desktop Companion (Antigravity 2.34+ / 2.36+ — Restored in This Fork)
 
-> [!WARNING]
-> **The desktop companion no longer works.** Since 2.34.0 the Antigravity desktop app keeps its language server's access token from other programs, and the app updates itself, so `agy-server` cannot connect to it and the web UI stays blank. See [#98](https://github.com/AFSlayer/antigravity-server/issues/98).
->
-> To reach the Antigravity on your desktop from a phone, use Google's official remote at `antigravity.google.com`. For the mobile patches, run `agy-server` on a server as in Option 1.
+> [!NOTE]
+> Upstream marked Desktop Companion as broken since Antigravity 2.34.0 ([#98](https://github.com/AFSlayer/antigravity-server/issues/98)). **This fork restores full Desktop Companion support**: `agy-server` automatically discovers your running Antigravity desktop daemon via `~/.gemini/antigravity/daemon/*.json`, injects the missing CSRF token, and hot-reconnects automatically if the desktop app restarts or switches accounts. Just start `./agy-server` while Antigravity Desktop is open!
 
 ---
 
