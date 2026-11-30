@@ -60,6 +60,13 @@ func (s *swapHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		(*h).ServeHTTP(w, r)
 		return
 	}
+	if r.Header.Get("x-grpc-web") != "" || strings.Contains(r.Header.Get("Content-Type"), "application/grpc-web") {
+		w.Header().Set("Content-Type", "application/grpc-web+json")
+		w.Header().Set("grpc-status", "14")
+		w.Header().Set("grpc-message", "Antigravity language server is restarting")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Retry-After", "2")
 	http.Error(w, "Server is restarting, please retry momentarily.", http.StatusServiceUnavailable)
@@ -151,6 +158,7 @@ type runner struct {
 	uploader  *upload.Uploader
 
 	firstRun          bool
+	reconnecting      bool
 	announceGenerated string
 
 	// shimURLFile is set only when we started the language server ourselves, which
@@ -241,6 +249,8 @@ func run(mode runMode, cfg *config.Config) error {
 		if cycle == 0 {
 			r.firstRun = firstRun
 			r.announceGenerated = initialGenerated
+		} else {
+			r.reconnecting = true
 		}
 		cycle++
 
@@ -258,7 +268,9 @@ func (r *runner) start(runCtx context.Context) error {
 		return err
 	}
 
-	banner(version)
+	if !r.reconnecting {
+		banner(version)
+	}
 
 	publicPort, err := r.publicSrv.listen(r.cfg.BindAddr, r.cfg.Port)
 	if err != nil {
@@ -468,6 +480,22 @@ func (r *runner) start(runCtx context.Context) error {
 		stop()
 	}
 
+	if r.mode == modeLocal {
+		if watchDone := lsproc.WatchInstance(lifecycleCtx, instance, 2*time.Second); watchDone != nil {
+			startBackground(func() {
+				select {
+				case <-lifecycleCtx.Done():
+					return
+				case <-watchDone:
+					if !r.shuttingDown.Load() {
+						r.reloadRequested.Store(true)
+						stopWithReason("Antigravity desktop language server exited or restarted; reconnecting…")
+					}
+				}
+			})
+		}
+	}
+
 	canReloadLS := r.childCmd != nil || (r.reusedPID > 0 && lsproc.CanControlPID(r.reusedPID))
 	if r.mode == modeServe {
 		watchDone := (<-chan struct{})(r.childDone)
@@ -547,10 +575,13 @@ func (r *runner) start(runCtx context.Context) error {
 	needsSignIn := !tokenMissing && coordinator.NeedsSignIn(statusCtx)
 	statusCancel()
 
-	r.printReady(publicPort, controlURL, r.announceGenerated, needsSignIn, tokenMissing)
-
-	if r.mode == modeLocal && controlURL != "" {
-		go openBrowser(controlURL)
+	if r.reconnecting {
+		step("Reconnected to Antigravity language server (pid %d, port %d)", instance.PID, instance.Port)
+	} else {
+		r.printReady(publicPort, controlURL, r.announceGenerated, needsSignIn, tokenMissing)
+		if r.mode == modeLocal && controlURL != "" {
+			go openBrowser(controlURL)
+		}
 	}
 
 	earlyExit = false
@@ -628,6 +659,11 @@ func (r *runner) resolveLanguageServer(ctx context.Context) (*lsproc.Instance, e
 
 	if instance, err := lsproc.Find(); err == nil {
 		return instance, nil
+	}
+
+	if r.reconnecting {
+		info("Waiting for Antigravity desktop app to come back…")
+		return r.waitForDesktopReconnect(ctx)
 	}
 
 	info("Antigravity is not running yet, starting the app…")
@@ -862,6 +898,22 @@ func (r *runner) waitForServer(ctx context.Context, timeout time.Duration, filte
 		return nil, errWithHints("The Antigravity language server did not come up in time.", hints...)
 	}
 	return instance, nil
+}
+
+func (r *runner) waitForDesktopReconnect(ctx context.Context) (*lsproc.Instance, error) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+
+	for {
+		if inst, err := lsproc.Find(); err == nil {
+			return inst, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func (r *runner) endpoints(port int) []ui.Endpoint {

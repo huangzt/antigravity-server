@@ -858,3 +858,23 @@ func TestDoctorExplainsMissingToken(t *testing.T) {
 		t.Fatalf("a token was not reported as present (%d problems):\n%s", problems, out)
 	}
 }
+
+func TestSwapHTTPServerParkedGRPCAndHTTP(t *testing.T) {
+	srv := &swapHTTPServer{}
+
+	// Parked HTTP request returns 503 + Retry-After.
+	recHTTP := httptest.NewRecorder()
+	srv.ServeHTTP(recHTTP, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recHTTP.Code != http.StatusServiceUnavailable || recHTTP.Header().Get("Retry-After") != "2" {
+		t.Fatalf("parked HTTP got status %d Retry-After=%q, want 503 Retry-After=2", recHTTP.Code, recHTTP.Header().Get("Retry-After"))
+	}
+
+	// Parked gRPC-Web request returns HTTP 200 with grpc-status 14 so clients auto-reconnect.
+	reqGRPC := httptest.NewRequest(http.MethodPost, "/exa.language_server_pb.LanguageServerService/GetStatus", nil)
+	reqGRPC.Header.Set("Content-Type", "application/grpc-web+proto")
+	recGRPC := httptest.NewRecorder()
+	srv.ServeHTTP(recGRPC, reqGRPC)
+	if recGRPC.Code != http.StatusOK || recGRPC.Header().Get("grpc-status") != "14" {
+		t.Fatalf("parked gRPC-Web got status %d grpc-status=%q, want 200 grpc-status=14", recGRPC.Code, recGRPC.Header().Get("grpc-status"))
+	}
+}

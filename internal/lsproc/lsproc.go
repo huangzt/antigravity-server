@@ -1,9 +1,10 @@
 // Package lsproc finds, starts and talks to Antigravity's language_server.
 //
 // The desktop app runs it with --standalone, in which mode it serves the entire
-// Antigravity web UI over HTTPS on a random loopback port. There is no discovery
-// file to read, so the process is located by scanning the process table and its
-// port by probing each socket it listens on.
+// Antigravity web UI over HTTPS on a random loopback port. Discovery prefers
+// the user-private daemon discovery files under ~/.gemini/antigravity/daemon
+// (which carry the pid, port, and CSRF token on Antigravity 2.34+) and falls
+// back to scanning the process table and probing each listening socket.
 package lsproc
 
 import (
@@ -122,9 +123,15 @@ func Find() (*Instance, error) {
 }
 
 // FindMatching returns the first standalone language server satisfying filter
-// that answers with the web UI. A process may listen on several ports, only one
-// of which serves the bundle, so each is probed.
+// that answers with the web UI. When filter does not target a specific binary
+// path, daemon discovery files are checked first so Antigravity 2.34+ desktop
+// instances (which omit --csrf_token from the command line) can still be used.
+// Otherwise the process table is scanned and each listening port is probed.
 func FindMatching(filter Filter) (*Instance, error) {
+	if inst := findFromDaemon(filter); inst != nil {
+		return inst, nil
+	}
+
 	procs, err := standaloneProcesses()
 	if err != nil {
 		return nil, err
