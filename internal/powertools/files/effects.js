@@ -232,6 +232,7 @@
   var sidebarPreview = false;
   var quotaResolver = null; // function(windowMode, modelLabel) -> { fraction, window } | null
   var listeners = [];
+  var activeComposerState = { conversationId: "", running: false, anchorEl: null };
 
   function saveOptions() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(opts)); } catch (e) {}
@@ -286,6 +287,18 @@
     syncAll();
   }
 
+  function setComposerState(conversationId, running, anchorEl) {
+    var nextId = String(conversationId || "");
+    var nextRun = Boolean(running);
+    var changed = activeComposerState.conversationId !== nextId
+      || activeComposerState.running !== nextRun
+      || activeComposerState.anchorEl !== (anchorEl || null);
+    activeComposerState.conversationId = nextId;
+    activeComposerState.running = nextRun;
+    activeComposerState.anchorEl = anchorEl || null;
+    if (changed) syncComposerEffects();
+  }
+
   // 1. Build Stylesheet (exact Powertools Composer Halo + Beam + Sidebar Glow CSS)
   function expandPaletteStops(colors) {
     var list = Array.isArray(colors) && colors.length ? colors : SB_PALETTE_DEFS.gemini;
@@ -333,7 +346,7 @@
       '.agy-quota-halo-svg[data-halo-tone="monochrome"] .agy-quota-halo-stroke{opacity:.92}',
       '.dark .agy-quota-halo-svg[data-halo-tone="monochrome"] .agy-quota-halo-stroke{opacity:1}',
       '.agy-beam-canvas{position:absolute;inset:-6px;width:calc(100% + 12px);height:calc(100% + 12px);pointer-events:none;display:block;z-index:3}',
-      '.agy-beam-fallback-svg{position:absolute;inset:-5px;width:calc(100% + 10px);height:calc(100% + 10px);pointer-events:none;overflow:visible;z-index:3;opacity:0;transition:opacity 420ms ease}',
+      '.agy-beam-fallback-svg{position:absolute;inset:-5px;width:calc(100% + 10px);height:calc(100% + 10px);pointer-events:none;overflow:visible;z-index:3;opacity:0;filter:drop-shadow(0 0 6px rgba(96,165,250,0.55));transition:opacity 420ms ease}',
       '.agy-beam-fallback-svg[data-active="true"]{opacity:1}',
       '@keyframes agy-beam-dash{from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}',
       '.agy-beam-fallback-arc{animation:agy-beam-dash calc(2.8s / var(--agy-beam-speed,1)) linear infinite}',
@@ -438,17 +451,47 @@
     }
   }
 
+  function currentPathConversationId() {
+    var m = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9_-]+)/);
+    return m ? m[1] : "";
+  }
+
+  function isSidebarShowingCurrentRunning(convId) {
+    if (!convId) return false;
+    try {
+      var rows = document.querySelectorAll('a[href^="/c/' + convId + '"]');
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (r.closest("#agy-pt-backdrop")) continue;
+        if (r.getAttribute("data-agy-sb-running") === "true" || findNativeSpinner(r)) return true;
+        var parentRow = r.closest(".agy-sidebar-row");
+        if (parentRow && (parentRow.getAttribute("data-agy-sb-running") === "true" || findNativeSpinner(parentRow))) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function isComposerWorking(card) {
     if (!card) return false;
-    var scope = card;
-    var stopSel = 'button[aria-label*="Stop" i], button[aria-label*="停止"], [data-testid*="stop-button"], [data-testid="stop-generating-button"], [data-testid="cancel-button"]';
-    if (scope.querySelector(stopSel)) return true;
-    // Also check native square stop icon SVG inside composer send button area
-    var btns = scope.querySelectorAll("button");
+    var pathId = currentPathConversationId();
+    // 1. Primary source: live Redux agent state (exact same signal as agy-powertools!)
+    if (activeComposerState.running && (!pathId || !activeComposerState.conversationId || activeComposerState.conversationId === pathId)) {
+      if (!activeComposerState.anchorEl || card.contains(activeComposerState.anchorEl) || !activeComposerState.anchorEl.isConnected) {
+        return true;
+      }
+    }
+    // 2. Secondary source: active conversation is running in the sidebar monitor
+    if (pathId && isSidebarShowingCurrentRunning(pathId)) {
+      return true;
+    }
+    // 3. Tertiary source: DOM stop/cancel button inside composer
+    var stopSel = 'button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="取消生成"], [data-testid*="stop-button"], [data-testid="stop-generating-button"], [data-testid="cancel-button"]';
+    if (card.querySelector(stopSel)) return true;
+    var btns = card.querySelectorAll("button");
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
-      var lbl = ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("title") || "")).toLowerCase();
-      if (lbl.indexOf("stop") >= 0 || lbl.indexOf("停止") >= 0 || lbl.indexOf("中止") >= 0 || lbl.indexOf("중지") >= 0 || lbl.indexOf("arrêter") >= 0) {
+      var lbl = ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("title") || "") + " " + (b.getAttribute("data-agy-original-aria-label") || "")).toLowerCase();
+      if (lbl.indexOf("stop") >= 0 || lbl.indexOf("cancel") >= 0 || lbl.indexOf("停止") >= 0 || lbl.indexOf("中止") >= 0 || lbl.indexOf("중지") >= 0 || lbl.indexOf("arrêter") >= 0) {
         return true;
       }
     }
@@ -501,6 +544,26 @@
   var cardStates = new Map(); // HTMLElement -> state
   var haloIdSeq = 0;
 
+  function findComposerCardFromAnchor(anchor) {
+    if (!anchor || !anchor.isConnected) return null;
+    var card = anchor.closest && anchor.closest(".surface-composer-card");
+    if (card) return card;
+    // Walk up to find the rounded bordered composer container on mobile/desktop
+    var cur = anchor.parentElement;
+    for (var depth = 0; cur && depth < 10; depth++, cur = cur.parentElement) {
+      if (cur === document.body || cur === document.documentElement) break;
+      try {
+        var cs = getComputedStyle(cur);
+        var r = parseFloat(cs.borderRadius) || 0;
+        var rect = cur.getBoundingClientRect();
+        if (r >= 10 && rect.width >= 200 && rect.height >= 44 && rect.height <= 420 && cur.querySelector('textarea, [contenteditable="true"], [role="textbox"]')) {
+          return cur;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
   function findComposerCards() {
     var set = [];
     var seen = new Set();
@@ -508,10 +571,14 @@
     for (var i = 0; i < cards.length; i++) {
       if (!seen.has(cards[i])) { seen.add(cards[i]); set.push(cards[i]); }
     }
+    if (activeComposerState.anchorEl) {
+      var fromAnchor = findComposerCardFromAnchor(activeComposerState.anchorEl);
+      if (fromAnchor && !seen.has(fromAnchor)) { seen.add(fromAnchor); set.push(fromAnchor); }
+    }
     if (!set.length) {
       var triggers = document.querySelectorAll('[data-testid="model-selector-trigger"], [data-testid="agy-pt-account-trigger"]');
       for (var j = 0; j < triggers.length; j++) {
-        var el = triggers[j].closest("form, [class*='composer'], [class*='rounded-2xl'], [class*='rounded-xl']");
+        var el = findComposerCardFromAnchor(triggers[j]);
         if (el && !seen.has(el)) { seen.add(el); set.push(el); }
       }
     }
@@ -1023,6 +1090,7 @@
     setSidebarPreview: setSidebarPreview,
     subscribe: subscribe,
     setQuotaResolver: setQuotaResolver,
+    setComposerState: setComposerState,
     buildSidebarBeamMarkup: buildSidebarBeamMarkup,
     sync: syncAll
   };

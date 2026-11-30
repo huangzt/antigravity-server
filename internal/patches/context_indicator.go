@@ -161,13 +161,15 @@ const contextIndicatorSettingInChat = `{title:"Chat",settings:["verboseConversat
 // the conversation was compacted since the usage was counted: a checkpoint step (type 23) that is done (status 3)
 // after the step the usage was counted at, and not one that only states an intent. It is declared once, so the
 // selector hook keeps one subscription for the indicator's life.
-const contextIndicatorQuery = `{selector:__agyX=>{var __agyW=__agyX?.contextWindowUsage;if(!__agyW)return null;` +
-	`var __agySteps=__agyX.trajectorySlice?.stepsInSlice??[],__agyC=!1;` +
-	`for(let __agyI=__agySteps.length-1;__agyI>=0;__agyI--){let __agyF=__agySteps[__agyI],__agyN=__agyF?.metadata?.sourceTrajectoryStepInfo?.stepIndex??-1;` +
+const contextIndicatorQuery = `{selector:__agyX=>{var __agyW=__agyX?.contextWindowUsage,__agySt=__agyX?.status,__agyTr=__agyX?.executorMetadata?.terminationReason,` +
+	`__agyRun=__agySt===2||__agySt===4||(__agySt===1&&__agyTr!==1&&__agyTr!==2&&__agyTr!==3&&__agyTr!==6&&__agyTr!==11&&!!__agyX?.notFullyIdle);` +
+	`if(!__agyW&&!__agyRun)return null;` +
+	`var __agySteps=__agyX?.trajectorySlice?.stepsInSlice??[],__agyC=!1;` +
+	`if(__agyW){for(let __agyI=__agySteps.length-1;__agyI>=0;__agyI--){let __agyF=__agySteps[__agyI],__agyN=__agyF?.metadata?.sourceTrajectoryStepInfo?.stepIndex??-1;` +
 	`if(__agyN>=0&&__agyN<__agyW.lastStepIndex)break;` +
-	`if(__agyN>=0&&__agyF.type===23&&__agyF.status===3&&(__agyF.step?.case!=="checkpoint"||!__agyF.step.value?.intentOnly)){__agyC=!0;break}}` +
-	`return{usage:__agyW,compacted:__agyC}},` +
-	`equalityFn:(__agyA,__agyB)=>__agyA===__agyB||!!__agyA&&!!__agyB&&__agyA.usage===__agyB.usage&&__agyA.compacted===__agyB.compacted}`
+	`if(__agyN>=0&&__agyF.type===23&&__agyF.status===3&&(__agyF.step?.case!=="checkpoint"||!__agyF.step.value?.intentOnly)){__agyC=!0;break}}}` +
+	`return{usage:__agyW||null,compacted:__agyC,running:__agyRun}},` +
+	`equalityFn:(__agyA,__agyB)=>__agyA===__agyB||!!__agyA&&!!__agyB&&__agyA.usage===__agyB.usage&&__agyA.compacted===__agyB.compacted&&__agyA.running===__agyB.running}`
 
 // contextIndicatorComponent is the indicator, after the 2.29 one: a ring and the percentage, and on a tap the tokens
 // used of the window, each part the language server counts them in, and what is free. It reads the conversation's
@@ -180,7 +182,7 @@ const contextIndicatorComponent = `function(__agyP){` +
 	`(0,__agyR.useEffect)(()=>{if(!__agyO)return;var __agyH=__agyV=>{(__agyV.type==="keydown"?__agyV.key==="Escape":__agyRef.current&&!__agyRef.current.contains(__agyV.target))&&__agySetO(null)};` +
 	`document.addEventListener("pointerdown",__agyH,!0);document.addEventListener("keydown",__agyH,!0);` +
 	`return()=>{document.removeEventListener("pointerdown",__agyH,!0);document.removeEventListener("keydown",__agyH,!0)}},[__agyO]);` +
-	`if(window.__agyPowertoolsComposerSlot)return __agyE(window.__agyPowertoolsComposerSlot,{React:__agyR,conversationId:__agyP.conversationId,usage:__agyQ&&__agyQ.usage,compacted:!!(__agyQ&&__agyQ.compacted)});` +
+	`if(window.__agyPowertoolsComposerSlot)return __agyE(window.__agyPowertoolsComposerSlot,{React:__agyR,conversationId:__agyP.conversationId,usage:__agyQ&&__agyQ.usage,compacted:!!(__agyQ&&__agyQ.compacted),running:!!(__agyQ&&__agyQ.running)});` +
 	`var __agyU=__agyQ&&__agyQ.usage,__agyT=Number(__agyU?.estimatedTokensUsed??0),__agyM=Number(__agyU?.maxContextTokens??0);if(!(__agyT>0&&__agyM>0))return null;` +
 	`var __agyF=Math.min(1,__agyT/__agyM),__agyPc=Math.round(__agyF*100),__agyA=!!__agyQ.compacted,__agyL=2*Math.PI*6,` +
 	`__agyZ=__agyV=>__agyV.endsWith(".0")?__agyV.slice(0,-2):__agyV,__agyN=__agyK=>__agyK<1E3?String(__agyK):__agyK<1E6?__agyZ((__agyK/1E3).toFixed(1))+"K":__agyZ((__agyK/1E6).toFixed(1))+"M",` +

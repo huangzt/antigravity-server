@@ -1767,6 +1767,7 @@
     var convId = props.conversationId || "";
     var usage = props.usage || null;
     var compacted = !!props.compacted;
+    var running = !!props.running;
     var lastStep = usage && usage.lastStepIndex != null ? usage.lastStepIndex : -1;
     var estTokens = usage && usage.estimatedTokensUsed != null ? Number(usage.estimatedTokensUsed) : 0;
 
@@ -1779,6 +1780,17 @@
     var popSt = R.useState(null);
     var popover = popSt[0], setPopover = popSt[1];
     var wrapRef = R.useRef(null);
+
+    R.useEffect(function () {
+      if (window.__agyPowertoolsEffects && typeof window.__agyPowertoolsEffects.setComposerState === "function") {
+        window.__agyPowertoolsEffects.setComposerState(convId, running, wrapRef.current);
+      }
+      return function () {
+        if (window.__agyPowertoolsEffects && typeof window.__agyPowertoolsEffects.setComposerState === "function") {
+          window.__agyPowertoolsEffects.setComposerState("", false, null);
+        }
+      };
+    }, [convId, running]);
 
     R.useEffect(function () {
       var fn = function () { setTick(function (x) { return x + 1; }); };
@@ -3066,6 +3078,461 @@
     }
   }
 
+  // 8. Project (⋮) Menu "Copy Project Path" (ported from agy-powertools fork, mobile + desktop)
+  var PPM_LABELS = {
+    "zh-CN": { item: "复制项目路径", copied: "已复制项目路径" },
+    "zh-TW": { item: "複製專案路徑", copied: "已複製專案路徑" },
+    "en": { item: "Copy Project Path", copied: "Project path copied" },
+    "ja": { item: "プロジェクトのパスをコピー", copied: "パスをコピーしました" },
+    "ko": { item: "프로젝트 경로 복사", copied: "프로젝트 경로가 복사됨" },
+    "fr": { item: "Copier le chemin du projet", copied: "Chemin du projet copié" },
+    "de": { item: "Projektpfad kopieren", copied: "Projektpfad kopiert" },
+    "es": { item: "Copiar ruta del proyecto", copied: "Ruta del proyecto copiada" },
+    "pt-BR": { item: "Copiar caminho do projeto", copied: "Caminho do projeto copiado" },
+    "ru": { item: "Копировать путь к проекту", copied: "Путь к проекту скопирован" },
+    "vi": { item: "Sao chép đường dẫn dự án", copied: "Đã sao chép đường dẫn dự án" },
+    "tr": { item: "Proje Yolunu Kopyala", copied: "Proje yolu kopyalandı" }
+  };
+
+  var PPM_COPY_NAME_SET = {
+    "copy project name": 1, "复制项目名称": 1, "複製專案名稱": 1,
+    "プロジェクト名をコピー": 1, "프로젝트 이름 복사": 1, "copier le nom du projet": 1,
+    "projektname kopieren": 1, "projektnamen kopieren": 1, "copiar nombre del proyecto": 1,
+    "copiar nome do projeto": 1, "копировать название проекта": 1, "sao chép tên dự án": 1,
+    "proje adını kopyala": 1
+  };
+  var PPM_SIBLING_SET = {
+    "project settings": 1, "项目设置": 1, "專案設定": 1, "プロジェクト設定": 1, "프로젝트 설정": 1,
+    "paramètres du projet": 1, "projekteinstellungen": 1, "configuración del proyecto": 1,
+    "configurações do projeto": 1, "настройки проекта": 1, "cài đặt dự án": 1, "proje ayarları": 1,
+    "reveal in finder": 1, "在访达中显示": 1, "在 finder 中顯示": 1, "finder で表示": 1, "finder에서 보기": 1,
+    "afficher dans le finder": 1, "im finder anzeigen": 1, "mostrar en finder": 1, "mostrar no finder": 1,
+    "показать в finder": 1, "hiển thị trong finder": 1, "finder'da göster": 1,
+    "show in file explorer": 1, "在文件资源管理器中显示": 1, "show in file manager": 1, "在文件管理器中显示": 1,
+    "delete project": 1, "删除项目": 1, "刪除專案": 1, "プロジェクトを削除": 1, "프로젝트 삭제": 1,
+    "supprimer le projet": 1, "projekt löschen": 1, "eliminar proyecto": 1, "excluir projeto": 1,
+    "удалить проект": 1, "xóa dự án": 1, "projeyi sil": 1
+  };
+
+  var cachedProjects = [];
+  var projectsFetching = false;
+  var lastProjectTrigger = null;
+  var toastTimer = null;
+
+  function fetchProjects(fresh) {
+    if (projectsFetching) return Promise.resolve(cachedProjects);
+    projectsFetching = true;
+    return api("/__agy/api/powertools/projects" + (fresh ? "?fresh=1" : "")).then(function (d) {
+      if (d && Array.isArray(d.projects)) cachedProjects = d.projects;
+      return cachedProjects;
+    }).catch(function () {
+      return cachedProjects;
+    }).then(function (list) {
+      projectsFetching = false;
+      return list;
+    });
+  }
+
+  function ppmFiberOf(el) {
+    if (!el || typeof el !== "object") return null;
+    try {
+      var keys = Object.keys(el);
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].indexOf("__reactFiber$") === 0 || keys[i].indexOf("__reactInternalInstance$") === 0) {
+          return el[keys[i]];
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function ppmFileUriToPath(rawUri) {
+    var input = String(rawUri || "").trim();
+    if (!input) return "";
+    var clean = input.split("#")[0].split("?")[0];
+    if (!/^file:\/\//i.test(clean)) return clean;
+    try {
+      var u = new URL(clean);
+      var decoded = u.pathname || "/";
+      try { decoded = decodeURIComponent(decoded); } catch (e) {}
+      var winMatch = /^\/([A-Za-z]):(\/.*)?$/.exec(decoded);
+      if (winMatch) return winMatch[1].toUpperCase() + ":" + (winMatch[2] || "/");
+      var host = (u.hostname || "").trim();
+      if (host && host.toLowerCase() !== "localhost") return "//" + host + decoded;
+      return decoded || "/";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function ppmExtractFolderPath(entry) {
+    var project = (entry && entry.project && typeof entry.project === "object") ? entry.project : entry;
+    if (!project || typeof project !== "object") return "";
+    var cands = [];
+    var resources = (project.projectResources && Array.isArray(project.projectResources.resources))
+      ? project.projectResources.resources
+      : (Array.isArray(project.resources) ? project.resources : []);
+    for (var i = 0; i < resources.length; i++) {
+      var res = resources[i];
+      if (!res || typeof res !== "object") continue;
+      if (res.type && res.type.value) {
+        if (typeof res.type.value === "string") cands.push(res.type.value);
+        else {
+          if (res.type.value.folderUri) cands.push(res.type.value.folderUri);
+          if (res.type.value.uri) cands.push(res.type.value.uri);
+        }
+      }
+      if (res.gitFolder && res.gitFolder.folderUri) cands.push(res.gitFolder.folderUri);
+      if (res.folderUri) cands.push(res.folderUri);
+      if (res.uri) cands.push(res.uri);
+      if (res.path) cands.push(res.path);
+    }
+    var fields = [project.folderUri, project.workspaceFolderAbsoluteUri, project.rootUri, project.rootPath, project.path];
+    for (var j = 0; j < fields.length; j++) {
+      if (typeof fields[j] === "string" && fields[j].trim()) cands.push(fields[j].trim());
+    }
+    for (var k = 0; k < cands.length; k++) {
+      var p = ppmFileUriToPath(cands[k]);
+      if (p) return p;
+    }
+    return "";
+  }
+
+  function ppmExtractFiberHint(el) {
+    var node = ppmFiberOf(el);
+    if (!node) return null;
+    var projectId = "", projectName = "", projectObj = null;
+    for (var hop = 0; node && hop < 18; hop++, node = node.return) {
+      var props = node.memoizedProps;
+      if (!props || typeof props !== "object") continue;
+      if (!projectObj && props.project && typeof props.project === "object" && (props.project.id || props.project.projectResources)) {
+        projectObj = props.project;
+      }
+      if (!projectObj && props.item && props.item.project && typeof props.item.project === "object") {
+        projectObj = props.item.project;
+      }
+      if (!projectId) {
+        var id = props.projectId || props.brandedProjectId || (props.project && props.project.id) || (props.item && props.item.project && props.item.project.id) || (props.item && props.item.id) || "";
+        if (typeof id === "string" && id.trim()) projectId = id.trim();
+      }
+      if (!projectName) {
+        var nm = props.projectName || (props.project && props.project.name) || (props.item && props.item.project && props.item.project.name) || (props.item && props.item.name) || "";
+        if (typeof nm === "string" && nm.trim()) projectName = nm.trim();
+      }
+      if (projectId && projectObj) break;
+    }
+    if (!projectId && !projectName && !projectObj) return null;
+    return { projectId: projectId, projectName: projectName, projectObj: projectObj };
+  }
+
+  function ppmFindHintFromTarget(target) {
+    if (!target || !target.closest) return null;
+    if (target.closest('a[href^="/c/"]')) return null;
+    var container = target.closest('[data-testid="project-header-container"]')
+      || (target.closest('[data-testid="project-header"]') && target.closest('[data-testid="project-header"]').parentElement)
+      || null;
+    var headerBtn = (container && container.querySelector('[data-testid="project-header"]'))
+      || target.closest('[data-testid="project-header"]')
+      || null;
+    var fiberHint = ppmExtractFiberHint(target)
+      || (headerBtn ? ppmExtractFiberHint(headerBtn) : null)
+      || (container ? ppmExtractFiberHint(container) : null);
+    var domName = "";
+    if (headerBtn) {
+      domName = String(
+        headerBtn.getAttribute("data-project-label")
+        || (headerBtn.dataset && headerBtn.dataset.projectLabel)
+        || headerBtn.textContent
+        || ""
+      ).trim();
+    }
+    if (!container && !headerBtn && !fiberHint) return null;
+    return {
+      projectId: (fiberHint && fiberHint.projectId) || "",
+      projectName: (fiberHint && fiberHint.projectName) || domName,
+      projectObj: (fiberHint && fiberHint.projectObj) || null
+    };
+  }
+
+  function ppmResolvePath(menuEl) {
+    var menuHint = ppmExtractFiberHint(menuEl);
+    var recentHint = lastProjectTrigger && (Date.now() - lastProjectTrigger.atMs) <= 6000 ? lastProjectTrigger : null;
+    var hint = menuHint || recentHint;
+    if (!hint) return "";
+    if (hint.projectObj) {
+      var fromObj = ppmExtractFolderPath(hint.projectObj);
+      if (fromObj) return fromObj;
+    }
+    if (hint.projectId && cachedProjects.length) {
+      for (var i = 0; i < cachedProjects.length; i++) {
+        if (cachedProjects[i].id === hint.projectId && cachedProjects[i].path) return cachedProjects[i].path;
+      }
+    }
+    if (hint.projectName && cachedProjects.length) {
+      var target = hint.projectName.trim().toLowerCase();
+      for (var j = 0; j < cachedProjects.length; j++) {
+        if (String(cachedProjects[j].name || "").trim().toLowerCase() === target && cachedProjects[j].path) {
+          return cachedProjects[j].path;
+        }
+      }
+    }
+    return "";
+  }
+
+  function ppmVisibleText(node) {
+    if (!node) return "";
+    if (node.nodeType === 3) return String(node.nodeValue || "");
+    if (node.nodeType !== 1) return "";
+    var tag = String(node.tagName || "").toLowerCase();
+    if (tag === "svg" || tag === "img") return "";
+    var cls = String(node.className || "");
+    if (cls.indexOf("google-symbols") >= 0 || cls.indexOf("material-symbols") >= 0) return "";
+    if (node.getAttribute && node.getAttribute("aria-hidden") === "true") return "";
+    var out = "";
+    for (var i = 0; i < node.childNodes.length; i++) out += ppmVisibleText(node.childNodes[i]);
+    return out;
+  }
+
+  function ppmReadLabels(el) {
+    var labels = [];
+    if (!el) return labels;
+    var norm = function (v) { return String(v || "").trim().replace(/\s+/g, " ").toLowerCase(); };
+    var v1 = norm(ppmVisibleText(el));
+    if (v1) labels.push(v1);
+    var v2 = norm(el.textContent);
+    if (v2 && v2 !== v1) labels.push(v2);
+    var a1 = norm(el.getAttribute && el.getAttribute("aria-label"));
+    if (a1) labels.push(a1);
+    var a2 = norm(el.getAttribute && el.getAttribute("data-agy-original-aria-label"));
+    if (a2) labels.push(a2);
+    return labels;
+  }
+
+  function ppmCreateFolderArrowSvg() {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("style", "width:16px;height:16px;flex-shrink:0;display:inline-block;fill:none;stroke:currentColor;");
+    ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z", "M9 13h6", "M12.5 10.5L15 13l-2.5 2.5"].forEach(function (d) {
+      var p = document.createElementNS(ns, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    });
+    return svg;
+  }
+
+  function ppmUpdateClonedLabel(cloneEl, labelText) {
+    var isIcon = function (el) {
+      if (!el || el.nodeType !== 1) return false;
+      var tag = String(el.tagName || "").toLowerCase();
+      if (tag === "svg" || tag === "img" || tag === "i") return true;
+      if (el.getAttribute && el.getAttribute("aria-hidden") === "true") return true;
+      var cls = typeof el.className === "string" ? el.className : "";
+      return cls.indexOf("google-symbols") >= 0 || cls.indexOf("material-symbols") >= 0 || cls.indexOf("material-icons") >= 0;
+    };
+    function walk(node) {
+      if (!node) return false;
+      if (node.nodeType === 3) {
+        if (String(node.nodeValue || "").trim()) { node.nodeValue = labelText; return true; }
+        return false;
+      }
+      if (node.nodeType !== 1 || isIcon(node)) return false;
+      for (var i = node.childNodes.length - 1; i >= 0; i--) {
+        if (walk(node.childNodes[i])) return true;
+      }
+      return false;
+    }
+    if (!walk(cloneEl)) cloneEl.textContent = labelText;
+  }
+
+  function ppmUpdateClonedIcon(cloneEl) {
+    var existingSvg = cloneEl.querySelector && cloneEl.querySelector("svg");
+    var freshSvg = ppmCreateFolderArrowSvg();
+    if (existingSvg && existingSvg.parentNode) {
+      existingSvg.parentNode.insertBefore(freshSvg, existingSvg);
+      existingSvg.parentNode.removeChild(existingSvg);
+      return;
+    }
+    var symbolSpan = cloneEl.querySelector && cloneEl.querySelector('.google-symbols, .material-symbols, .material-icons, [class*="google-symbols"]');
+    if (symbolSpan && symbolSpan.parentNode) {
+      symbolSpan.parentNode.insertBefore(freshSvg, symbolSpan);
+      symbolSpan.parentNode.removeChild(symbolSpan);
+      return;
+    }
+    cloneEl.insertBefore(freshSvg, cloneEl.firstChild || null);
+  }
+
+  function showToast(titleText, detailText) {
+    if (!document.body) return;
+    var el = document.getElementById("agy-pt-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "agy-pt-toast";
+      el.setAttribute("data-agy-no-translate", "1");
+      el.style.cssText = "position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 74px);transform:translateX(-50%);z-index:10000;max-width:min(92vw,420px);padding:9px 14px;border-radius:12px;background:rgba(20,20,25,0.94);color:#f4f4f5;border:1px solid rgba(255,255,255,0.14);box-shadow:0 8px 26px rgba(0,0,0,0.42);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font:500 12.5px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;pointer-events:none;transition:opacity .18s ease";
+      document.body.appendChild(el);
+    }
+    el.innerHTML = '<div style="display:flex;align-items:center;gap:6px"><span style="color:#4ade80;font-weight:700">✓</span><span>' + esc(titleText) + "</span></div>"
+      + (detailText ? '<div style="font-size:11px;color:#a1a1aa;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(detailText) + "</div>" : "");
+    el.style.opacity = "1";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.style.opacity = "0";
+      setTimeout(function () { if (el.style.opacity === "0" && el.parentNode) el.parentNode.removeChild(el); }, 200);
+    }, 2200);
+  }
+
+  function copyTextMobileSafe(str) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopyText(str);
+      });
+    }
+    return fallbackCopyText(str);
+  }
+
+  function fallbackCopyText(str) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = str;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try { ta.setSelectionRange(0, str.length); } catch (e) {}
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) {}
+    return Promise.resolve();
+  }
+
+  function tryEnhanceProjectMenu(menuEl) {
+    if (!menuEl || menuEl.nodeType !== 1) return false;
+    if (menuEl.closest && menuEl.closest("#agy-pt-backdrop")) return false;
+    if (menuEl.querySelector && menuEl.querySelector('[data-testid="agy-copy-project-path-item"]')) return false;
+
+    var rawItems = menuEl.querySelectorAll ? menuEl.querySelectorAll('[role="menuitem"], button') : [];
+    var candidates = [];
+    for (var i = 0; i < rawItems.length; i++) {
+      if (!rawItems[i].closest || !rawItems[i].closest("[data-agy-powertools-root]")) candidates.push(rawItems[i]);
+    }
+    if (candidates.length < 2) return false;
+
+    var copyNameItem = null;
+    var siblingHits = 0;
+    for (var j = 0; j < candidates.length; j++) {
+      var labels = ppmReadLabels(candidates[j]);
+      for (var k = 0; k < labels.length; k++) {
+        if (!copyNameItem && PPM_COPY_NAME_SET[labels[k]]) copyNameItem = candidates[j];
+        if (PPM_SIBLING_SET[labels[k]]) { siblingHits++; break; }
+      }
+    }
+    if (!copyNameItem && siblingHits < 2) return false;
+
+    var folderPath = ppmResolvePath(menuEl);
+    if (!folderPath) return false;
+
+    var anchor = copyNameItem || candidates[0];
+    var cloned = anchor.cloneNode(true);
+    cloned.removeAttribute("id");
+    cloned.removeAttribute("data-highlighted");
+    cloned.removeAttribute("data-active");
+    cloned.setAttribute("data-testid", "agy-copy-project-path-item");
+    cloned.setAttribute("data-agy-powertools-root", "project-path-menu");
+    cloned.setAttribute("data-agy-no-translate", "1");
+    cloned.setAttribute("title", folderPath);
+    var dict = PPM_LABELS[currentLang] || PPM_LABELS["zh-CN"];
+    var labelText = dict.item;
+    if (cloned.hasAttribute("aria-label")) cloned.setAttribute("aria-label", labelText);
+    cloned.removeAttribute("data-agy-original-aria-label");
+    cloned.removeAttribute("data-agy-original-title");
+
+    ppmUpdateClonedLabel(cloned, labelText);
+    ppmUpdateClonedIcon(cloned);
+
+    var onTrigger = function (ev) {
+      if (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      }
+      copyTextMobileSafe(folderPath).then(function () {
+        var d2 = PPM_LABELS[currentLang] || PPM_LABELS["zh-CN"];
+        showToast(d2.copied, folderPath);
+      });
+      try {
+        var escEv = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true });
+        menuEl.dispatchEvent(escEv);
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+      } catch (e) {}
+    };
+
+    cloned.addEventListener("click", onTrigger);
+    cloned.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") onTrigger(ev);
+    });
+
+    if (typeof anchor.insertAdjacentElement === "function") {
+      anchor.insertAdjacentElement("afterend", cloned);
+    } else if (anchor.parentNode) {
+      anchor.parentNode.insertBefore(cloned, anchor.nextSibling || null);
+    }
+    return true;
+  }
+
+  function scanProjectMenus(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (root.matches && root.matches('[role="menu"], [data-radix-menu-content], [role="dialog"], [data-vaul-drawer]')) {
+      if (tryEnhanceProjectMenu(root)) return;
+    }
+    var menus = root.querySelectorAll ? root.querySelectorAll('[role="menu"], [data-radix-menu-content], [role="dialog"], [data-vaul-drawer]') : [];
+    for (var i = 0; i < menus.length; i++) tryEnhanceProjectMenu(menus[i]);
+    if (!menus.length && root.querySelector && root.querySelector('[role="menuitem"], button')) {
+      tryEnhanceProjectMenu(root);
+    }
+  }
+
+  function installProjectPathMenuFeature() {
+    var record = function (ev) {
+      var hint = ppmFindHintFromTarget(ev && ev.target);
+      if (hint) {
+        lastProjectTrigger = { projectId: hint.projectId, projectName: hint.projectName, projectObj: hint.projectObj, atMs: Date.now() };
+        if (!cachedProjects.length) fetchProjects(false);
+      }
+    };
+    document.addEventListener("pointerdown", record, true);
+    document.addEventListener("touchstart", record, true);
+    document.addEventListener("mousedown", record, true);
+    document.addEventListener("click", record, true);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") record(ev);
+    }, true);
+
+    if (typeof MutationObserver === "function" && document.body) {
+      var mo = new MutationObserver(function (records) {
+        for (var i = 0; i < records.length; i++) {
+          var added = records[i].addedNodes || [];
+          for (var j = 0; j < added.length; j++) {
+            var node = added[j];
+            if (!node || node.nodeType !== 1) continue;
+            if (node.getAttribute && node.getAttribute("data-agy-powertools-root") === "project-path-menu") continue;
+            scanProjectMenus(node);
+          }
+        }
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
   // Escape key closes sheet
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && sheetOpen) closeSheet();
@@ -3078,6 +3545,8 @@
   function boot() {
     bindPushController();
     fetchOverview();
+    fetchProjects(false);
+    installProjectPathMenuFeature();
     ensureHeaderButton();
     if (typeof MutationObserver === "function" && document.body) {
       var headerObs = new MutationObserver(function () {

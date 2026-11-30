@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,11 +36,13 @@ const (
 	OverviewAPIPath    = "/__agy/api/powertools/overview"
 	ContextAPIPath     = "/__agy/api/powertools/context"
 	LocaleAPIPath      = "/__agy/api/powertools/locale"
+	ProjectsAPIPath    = "/__agy/api/powertools/projects"
 	RefreshQuotaPath   = "/__agy/api/powertools/refresh-quotas"
 	SwitchAccountPath  = "/__agy/api/powertools/switch-account"
 	nodeBridgeTimeout  = 45 * time.Second
 	contextBridgeLimit = 10 * time.Second
 	contextCacheTTL    = 2 * time.Second
+	projectsCacheTTL   = 15 * time.Second
 )
 
 //go:embed files/effects.js
@@ -128,6 +131,14 @@ type OverviewResponse struct {
 	FetchedAtMs  int64         `json:"fetchedAtMs"`
 }
 
+// ProjectPathView is one Antigravity project with its decoded local folder path.
+type ProjectPathView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URI  string `json:"uri,omitempty"`
+	Path string `json:"path"`
+}
+
 type cachedContext struct {
 	fetchedAt  time.Time
 	transcript int64
@@ -136,17 +147,20 @@ type cachedContext struct {
 
 // Handler serves the powertools mobile UI assets and quota/account APIs.
 type Handler struct {
-	instance    *lsproc.Instance
-	pluginDir   string
-	dataDir     string
-	appDataDir  string
-	trusted     []*net.IPNet
-	publicURL   string
-	opMu        sync.Mutex // serializes refresh/switch Node calls
-	ctxMu       sync.Mutex
-	ctxCache    map[string]cachedContext
-	localeMu    sync.Mutex
-	localeCache map[string][]byte
+	instance      *lsproc.Instance
+	pluginDir     string
+	dataDir       string
+	appDataDir    string
+	trusted       []*net.IPNet
+	publicURL     string
+	opMu          sync.Mutex // serializes refresh/switch Node calls
+	ctxMu         sync.Mutex
+	ctxCache      map[string]cachedContext
+	localeMu      sync.Mutex
+	localeCache   map[string][]byte
+	projectsMu    sync.Mutex
+	projectsAt    time.Time
+	projectsCache []ProjectPathView
 }
 
 // NewHandler builds a powertools handler targeting instance and auto-discovering
@@ -187,6 +201,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(OverviewAPIPath, h.handleOverview)
 	mux.HandleFunc(ContextAPIPath, h.handleContext)
 	mux.HandleFunc(LocaleAPIPath, h.handleLocalePack)
+	mux.HandleFunc(ProjectsAPIPath, h.handleProjects)
 	mux.HandleFunc(RefreshQuotaPath, h.handleRefreshQuotas)
 	mux.HandleFunc(SwitchAccountPath, h.handleSwitchAccount)
 }
@@ -374,6 +389,191 @@ func (h *Handler) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	overview := h.buildOverview(r.Context())
 	writeJSON(w, http.StatusOK, overview)
+}
+
+func (h *Handler) handleProjects(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	forceFresh := r.URL.Query().Get("fresh") == "1"
+	if !forceFresh {
+		h.projectsMu.Lock()
+		if len(h.projectsCache) > 0 && time.Since(h.projectsAt) < projectsCacheTTL {
+			cached := append([]ProjectPathView(nil), h.projectsCache...)
+			h.projectsMu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]any{"projects": cached})
+			return
+		}
+		h.projectsMu.Unlock()
+	}
+
+	projects := fetchLiveProjects(r.Context(), h.instance)
+	if len(projects) > 0 {
+		h.projectsMu.Lock()
+		h.projectsCache = append([]ProjectPathView(nil), projects...)
+		h.projectsAt = time.Now()
+		h.projectsMu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
+}
+
+func fileURIToDisplayPath(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.IndexAny(s, "?#"); idx >= 0 {
+		s = s[:idx]
+	}
+	if !strings.HasPrefix(strings.ToLower(s), "file://") {
+		return s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	decoded, err := url.PathUnescape(u.Path)
+	if err != nil {
+		decoded = u.Path
+	}
+	host := strings.TrimSpace(u.Host)
+	if strings.EqualFold(host, "localhost") {
+		host = ""
+	}
+	// Normalize Windows drive path like /C:/foo -> C:/foo
+	if len(decoded) >= 3 && decoded[0] == '/' && ((decoded[1] >= 'A' && decoded[1] <= 'Z') || (decoded[1] >= 'a' && decoded[1] <= 'z')) && decoded[2] == ':' {
+		return strings.ToUpper(decoded[1:2]) + decoded[2:]
+	}
+	if host != "" {
+		return "//" + host + decoded
+	}
+	if decoded == "" {
+		return "/"
+	}
+	return decoded
+}
+
+func fetchLiveProjects(ctx context.Context, inst *lsproc.Instance) []ProjectPathView {
+	if inst == nil {
+		return []ProjectPathView{}
+	}
+	lctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	rawList, err := inst.Call(lctx, "ListProjects", nil)
+	if err != nil {
+		return []ProjectPathView{}
+	}
+	var listed struct {
+		ProjectIDs []string `json:"projectIds"`
+	}
+	if err := json.Unmarshal(rawList, &listed); err != nil || len(listed.ProjectIDs) == 0 {
+		return []ProjectPathView{}
+	}
+
+	out := make([]ProjectPathView, len(listed.ProjectIDs))
+	valid := make([]bool, len(listed.ProjectIDs))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+
+	for i, id := range listed.ProjectIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, pid string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			rctx, rcancel := context.WithTimeout(lctx, 2500*time.Millisecond)
+			defer rcancel()
+			rawProj, err := inst.Call(rctx, "ReadProject", map[string]any{"id": pid})
+			if err != nil {
+				return
+			}
+			var parsed struct {
+				Project struct {
+					ID               string `json:"id"`
+					Name             string `json:"name"`
+					FolderURI        string `json:"folderUri"`
+					RootURI          string `json:"rootUri"`
+					RootPath         string `json:"rootPath"`
+					Path             string `json:"path"`
+					ProjectResources struct {
+						Resources []struct {
+							FolderURI string `json:"folderUri"`
+							URI       string `json:"uri"`
+							Path      string `json:"path"`
+							GitFolder *struct {
+								FolderURI string `json:"folderUri"`
+								URI       string `json:"uri"`
+							} `json:"gitFolder"`
+						} `json:"resources"`
+					} `json:"projectResources"`
+				} `json:"project"`
+			}
+			if err := json.Unmarshal(rawProj, &parsed); err != nil {
+				return
+			}
+			p := parsed.Project
+			if p.ID == "" {
+				p.ID = pid
+			}
+			candidates := make([]string, 0, len(p.ProjectResources.Resources)+4)
+			for _, res := range p.ProjectResources.Resources {
+				if res.GitFolder != nil {
+					if res.GitFolder.FolderURI != "" {
+						candidates = append(candidates, res.GitFolder.FolderURI)
+					}
+					if res.GitFolder.URI != "" {
+						candidates = append(candidates, res.GitFolder.URI)
+					}
+				}
+				if res.FolderURI != "" {
+					candidates = append(candidates, res.FolderURI)
+				}
+				if res.URI != "" {
+					candidates = append(candidates, res.URI)
+				}
+				if res.Path != "" {
+					candidates = append(candidates, res.Path)
+				}
+			}
+			for _, f := range []string{p.FolderURI, p.RootURI, p.RootPath, p.Path} {
+				if f != "" {
+					candidates = append(candidates, f)
+				}
+			}
+			var chosenURI, chosenPath string
+			for _, c := range candidates {
+				if dp := fileURIToDisplayPath(c); dp != "" {
+					chosenURI = c
+					chosenPath = dp
+					break
+				}
+			}
+			if chosenPath == "" {
+				return
+			}
+			out[idx] = ProjectPathView{
+				ID:   p.ID,
+				Name: p.Name,
+				URI:  chosenURI,
+				Path: chosenPath,
+			}
+			valid[idx] = true
+		}(i, id)
+	}
+	wg.Wait()
+
+	result := make([]ProjectPathView, 0, len(listed.ProjectIDs))
+	for i, ok := range valid {
+		if ok {
+			result = append(result, out[i])
+		}
+	}
+	return result
 }
 
 func (h *Handler) handleContext(w http.ResponseWriter, r *http.Request) {

@@ -275,4 +275,42 @@ func TestEffectsScriptEmbeddedAndServedWithClient(t *testing.T) {
 	if !strings.Contains(body, "__agyPowertoolsEffects") || !strings.Contains(body, "__agyPowertoolsMobileLoaded") {
 		t.Fatal("combined client.js response must contain both effects.js and client.js")
 	}
+	if !strings.Contains(body, "agy-copy-project-path-item") {
+		t.Fatal("client.js should include Copy Project Path menu injection")
+	}
+}
+
+func TestProjectsEndpointDecodesFileURIs(t *testing.T) {
+	lsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/ListProjects"):
+			_, _ = w.Write([]byte(`{"projectIds":["proj-1"]}`))
+		case strings.HasSuffix(r.URL.Path, "/ReadProject"):
+			_, _ = w.Write([]byte(`{"project":{"id":"proj-1","name":"测试项目","projectResources":{"resources":[{"folderUri":"file:///Users/alice/Desktop/%E6%B5%8B%E8%AF%95%E9%A1%B9%E7%9B%AE"}]}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(lsSrv.Close)
+
+	port := lsSrv.Listener.Addr().(*net.TCPAddr).Port
+	h := &Handler{instance: &lsproc.Instance{Port: port, CSRFToken: "tok"}}
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ProjectsAPIPath, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("projects status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var parsed struct {
+		Projects []ProjectPathView `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Projects) != 1 || parsed.Projects[0].Path != "/Users/alice/Desktop/测试项目" || parsed.Projects[0].Name != "测试项目" {
+		t.Fatalf("unexpected projects: %+v", parsed.Projects)
+	}
 }
