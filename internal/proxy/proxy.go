@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -20,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -380,6 +382,9 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 		opts.WebSocketTransportMissing = p.wsTransportMissing.Load()
 	}
 	patched, report := patches.Apply(target, body, opts)
+	if target == patches.HTML && p.opts.TargetCSRFToken != "" {
+		patched = injectAppConfigCSRFToken(patched, p.opts.TargetCSRFToken)
+	}
 	if target == patches.MainJS {
 		p.wsTransportMissing.Store(transportPatchMissing(report))
 	}
@@ -414,6 +419,36 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 	}
 
 	return nil
+}
+
+// emptyAppConfigCSRFRe matches an empty csrfToken field in window.__APP_CONFIG__,
+// which Antigravity 2.34+ desktop language_server emits when started by the
+// desktop app (causing main.js to throw "Missing LS CSRF token cookie" in a
+// remote browser).
+var emptyAppConfigCSRFRe = regexp.MustCompile(`"csrfToken"\s*:\s*""`)
+
+// injectAppConfigCSRFToken populates an empty csrfToken in window.__APP_CONFIG__
+// with the discovered upstream token so the web bundle can initialize RPCs,
+// WebSocket frames, and artifact URLs identically to headless serve mode.
+func injectAppConfigCSRFToken(html []byte, token string) []byte {
+	if token == "" || !bytes.Contains(html, []byte("__APP_CONFIG__")) {
+		return html
+	}
+	loc := emptyAppConfigCSRFRe.FindIndex(html)
+	if loc == nil {
+		return html
+	}
+	encoded, err := json.Marshal(token)
+	if err != nil {
+		return html
+	}
+	var out bytes.Buffer
+	out.Grow(len(html) + len(encoded))
+	out.Write(html[:loc[0]])
+	out.WriteString(`"csrfToken":`)
+	out.Write(encoded)
+	out.Write(html[loc[1]:])
+	return out.Bytes()
 }
 
 // prewarmTimeout bounds the startup fetch so a language server that accepts the

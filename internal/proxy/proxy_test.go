@@ -1695,3 +1695,18 @@ func TestProxyPassthroughWebSocketPreventsFalseIdleAndRequiresOrigin(t *testing.
 		t.Fatal("expected IsIdle(0) == true after pass-through WebSocket closed")
 	}
 }
+
+func TestInjectAppConfigCSRFToken(t *testing.T) {
+	in := []byte(`<script>window.__APP_CONFIG__={"productName":"antigravity","csrfToken":"","appVersion":"2.36.0"};</script>`)
+	got := string(injectAppConfigCSRFToken(in, "tok-abc-123"))
+	want := `<script>window.__APP_CONFIG__={"productName":"antigravity","csrfToken":"tok-abc-123","appVersion":"2.36.0"};</script>`
+	if got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+
+	// Non-empty token is left untouched.
+	existing := []byte(`<script>window.__APP_CONFIG__={"csrfToken":"already-set"};</script>`)
+	if got := string(injectAppConfigCSRFToken(existing, "tok-abc-123")); got != string(existing) {
+		t.Fatalf("unexpectedly modified non-empty csrfToken: %s", got)
+	}
+}
