@@ -7,8 +7,8 @@ struct OnboardingView: View {
     @State private var validationError: String?
     @State private var showScanner: Bool = false
 
-    private let bgColor = Color(red: 11 / 255, green: 11 / 255, blue: 14 / 255)
-    private let cardColor = Color(red: 22 / 255, green: 22 / 255, blue: 28 / 255)
+    private let bgColor = Color("LaunchBg")
+    private let cardColor = Color(uiColor: .secondarySystemGroupedBackground)
 
     var body: some View {
         ZStack {
@@ -35,7 +35,7 @@ struct OnboardingView: View {
 
                         Text("连接你的 Antigravity")
                             .font(.system(size: 26, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
 
                         Text("填一次地址，以后在家或公司连 Wi-Fi 会自动走局域网直连，出门自动切回公网域名，全程免重复登录。")
                             .font(.subheadline)
@@ -62,13 +62,13 @@ struct OnboardingView: View {
 
                         HStack(spacing: 10) {
                             Rectangle()
-                                .fill(Color.white.opacity(0.1))
+                                .fill(Color.primary.opacity(0.12))
                                 .frame(height: 1)
                             Text("或手动输入地址")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Rectangle()
-                                .fill(Color.white.opacity(0.1))
+                                .fill(Color.primary.opacity(0.12))
                                 .frame(height: 1)
                         }
                         .padding(.vertical, 2)
@@ -76,29 +76,29 @@ struct OnboardingView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("公网访问地址")
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(.primary)
                             TextField("例如：https://mac.example.com:8444", text: $publicInput)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .keyboardType(.URL)
                                 .padding(13)
-                                .background(Color.white.opacity(0.06))
+                                .background(Color(uiColor: .tertiarySystemFill))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text("局域网地址（选填，连接后也会自动同步）")
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(.primary)
                             TextField("例如：http://192.168.3.21:8765", text: $lanInput)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .keyboardType(.URL)
                                 .padding(13)
-                                .background(Color.white.opacity(0.06))
+                                .background(Color(uiColor: .tertiarySystemFill))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                         }
 
                         if let validationError {
@@ -125,13 +125,12 @@ struct OnboardingView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                            .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                     )
                 }
                 .padding(.horizontal, 20)
             }
         }
-        .preferredColorScheme(.dark)
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { code in
                 if let err = viewModel.handleScannedQR(code) {

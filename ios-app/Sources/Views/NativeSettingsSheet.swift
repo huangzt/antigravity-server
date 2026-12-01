@@ -224,7 +224,6 @@ struct NativeSettingsSheet: View {
                 pushEnabled = viewModel.config.pushEnabled
             }
         }
-        .preferredColorScheme(.dark)
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { code in
                 if let err = viewModel.handleScannedQR(code) {

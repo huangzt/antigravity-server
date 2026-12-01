@@ -4,7 +4,7 @@ struct ContentView: View {
     @StateObject private var viewModel = AppViewModel()
     @Environment(\.scenePhase) private var scenePhase
 
-    private let bgColor = Color(red: 11 / 255, green: 11 / 255, blue: 14 / 255)
+    private let bgColor = Color("LaunchBg")
 
     var body: some View {
         ZStack {
@@ -29,14 +29,14 @@ struct ContentView: View {
                             .frame(width: 7, height: 7)
                         Text(toast)
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(2)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
                     .padding(.top, 10)
                     Spacer()
                 }
@@ -44,7 +44,6 @@ struct ContentView: View {
                 .allowsHitTesting(false)
             }
         }
-        .preferredColorScheme(.dark)
         .sheet(isPresented: $viewModel.showSettingsSheet) {
             NativeSettingsSheet(viewModel: viewModel)
         }
@@ -67,7 +66,7 @@ struct ContentView: View {
                 .foregroundStyle(.orange)
             Text("暂时无法连接到 Mac")
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             Text("请确认 agy-server 正在运行，或检查当前 Wi-Fi / 蜂窝网络与地址配置。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

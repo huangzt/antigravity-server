@@ -267,10 +267,17 @@ struct WebViewContainer: UIViewRepresentable {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
-        let darkBg = UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1)
+        let adaptiveBg = UIColor { trait in
+            if trait.userInterfaceStyle == .dark {
+                return UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1)
+            }
+            return .systemBackground
+        }
+        webView.overrideUserInterfaceStyle = .unspecified
         webView.isOpaque = false
-        webView.backgroundColor = darkBg
-        webView.scrollView.backgroundColor = darkBg
+        webView.backgroundColor = adaptiveBg
+        webView.scrollView.backgroundColor = adaptiveBg
+        webView.underPageBackgroundColor = adaptiveBg
         webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
