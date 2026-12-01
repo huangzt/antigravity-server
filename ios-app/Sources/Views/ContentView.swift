@@ -13,8 +13,23 @@ struct ContentView: View {
             if !viewModel.config.hasAnyRoute {
                 OnboardingView(viewModel: viewModel)
             } else {
-                WebViewContainer(viewModel: viewModel)
-                    .ignoresSafeArea(.container, edges: .bottom)
+                GeometryReader { geo in
+                    ZStack(alignment: .top) {
+                        WebViewContainer(viewModel: viewModel)
+                            .ignoresSafeArea(.container, edges: .bottom)
+
+                        StatusBarScrollCatcher {
+                            Task { @MainActor in
+                                let didScroll = await viewModel.bridge.scrollToTop()
+                                if didScroll {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                }
+                            }
+                        }
+                        .frame(width: geo.size.width, height: max(geo.safeAreaInsets.top, 24))
+                        .ignoresSafeArea(.container, edges: .top)
+                    }
+                }
 
                 if viewModel.isOffline {
                     offlineOverlay

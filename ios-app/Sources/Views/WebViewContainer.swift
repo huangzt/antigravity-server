@@ -368,10 +368,7 @@ final class WebViewControllerBridge {
         }
         function isScrollable(el) {
           if (!el || !isVisible(el)) return false;
-          const st = getComputedStyle(el);
-          const oy = st.overflowY || st.overflow || '';
-          if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') return false;
-          return el.scrollHeight > el.clientHeight + 8 && el.scrollTop > 2;
+          return el.scrollHeight > el.clientHeight + 4 && el.scrollTop > 1;
         }
         function findLargestScrollable(root) {
           let best = null;
@@ -446,29 +443,17 @@ final class WebViewControllerBridge {
     }
 }
 
-/// Hosts WKWebView alongside an invisible full-width UIScrollView that acts as
-/// the sole `scrollsToTop = true` responder so tapping the iOS status bar
-/// reliably scrolls Antigravity's inner CSS scroll containers to the top.
+/// Hosts WKWebView and continuously disables `scrollsToTop` on WKWebView's
+/// internal scroll views so the dedicated top safe-area StatusBarScrollCatcher
+/// remains the sole status-bar scroll-to-top responder in the window.
 final class WebViewHostView: UIView {
     let webView: WKWebView
-    let statusBarCatcher: UIScrollView
 
-    init(webView: WKWebView, statusBarDelegate: UIScrollViewDelegate) {
+    init(webView: WKWebView) {
         self.webView = webView
-        let catcher = UIScrollView(frame: .zero)
-        catcher.backgroundColor = .clear
-        catcher.isUserInteractionEnabled = false
-        catcher.showsVerticalScrollIndicator = false
-        catcher.showsHorizontalScrollIndicator = false
-        catcher.contentInsetAdjustmentBehavior = .never
-        catcher.scrollsToTop = true
-        catcher.delegate = statusBarDelegate
-        self.statusBarCatcher = catcher
         super.init(frame: .zero)
-
         backgroundColor = .clear
         addSubview(webView)
-        addSubview(catcher)
         disableCompetingScrollsToTop()
     }
 
@@ -479,18 +464,10 @@ final class WebViewHostView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         webView.frame = bounds
-        let w = max(bounds.width, 1)
-        statusBarCatcher.frame = CGRect(x: 0, y: 0, width: w, height: min(bounds.height, 80))
-        statusBarCatcher.contentSize = CGSize(width: w, height: 240)
-        if statusBarCatcher.contentOffset.y < 10 {
-            statusBarCatcher.contentOffset = CGPoint(x: 0, y: 20)
-        }
         disableCompetingScrollsToTop()
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        // Ensure any dynamically spawned WKChildScrollView never competes with
-        // statusBarCatcher when the user taps the iOS status bar.
         disableCompetingScrollsToTop()
         return super.hitTest(point, with: event)
     }
@@ -505,6 +482,78 @@ final class WebViewHostView: UIView {
         }
         for sub in view.subviews {
             clearScrollsToTop(in: sub)
+        }
+    }
+}
+
+/// Transparent UIScrollView placed strictly inside the top status-bar safe area
+/// (`isUserInteractionEnabled = true`, `scrollsToTop = true`, `contentOffset.y > 0`)
+/// so tapping the iOS status bar (clock / battery / sides of Dynamic Island)
+/// reliably triggers `scrollViewShouldScrollToTop` without blocking web content.
+struct StatusBarScrollCatcher: UIViewRepresentable {
+    let onTap: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onTap: onTap)
+    }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let sv = CatcherScrollView(frame: .zero)
+        sv.backgroundColor = .clear
+        sv.isUserInteractionEnabled = true
+        sv.isScrollEnabled = true
+        sv.scrollsToTop = true
+        sv.showsVerticalScrollIndicator = false
+        sv.showsHorizontalScrollIndicator = false
+        sv.contentInsetAdjustmentBehavior = .never
+        sv.panGestureRecognizer.isEnabled = false
+        sv.pinchGestureRecognizer?.isEnabled = false
+        sv.delegate = context.coordinator
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDirectTap))
+        sv.addGestureRecognizer(tap)
+        return sv
+    }
+
+    func updateUIView(_ uiView: UIScrollView, context: Context) {
+        context.coordinator.onTap = onTap
+    }
+
+    private final class CatcherScrollView: UIScrollView {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let w = max(bounds.width, 1)
+            let h = max(bounds.height, 44)
+            contentSize = CGSize(width: w, height: h + 200)
+            if contentOffset.y < 10 {
+                contentOffset = CGPoint(x: 0, y: 40)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        var onTap: () -> Void
+        private var lastFiredAt: CFAbsoluteTime = 0
+
+        init(onTap: @escaping () -> Void) {
+            self.onTap = onTap
+        }
+
+        private func fireDebounced() {
+            let now = CFAbsoluteTimeGetCurrent()
+            guard now - lastFiredAt > 0.25 else { return }
+            lastFiredAt = now
+            onTap()
+        }
+
+        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+            fireDebounced()
+            // Return false so contentOffset.y stays > 0 for every future status-bar tap.
+            return false
+        }
+
+        @objc func handleDirectTap() {
+            fireDebounced()
         }
     }
 }
@@ -560,7 +609,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
 
-        let host = WebViewHostView(webView: webView, statusBarDelegate: context.coordinator)
+        let host = WebViewHostView(webView: webView)
         context.coordinator.hostView = host
         viewModel.bridge.attach(webView)
         return host
@@ -610,24 +659,13 @@ struct WebViewContainer: UIViewRepresentable {
     })();
     """
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate, UIScrollViewDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         private let viewModel: AppViewModel
         weak var hostView: WebViewHostView?
         private var edgeSwipeTriggered = false
 
         init(viewModel: AppViewModel) {
             self.viewModel = viewModel
-        }
-
-        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-            Task { @MainActor in
-                let didScroll = await viewModel.bridge.scrollToTop()
-                if didScroll {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-            }
-            // Return false so statusBarCatcher keeps contentOffset.y > 0 for future taps.
-            return false
         }
 
         func gestureRecognizer(
