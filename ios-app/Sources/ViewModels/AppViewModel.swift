@@ -171,10 +171,13 @@ final class AppViewModel: ObservableObject {
 
         // Check whether current origin is still reachable before switching
         let currentStillAlive = all.first(where: { $0.origin == current })?.reachable ?? false
+        let upgradingToHTTPSLAN = target.kind == .lan
+            && target.origin.lowercased().hasPrefix("https://")
+            && !(current?.lowercased().hasPrefix("https://") ?? false)
         let shouldSwitch: Bool
         if forceSwitch || !currentStillAlive {
             shouldSwitch = true
-        } else if config.preferLAN && target.kind == .lan && activeKind == .publicDomain {
+        } else if config.preferLAN && target.kind == .lan && (activeKind == .publicDomain || upgradingToHTTPSLAN) {
             shouldSwitch = true
         } else {
             shouldSwitch = false
@@ -229,7 +232,7 @@ final class AppViewModel: ObservableObject {
             if !isDefault { origin += ":\(port)" }
         }
         activeOrigin = origin
-        activeKind = ServerConfig.isLANOrigin(origin) ? .lan : .publicDomain
+        activeKind = config.routeKind(for: origin)
         isOffline = false
 
         // Skip post-auth sync while on login page; auto-complete QR enrollment if just scanned
@@ -267,15 +270,20 @@ final class AppViewModel: ObservableObject {
     }
 
     private func syncDiscoveredLANRoutes() async {
-        let discovered = await bridge.fetchDiscoveredLANURLs()
+        let discovered = await bridge.fetchDiscoveredRoutes()
         guard !discovered.isEmpty else { return }
         var updated = config
         var changed = false
-        for raw in discovered {
-            guard let norm = ServerConfig.normalizeOrigin(raw) else { continue }
-            if ServerConfig.isLANOrigin(norm) {
+        for item in discovered {
+            guard let norm = ServerConfig.normalizeOrigin(item.url) else { continue }
+            let isLAN = item.kind == "lan" || item.kind == "vpn" || ServerConfig.isLANOrigin(norm)
+            if isLAN {
                 if !updated.lanURLs.contains(norm) {
-                    updated.lanURLs.append(norm)
+                    if norm.lowercased().hasPrefix("https://") {
+                        updated.lanURLs.insert(norm, at: 0)
+                    } else {
+                        updated.lanURLs.append(norm)
+                    }
                     changed = true
                 }
             } else if updated.publicURL.isEmpty {

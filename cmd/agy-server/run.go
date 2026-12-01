@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -93,6 +95,44 @@ func (s *swapHTTPServer) listen(host string, port int) (int, error) {
 	return s.port, nil
 }
 
+func expandTildePath(p string) string {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+func (s *swapHTTPServer) listenTLS(host string, port int, certFile, keyFile string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listener != nil {
+		return s.port, nil
+	}
+	cert, err := tls.LoadX509KeyPair(expandTildePath(certFile), expandTildePath(keyFile))
+	if err != nil {
+		return 0, fmt.Errorf("load TLS certificate/key: %w", err)
+	}
+	rawLn, err := listen(host, port)
+	if err != nil {
+		return 0, err
+	}
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{"h2", "http/1.1"},
+	}
+	s.listener = tls.NewListener(rawLn, tlsCfg)
+	s.port = rawLn.Addr().(*net.TCPAddr).Port
+	s.server = &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+	return s.port, nil
+}
+
 func (s *swapHTTPServer) setHandler(h http.Handler) {
 	s.handler.Store(&h)
 	s.mu.Lock()
@@ -155,6 +195,7 @@ type runner struct {
 	mode      runMode
 	cfg       *config.Config
 	publicSrv *swapHTTPServer
+	tlsSrv    *swapHTTPServer
 	localSrv  *swapHTTPServer
 	authState *sharedAuthState
 	uploader  *upload.Uploader
@@ -225,11 +266,13 @@ func run(mode runMode, cfg *config.Config) error {
 	defer stopSignals()
 
 	publicSrv := &swapHTTPServer{}
+	tlsSrv := &swapHTTPServer{}
 	localSrv := &swapHTTPServer{}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		publicSrv.shutdown(ctx)
+		tlsSrv.shutdown(ctx)
 		localSrv.shutdown(ctx)
 	}()
 
@@ -244,6 +287,7 @@ func run(mode runMode, cfg *config.Config) error {
 			mode:      mode,
 			cfg:       cfg,
 			publicSrv: publicSrv,
+			tlsSrv:    tlsSrv,
 			localSrv:  localSrv,
 			authState: authState,
 			uploader:  sharedUploader,
@@ -279,6 +323,20 @@ func (r *runner) start(runCtx context.Context) error {
 		return errWithHints(
 			fmt.Sprintf("Could not open a listening port: %v", err),
 			"Another program may be using the port. Try: agy-server --port 8888")
+	}
+
+	var tlsPort int
+	if strings.TrimSpace(r.cfg.TLSCert) != "" && strings.TrimSpace(r.cfg.TLSKey) != "" {
+		wantTLSPort := r.cfg.TLSPort
+		if wantTLSPort <= 0 {
+			wantTLSPort = 8443
+		}
+		tlsPort, err = r.tlsSrv.listenTLS(r.cfg.BindAddr, wantTLSPort, r.cfg.TLSCert, r.cfg.TLSKey)
+		if err != nil {
+			return errWithHints(
+				fmt.Sprintf("Could not start HTTPS listener on port %d: %v", wantTLSPort, err),
+				"Check --tls-cert / --tls-key paths and ensure the port is free.")
+		}
 	}
 
 	var localPort int
@@ -451,6 +509,7 @@ func (r *runner) start(runCtx context.Context) error {
 	powertools.NewHandler(instance).
 		WithSameOrigin(trusted, r.cfg.PublicURL).
 		WithListenPort(r.cfg.Port).
+		WithLANURL(r.cfg.LANURL).
 		WithSessionStarter(authenticator.StartSession).
 		Register(publicMux)
 
@@ -571,7 +630,18 @@ func (r *runner) start(runCtx context.Context) error {
 	var rootHandler http.Handler = wrapRootWithSignInRedirect(p.Handler(), coordinator)
 	publicMux.Handle("/", rootHandler)
 
-	r.publicSrv.setHandler(authenticator.Middleware(publicMux))
+	authHandler := authenticator.Middleware(publicMux)
+	r.publicSrv.setHandler(authHandler)
+	if tlsPort > 0 && r.tlsSrv != nil {
+		r.tlsSrv.setHandler(authHandler)
+		if !r.reconnecting {
+			if lan := strings.TrimSpace(r.cfg.LANURL); lan != "" {
+				step("HTTPS LAN ready on :%d (%s)", tlsPort, lan)
+			} else {
+				step("HTTPS LAN ready on :%d", tlsPort)
+			}
+		}
+	}
 
 	tokenMissing := localTokenMissing(r.mode, instance)
 

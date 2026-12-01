@@ -43,7 +43,8 @@ enum NetworkRouter {
 
         let results: [RouteProbeResult] = await withTaskGroup(of: RouteProbeResult.self) { group in
             for item in targets {
-                let timeout: TimeInterval = item.kind == .lan ? 0.6 : 2.5
+                let isHTTPSLAN = item.kind == .lan && item.origin.lowercased().hasPrefix("https://")
+                let timeout: TimeInterval = item.kind == .lan ? (isHTTPSLAN ? 0.9 : 0.6) : 2.5
                 group.addTask {
                     await probe(origin: item.origin, kind: item.kind, timeout: timeout)
                 }
@@ -55,13 +56,19 @@ enum NetworkRouter {
             return collected
         }
 
-        // Preserve stable display order: LAN first (fastest first), then Public
+        // Preserve stable display order: LAN first (HTTPS LAN ahead of HTTP LAN,
+        // then fastest), then Public.
         let ordered = results.sorted { a, b in
             if a.kind != b.kind {
                 return a.kind == .lan
             }
             if a.reachable != b.reachable {
                 return a.reachable
+            }
+            let aHTTPS = a.origin.lowercased().hasPrefix("https://")
+            let bHTTPS = b.origin.lowercased().hasPrefix("https://")
+            if a.kind == .lan && aHTTPS != bHTTPS {
+                return aHTTPS
             }
             return (a.latencyMs ?? Int.max) < (b.latencyMs ?? Int.max)
         }

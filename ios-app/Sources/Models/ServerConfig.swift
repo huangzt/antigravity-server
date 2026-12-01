@@ -106,6 +106,17 @@ struct ServerConfig: Codable, Equatable {
         return result
     }
 
+    func routeKind(for origin: String) -> RouteKind {
+        let norm = Self.normalizeOrigin(origin) ?? origin
+        if lanURLs.contains(where: { $0.caseInsensitiveCompare(norm) == .orderedSame }) {
+            return .lan
+        }
+        if !publicURL.isEmpty && publicURL.caseInsensitiveCompare(norm) == .orderedSame {
+            return .publicDomain
+        }
+        return Self.isLANOrigin(norm) ? .lan : .publicDomain
+    }
+
     static func isLANOrigin(_ origin: String) -> Bool {
         guard let host = URLComponents(string: origin)?.host?.lowercased() else { return false }
         return host.hasPrefix("192.168.")

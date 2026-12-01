@@ -215,19 +215,25 @@ final class WebViewControllerBridge {
         }
     }
 
-    func fetchDiscoveredLANURLs() async -> [String] {
+    func fetchDiscoveredRoutes() async -> [(url: String, kind: String)] {
         guard let webView else { return [] }
         let script = """
         const r = await fetch('/__agy/api/powertools/network', { credentials: 'same-origin' });
         if (!r.ok) return [];
         const d = await r.json();
         if (!d || !Array.isArray(d.endpoints)) return [];
-        return d.endpoints.map(e => String(e.url || '')).filter(Boolean);
+        return d.endpoints
+          .filter(e => e && e.url)
+          .map(e => ({ url: String(e.url), kind: String(e.kind || '') }));
         """
         do {
             let res = try await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
-            if let arr = res as? [String] {
-                return arr
+            if let arr = res as? [[String: Any]] {
+                return arr.compactMap { item in
+                    guard let url = item["url"] as? String, !url.isEmpty else { return nil }
+                    let kind = (item["kind"] as? String) ?? ""
+                    return (url: url, kind: kind)
+                }
             }
         } catch {}
         return []
@@ -730,7 +736,7 @@ struct WebViewContainer: UIViewRepresentable {
                     viewModel.setPushEnabled(enabled)
                 case "switchRoute":
                     if let origin = body["origin"] as? String {
-                        let kind: RouteKind = ServerConfig.isLANOrigin(origin) ? .lan : .publicDomain
+                        let kind = viewModel.config.routeKind(for: origin)
                         await viewModel.switchToRoute(origin, kind: kind, latencyMs: nil, currentReachable: true, showToast: true)
                     }
                 default:

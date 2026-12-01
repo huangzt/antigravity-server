@@ -28,6 +28,10 @@ type Config struct {
 	Port            int      `json:"port"`
 	BindAddr        string   `json:"bind_addr"`
 	PublicURL       string   `json:"public_url,omitempty"`
+	LANURL          string   `json:"lan_url,omitempty"`
+	TLSPort         int      `json:"tls_port,omitempty"`
+	TLSCert         string   `json:"tls_cert,omitempty"`
+	TLSKey          string   `json:"tls_key,omitempty"`
 	WorkspaceRoot   string   `json:"workspace_root,omitempty"`
 	SessionDays     int      `json:"session_days"`
 	TrustedProxies  []string `json:"trusted_proxies,omitempty"`
@@ -299,6 +303,20 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("AGY_PUBLIC_URL"); v != "" {
 		c.PublicURL = v
 	}
+	if v := os.Getenv("AGY_LAN_URL"); v != "" {
+		c.LANURL = v
+	}
+	if v := os.Getenv("AGY_TLS_PORT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.TLSPort = n
+		}
+	}
+	if v := os.Getenv("AGY_TLS_CERT"); v != "" {
+		c.TLSCert = v
+	}
+	if v := os.Getenv("AGY_TLS_KEY"); v != "" {
+		c.TLSKey = v
+	}
 	if v := os.Getenv("AGY_IDE_VERSION"); v != "" {
 		c.IDEVersion = v
 		c.IDEVersionFromEnv = true
@@ -339,6 +357,10 @@ type persistedConfig struct {
 	Port            int       `json:"port"`
 	BindAddr        string    `json:"bind_addr"`
 	PublicURL       string    `json:"public_url,omitempty"`
+	LANURL          string    `json:"lan_url,omitempty"`
+	TLSPort         int       `json:"tls_port,omitempty"`
+	TLSCert         string    `json:"tls_cert,omitempty"`
+	TLSKey          string    `json:"tls_key,omitempty"`
 	WorkspaceRoot   string    `json:"workspace_root,omitempty"`
 	SessionDays     int       `json:"session_days"`
 	TrustedProxies  *[]string `json:"trusted_proxies,omitempty"`
@@ -364,6 +386,10 @@ func (c *Config) Save() error {
 		Port:            c.Port,
 		BindAddr:        c.BindAddr,
 		PublicURL:       c.PublicURL,
+		LANURL:          c.LANURL,
+		TLSPort:         c.TLSPort,
+		TLSCert:         c.TLSCert,
+		TLSKey:          c.TLSKey,
 		WorkspaceRoot:   c.WorkspaceRoot,
 		SessionDays:     c.SessionDays,
 		TrustedProxies:  tp,

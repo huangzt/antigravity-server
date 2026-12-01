@@ -4040,16 +4040,21 @@
       return;
     }
     // Only suggest an alternate route that is ACTUALLY verified online right now!
-    var curIsLan = /^http:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.)/.test(location.origin);
+    var curRoute = networkState.routes.find(function (x) { return x.origin === location.origin; });
+    var curIsLan = (curRoute && curRoute.kind === "lan") || /^https?:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.)/.test(location.origin);
+    var curIsHttps = location.protocol === "https:";
     var best = null;
     for (var i = 0; i < networkState.routes.length; i++) {
       var r = networkState.routes[i];
       if (r.status !== "online" || r.origin === location.origin) continue;
       if (r.origin === networkState.dismissedBannerOrigin) continue;
-      // On public domain -> prefer any reachable LAN/VPN/custom route; on LAN -> suggest only faster LAN or public if desired
+      // On public domain -> prefer any reachable LAN/VPN/custom route (preferring HTTPS LAN over HTTP LAN)
+      // On HTTP LAN -> suggest HTTPS LAN if reachable; already on HTTPS LAN -> stay put
       if (!curIsLan && (r.kind === "lan" || r.kind === "vpn" || r.custom)) {
-        if (!best || (r.latencyMs || 9999) < (best.latencyMs || 9999)) best = r;
-      } else if (curIsLan && r.kind === "lan") {
+        var rHttps = r.origin.indexOf("https://") === 0;
+        var bHttps = best && best.origin.indexOf("https://") === 0;
+        if (!best || (rHttps && !bHttps) || (rHttps === bHttps && (r.latencyMs || 9999) < (best.latencyMs || 9999))) best = r;
+      } else if (curIsLan && !curIsHttps && r.kind === "lan" && r.origin.indexOf("https://") === 0) {
         if (!best || (r.latencyMs || 9999) < (best.latencyMs || 9999)) best = r;
       }
     }

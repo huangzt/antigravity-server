@@ -127,6 +127,10 @@ func parseConfig(args []string) (*config.Config, error) {
 	port := fs.Int("port", cfg.Port, "")
 	bind := fs.String("bind", cfg.BindAddr, "")
 	publicURL := fs.String("public-url", cfg.PublicURL, "")
+	lanURL := fs.String("lan-url", cfg.LANURL, "")
+	tlsPort := fs.Int("tls-port", cfg.TLSPort, "")
+	tlsCert := fs.String("tls-cert", cfg.TLSCert, "")
+	tlsKey := fs.String("tls-key", cfg.TLSKey, "")
 	workspaceRoot := fs.String("workspace-root", cfg.WorkspaceRoot, "")
 	languageServer := fs.String("language-server", cfg.LanguageServer, "")
 	trustedProxies := fs.String("trusted-proxies", strings.Join(cfg.TrustedProxies, ","), "")
@@ -149,6 +153,10 @@ func parseConfig(args []string) (*config.Config, error) {
 	cfg.Port = *port
 	cfg.BindAddr = *bind
 	cfg.PublicURL = *publicURL
+	cfg.LANURL = *lanURL
+	cfg.TLSPort = *tlsPort
+	cfg.TLSCert = *tlsCert
+	cfg.TLSKey = *tlsKey
 	cfg.WorkspaceRoot = *workspaceRoot
 	cfg.LanguageServer = *languageServer
 	cfg.SessionDays = *sessionDays

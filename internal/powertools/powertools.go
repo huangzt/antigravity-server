@@ -181,6 +181,7 @@ type Handler struct {
 	appDataDir     string
 	trusted        []*net.IPNet
 	publicURL      string
+	lanURL         string
 	listenPort     int
 	sessionStarter func(http.ResponseWriter, *http.Request) error
 	opMu           sync.Mutex // serializes refresh/switch Node calls
@@ -232,6 +233,14 @@ func (h *Handler) WithListenPort(port int) *Handler {
 	if port > 0 {
 		h.listenPort = port
 	}
+	return h
+}
+
+// WithLANURL configures an explicit preferred LAN URL (for example an HTTPS
+// split-DNS LAN domain like https://lan.ydlims.net:8443) advertised ahead of
+// auto-discovered plaintext LAN IPs.
+func (h *Handler) WithLANURL(raw string) *Handler {
+	h.lanURL = strings.TrimRight(strings.TrimSpace(raw), "/")
 	return h
 }
 
@@ -444,7 +453,14 @@ func (h *Handler) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	if port <= 0 {
 		port = 8765
 	}
-	endpoints := make([]NetworkEndpoint, 0, 4)
+	endpoints := make([]NetworkEndpoint, 0, 5)
+	if h.lanURL != "" {
+		iface := "LAN"
+		if strings.HasPrefix(strings.ToLower(h.lanURL), "https://") {
+			iface = "HTTPS"
+		}
+		endpoints = append(endpoints, NetworkEndpoint{URL: h.lanURL, Kind: "lan", Iface: iface})
+	}
 	if pub := strings.TrimRight(strings.TrimSpace(h.publicURL), "/"); pub != "" {
 		endpoints = append(endpoints, NetworkEndpoint{URL: pub, Kind: "public"})
 	}
