@@ -296,9 +296,8 @@ private struct AgentLockScreenView: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             brandAvatar
-                .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 8) {
