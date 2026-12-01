@@ -134,6 +134,8 @@ var (
 	stepPlanLineRe    = regexp.MustCompile(`^\s*[-*]\s+\[([ >xX\-!])\]\s+(.+?)\s*$`)
 	xmlTagBlockRe     = regexp.MustCompile(`(?s)<(?:SYSTEM_MESSAGE|USER_REQUEST|ADDITIONAL_METADATA|CONTEXT_SUMMARY)[^>]*>.*?</(?:SYSTEM_MESSAGE|USER_REQUEST|ADDITIONAL_METADATA|CONTEXT_SUMMARY)>`)
 	markdownHeadingRe = regexp.MustCompile(`^[#>*\-\s]+`)
+	markdownLinkRe    = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
+	markdownEmphRe    = regexp.MustCompile(`(?:^|[\s(（【「])\*([^*\n]+)\*(?:$|[\s)）】」，。！？、,:;])`)
 	sensitiveBearerRe = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._\-~+/=]+`)
 	sensitiveKVRe     = regexp.MustCompile(`(?i)((?:token|api[_-]?key|password|passwd|secret|auth_token|access_key_secret|authorization)[=:]\s*)[^\s&"']+`)
 	sensitiveFlagRe   = regexp.MustCompile(`(?i)(--(?:password|passwd|token|secret|api-key)[=\s]+)[^\s"']+`)
@@ -670,12 +672,24 @@ func baseNameFromURI(raw string) string {
 	return name
 }
 
+func stripMarkdownInline(raw string) string {
+	s := markdownLinkRe.ReplaceAllString(raw, "$1")
+	s = strings.NewReplacer("**", "", "__", "", "~~", "").Replace(s)
+	s = markdownEmphRe.ReplaceAllStringFunc(s, func(m string) string {
+		return strings.ReplaceAll(m, "*", "")
+	})
+	return strings.Trim(strings.TrimSpace(s), "*")
+}
+
 func firstCleanLine(raw string, maxRunes int) string {
 	cleaned := xmlTagBlockRe.ReplaceAllString(raw, "")
 	for _, line := range strings.Split(cleaned, "\n") {
 		t := strings.TrimSpace(markdownHeadingRe.ReplaceAllString(strings.TrimSpace(line), ""))
-		t = strings.Trim(t, "`*")
 		if t == "" || strings.HasPrefix(t, "```") || strings.HasPrefix(t, "<") {
+			continue
+		}
+		t = stripMarkdownInline(t)
+		if t == "" {
 			continue
 		}
 		return compactLine(t, maxRunes)

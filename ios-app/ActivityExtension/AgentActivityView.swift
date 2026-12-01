@@ -608,6 +608,10 @@ private func renderMarkdownText(_ rawText: String, defaultColor: Color, isDark: 
     cleaned = cleaned.replacingOccurrences(of: #"(?m)^#{1,6}\s+"#, with: "", options: .regularExpression)
     cleaned = cleaned.replacingOccurrences(of: #"(?m)^>\s+"#, with: "", options: .regularExpression)
     cleaned = cleaned.replacingOccurrences(of: #"(?m)^[-*+]\s+"#, with: "", options: .regularExpression)
+    cleaned = cleaned.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+    cleaned = cleaned.replacingOccurrences(of: "**", with: "")
+    cleaned = cleaned.replacingOccurrences(of: "__", with: "")
+    cleaned = cleaned.replacingOccurrences(of: "~~", with: "")
     cleaned = autoCloseInlineMarkdown(cleaned)
 
     var options = AttributedString.MarkdownParsingOptions()

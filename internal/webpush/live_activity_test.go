@@ -378,14 +378,14 @@ func TestExtractLiveActivitySnapshot(t *testing.T) {
 }
 
 func TestStreamingDecoderAndDeviceTokenDedup(t *testing.T) {
-	payload := `{"extra":123,"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","plannerResponse":{"response":"### 已完成排查\n详细说明..."}}]}`
+	payload := `{"extra":123,"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","plannerResponse":{"response":"### **已经全部提交**并更新 [watcher.go](file:///tmp/watcher.go)（含 ` + "`-race`" + `）\n详细说明..."}}]}`
 	steps, err := decodeUpstreamStepsStreaming(strings.NewReader(payload))
 	if err != nil || len(steps) != 1 {
 		t.Fatalf("streaming decode failed: len=%d err=%v", len(steps), err)
 	}
 	snap := extractLiveActivitySnapshot(steps)
-	if snap.FinalReplySummary != "已完成排查" {
-		t.Fatalf("unexpected FinalReplySummary: %q", snap.FinalReplySummary)
+	if strings.Contains(snap.FinalReplySummary, "**") || strings.Contains(snap.FinalReplySummary, "file://") || !strings.Contains(snap.FinalReplySummary, "watcher.go") {
+		t.Fatalf("unexpected FinalReplySummary markdown leakage: %q", snap.FinalReplySummary)
 	}
 
 	st, err := NewLiveActivityStore(filepath.Join(t.TempDir(), "la-dedup.json"))
