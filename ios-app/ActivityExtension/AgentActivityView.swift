@@ -296,7 +296,7 @@ private struct AgentLockScreenView: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             brandAvatar
 
             VStack(alignment: .leading, spacing: 5) {
@@ -388,16 +388,16 @@ private struct AgentLockScreenView: View {
 
     @ViewBuilder
     private var brandAvatar: some View {
+        // Match iOS standard Lock Screen notification app icon size (38x38pt, ~22.37% continuous radius).
         Image("AppLogo")
             .resizable()
             .aspectRatio(contentMode: .fill)
-            .frame(width: 42, height: 42)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(width: 38, height: 38)
+            .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.white.opacity(isDark ? (isLuminanceReduced ? 0.08 : 0.16) : 0.08), lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .stroke(Color.white.opacity(isDark ? (isLuminanceReduced ? 0.08 : 0.16) : 0.08), lineWidth: 0.5)
             )
-            .frame(width: 44, height: 44)
     }
 
     @ViewBuilder
