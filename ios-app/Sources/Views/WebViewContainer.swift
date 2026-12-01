@@ -25,24 +25,9 @@ final class WebViewControllerBridge {
         }
     }
 
-    func load(url: URL, replaceHistory: Bool = false) {
+    func load(url: URL) {
         guard let webView else {
             pendingURL = url
-            return
-        }
-        if replaceHistory, webView.url != nil {
-            let target = url.absoluteString
-            Task {
-                let replaced = (try? await webView.callAsyncJavaScript(
-                    "window.location.replace(targetUrl); return true;",
-                    arguments: ["targetUrl": target],
-                    in: nil,
-                    contentWorld: .page
-                )) as? Bool ?? false
-                if !replaced {
-                    webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
-                }
-            }
             return
         }
         webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
@@ -50,7 +35,7 @@ final class WebViewControllerBridge {
 
     /// Navigates to a relative path (e.g. `/c/<id>`) inside the already-running
     /// Antigravity React SPA without tearing down WebSocket state, reloading the
-    /// bundle, or stacking duplicate entries in WKBackForwardList.
+    /// bundle, or stacking duplicate entries.
     func navigateInPlace(path: String, fallbackOrigin: String) async {
         let cleanPath = path.hasPrefix("/") ? path : "/"
         guard let webView else {
@@ -74,17 +59,22 @@ final class WebViewControllerBridge {
                 let script = """
                 const cur = (location.pathname || '/') + (location.search || '');
                 if (cur === targetPath) return 'same';
+                // Keep '/' behind '/c/...' so back always returns to home,
+                // while replacing '/c/old' -> '/c/new' prevents stacked duplicates.
+                const shouldReplace = (location.pathname || '/').startsWith('/c/');
                 if (window.__agyRouter && typeof window.__agyRouter.navigate === 'function') {
                   try {
-                    window.__agyRouter.navigate({ to: targetPath, replace: true });
+                    const m = targetPath.match(/^\\/c\\/([^/?#]+)$/);
+                    if (m) {
+                      await window.__agyRouter.navigate({
+                        to: '/c/$cascadeId',
+                        params: { cascadeId: decodeURIComponent(m[1]) },
+                        replace: shouldReplace
+                      });
+                    } else {
+                      await window.__agyRouter.navigate({ to: targetPath, replace: shouldReplace });
+                    }
                     return 'router';
-                  } catch (e) {}
-                }
-                if (window.history && typeof window.history.replaceState === 'function') {
-                  try {
-                    window.history.replaceState(null, '', targetPath);
-                    window.dispatchEvent(new PopStateEvent('popstate'));
-                    return 'popstate';
                   } catch (e) {}
                 }
                 return 'fallback';
@@ -95,15 +85,51 @@ final class WebViewControllerBridge {
                     in: nil,
                     contentWorld: .page
                 )) as? String
-                if result == "same" || result == "router" || result == "popstate" {
+                if result == "same" || result == "router" {
                     return
                 }
             }
         }
 
         if let url = URL(string: fallbackOrigin + cleanPath) {
-            load(url: url, replaceHistory: true)
+            load(url: url)
         }
+    }
+
+    /// Performs an in-place SPA back navigation (clicking Antigravity's native
+    /// mobile back-to-home button or popping the SPA router history) without
+    /// triggering WKWebView snapshot flashes or full document reloads.
+    func navigateBackInPlace() async -> Bool {
+        guard let webView else { return false }
+        let script = """
+        const backBtn = document.querySelector('[data-testid="mobile-back-to-home"]');
+        if (backBtn && backBtn.offsetParent !== null) {
+          backBtn.click();
+          return true;
+        }
+        if (window.__agyRouter && window.__agyRouter.history) {
+          const curPath = (location.pathname || '/');
+          const curSearch = (location.search || '');
+          if (curPath !== '/' || curSearch !== '') {
+            if (curPath.startsWith('/c/')) {
+              try {
+                await window.__agyRouter.navigate({ to: '/', search: {} });
+                return true;
+              } catch (e) {}
+            }
+            window.__agyRouter.history.back();
+            return true;
+          }
+        }
+        return false;
+        """
+        let didNav = (try? await webView.callAsyncJavaScript(
+            script,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )) as? Bool
+        return didNav == true
     }
 
     func reload() {
@@ -167,12 +193,12 @@ final class WebViewControllerBridge {
                 URLQueryItem(name: "next", value: nextPath),
             ]
             if let handoffURL = comps?.url {
-                load(url: handoffURL, replaceHistory: true)
+                load(url: handoffURL)
                 return
             }
         }
         if let directURL = URL(string: targetOrigin + nextPath) {
-            load(url: directURL, replaceHistory: true)
+            load(url: directURL)
         }
     }
 
@@ -351,10 +377,18 @@ struct WebViewContainer: UIViewRepresentable {
         webView.backgroundColor = adaptiveBg
         webView.scrollView.backgroundColor = adaptiveBg
         webView.underPageBackgroundColor = adaptiveBg
-        // Disable browser back/forward edge swipe: Antigravity is a single-page app
-        // with HTML Cache-Control: no-store, so WKBackForwardList swipes flash stale
-        // snapshots and tear down live WebSocket/React state.
+        // Use a custom left-edge swipe gesture routed to Antigravity's SPA back
+        // button instead of WKWebView's native browser back-stack gesture, which
+        // flashes stale screenshots and reloads the SPA across cross-document loads.
         webView.allowsBackForwardNavigationGestures = false
+        let edgeSwipe = UIScreenEdgePanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleLeftEdgeSwipe(_:))
+        )
+        edgeSwipe.edges = .left
+        edgeSwipe.delegate = context.coordinator
+        edgeSwipe.cancelsTouchesInView = false
+        webView.addGestureRecognizer(edgeSwipe)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
 
@@ -406,11 +440,53 @@ struct WebViewContainer: UIViewRepresentable {
     })();
     """
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         private let viewModel: AppViewModel
+        private var edgeSwipeTriggered = false
 
         init(viewModel: AppViewModel) {
             self.viewModel = viewModel
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc func handleLeftEdgeSwipe(_ gr: UIScreenEdgePanGestureRecognizer) {
+            guard let view = gr.view else { return }
+            switch gr.state {
+            case .began:
+                edgeSwipeTriggered = false
+            case .changed:
+                let tx = gr.translation(in: view).x
+                let ty = abs(gr.translation(in: view).y)
+                if !edgeSwipeTriggered && tx > 72 && tx > ty * 1.5 {
+                    edgeSwipeTriggered = true
+                    triggerSPABack()
+                }
+            case .ended:
+                let tx = gr.translation(in: view).x
+                let vx = gr.velocity(in: view).x
+                if !edgeSwipeTriggered && (tx > 55 || (tx > 25 && vx > 450)) {
+                    edgeSwipeTriggered = true
+                    triggerSPABack()
+                }
+                edgeSwipeTriggered = false
+            default:
+                edgeSwipeTriggered = false
+            }
+        }
+
+        private func triggerSPABack() {
+            Task { @MainActor in
+                let didGoBack = await viewModel.bridge.navigateBackInPlace()
+                if didGoBack {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            }
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

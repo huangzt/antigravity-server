@@ -93,14 +93,14 @@ final class AppViewModel: ObservableObject {
         let token = comps.queryItems?.first(where: { $0.name == "t" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if comps.path == "/__agy/login", !token.isEmpty, let fullURL = comps.url {
             pendingAutoEnrollToken = token
-            bridge.load(url: fullURL, replaceHistory: true)
+            bridge.load(url: fullURL)
             showToast("扫码成功，正在自动登录…")
             return nil
         }
 
         pendingAutoEnrollToken = nil
         if let url = URL(string: origin + "/") {
-            bridge.load(url: url, replaceHistory: true)
+            bridge.load(url: url)
         }
         showToast("已自动配置服务器地址")
         return nil
@@ -208,7 +208,7 @@ final class AppViewModel: ObservableObject {
                 path = await bridge.currentPath()
             }
             if let url = URL(string: norm + path) {
-                bridge.load(url: url, replaceHistory: true)
+                bridge.load(url: url)
             }
         }
 

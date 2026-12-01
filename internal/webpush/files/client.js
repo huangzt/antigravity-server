@@ -28,7 +28,13 @@
       if (window.location.pathname === target) return;
       try {
         if (window.__agyRouter && typeof window.__agyRouter.navigate === "function") {
-          window.__agyRouter.navigate({ to: target, replace: true });
+          var m = target.match(/^\/c\/([^/?#]+)$/);
+          var replace = (window.location.pathname || "/").indexOf("/c/") === 0;
+          if (m) {
+            window.__agyRouter.navigate({ to: "/c/$cascadeId", params: { cascadeId: decodeURIComponent(m[1]) }, replace: replace });
+          } else {
+            window.__agyRouter.navigate({ to: target, replace: replace });
+          }
           return;
         }
       } catch (e) {}
