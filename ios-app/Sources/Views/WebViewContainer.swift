@@ -772,6 +772,23 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(
             _ webView: WKWebView,
+            requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+            initiatedByFrame frame: WKFrameInfo,
+            type: WKMediaCaptureType,
+            decisionHandler: @escaping (WKPermissionDecision) -> Void
+        ) {
+            Task { @MainActor in
+                let host = origin.host.lowercased()
+                var allowedHosts = Set(viewModel.config.allOrigins.compactMap { URLComponents(string: $0.origin)?.host?.lowercased() })
+                if let active = viewModel.activeOrigin, let ah = URLComponents(string: active)?.host?.lowercased() {
+                    allowedHosts.insert(ah)
+                }
+                decisionHandler(allowedHosts.contains(host) ? .grant : .prompt)
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
             createWebViewWith configuration: WKWebViewConfiguration,
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
