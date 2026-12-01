@@ -22,6 +22,7 @@ import (
 	"github.com/AFSlayer/antigravity-server/internal/auth"
 	"github.com/AFSlayer/antigravity-server/internal/config"
 	"github.com/AFSlayer/antigravity-server/internal/customplugins"
+	"github.com/AFSlayer/antigravity-server/internal/landns"
 	"github.com/AFSlayer/antigravity-server/internal/loopback"
 	"github.com/AFSlayer/antigravity-server/internal/lsproc"
 	"github.com/AFSlayer/antigravity-server/internal/netinfo"
@@ -105,13 +106,62 @@ func expandTildePath(p string) string {
 	return p
 }
 
+type hotCertReloader struct {
+	certFile  string
+	keyFile   string
+	mu        sync.RWMutex
+	cert      *tls.Certificate
+	modTime   time.Time
+	lastCheck time.Time
+}
+
+func newHotCertReloader(certFile, keyFile string) (*hotCertReloader, error) {
+	cPath := expandTildePath(certFile)
+	kPath := expandTildePath(keyFile)
+	cert, err := tls.LoadX509KeyPair(cPath, kPath)
+	if err != nil {
+		return nil, err
+	}
+	var mt time.Time
+	if st, err := os.Stat(cPath); err == nil {
+		mt = st.ModTime()
+	}
+	return &hotCertReloader{
+		certFile:  cPath,
+		keyFile:   kPath,
+		cert:      &cert,
+		modTime:   mt,
+		lastCheck: time.Now(),
+	}, nil
+}
+
+func (r *hotCertReloader) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	r.mu.RLock()
+	cur := r.cert
+	stale := time.Since(r.lastCheck) > 5*time.Second
+	r.mu.RUnlock()
+	if !stale {
+		return cur, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lastCheck = time.Now()
+	if st, err := os.Stat(r.certFile); err == nil && !st.ModTime().Equal(r.modTime) {
+		if next, err := tls.LoadX509KeyPair(r.certFile, r.keyFile); err == nil {
+			r.cert = &next
+			r.modTime = st.ModTime()
+		}
+	}
+	return r.cert, nil
+}
+
 func (s *swapHTTPServer) listenTLS(host string, port int, certFile, keyFile string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.listener != nil {
 		return s.port, nil
 	}
-	cert, err := tls.LoadX509KeyPair(expandTildePath(certFile), expandTildePath(keyFile))
+	reloader, err := newHotCertReloader(certFile, keyFile)
 	if err != nil {
 		return 0, fmt.Errorf("load TLS certificate/key: %w", err)
 	}
@@ -120,9 +170,9 @@ func (s *swapHTTPServer) listenTLS(host string, port int, certFile, keyFile stri
 		return 0, err
 	}
 	tlsCfg := &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{cert},
-		NextProtos:   []string{"h2", "http/1.1"},
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: reloader.getCertificate,
+		NextProtos:     []string{"h2", "http/1.1"},
 	}
 	s.listener = tls.NewListener(rawLn, tlsCfg)
 	s.port = rawLn.Addr().(*net.TCPAddr).Port
@@ -529,6 +579,18 @@ func (r *runner) start(runCtx context.Context) error {
 		startBackground(func() {
 			pushWatcher.Run(lifecycleCtx)
 		})
+	}
+
+	if aliCfg, aerr := landns.LoadConfig(r.cfg.Path("alidns.json")); aerr != nil {
+		warn("could not initialize local LAN DDNS/ACME: %v", aerr)
+	} else if aliCfg != nil {
+		mgr := landns.NewManager(aliCfg, expandTildePath(r.cfg.TLSCert), expandTildePath(r.cfg.TLSKey))
+		startBackground(func() {
+			mgr.Run(lifecycleCtx)
+		})
+		if !r.reconnecting {
+			step("Local LAN DDNS active (%s.%s, cert auto-renew <=%dd)", aliCfg.RR, aliCfg.Domain, aliCfg.RenewBeforeDays)
+		}
 	}
 
 	ports := &loopbackPortPolicy{

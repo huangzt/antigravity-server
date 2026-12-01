@@ -10,10 +10,12 @@
 # Private maintenance notes, not part of the project
 /.agents/
 
-# Apple Push keys & local secrets (never commit)
+# Apple Push & Aliyun DNS keys / local secrets (never commit)
 *.p8
 apns.json
 apns-devices.json
+alidns.json
+acme-account.key
 
 # Xcode user-specific & build artifacts
 ios-app/**/xcuserdata/
