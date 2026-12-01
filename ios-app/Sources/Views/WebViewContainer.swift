@@ -21,16 +21,89 @@ final class WebViewControllerBridge {
         self.webView = webView
         if let pendingURL {
             self.pendingURL = nil
-            webView.load(URLRequest(url: pendingURL))
+            webView.load(URLRequest(url: pendingURL, cachePolicy: .useProtocolCachePolicy))
         }
     }
 
-    func load(url: URL) {
+    func load(url: URL, replaceHistory: Bool = false) {
         guard let webView else {
             pendingURL = url
             return
         }
-        webView.load(URLRequest(url: url))
+        if replaceHistory, webView.url != nil {
+            let target = url.absoluteString
+            Task {
+                let replaced = (try? await webView.callAsyncJavaScript(
+                    "window.location.replace(targetUrl); return true;",
+                    arguments: ["targetUrl": target],
+                    in: nil,
+                    contentWorld: .page
+                )) as? Bool ?? false
+                if !replaced {
+                    webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
+                }
+            }
+            return
+        }
+        webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
+    }
+
+    /// Navigates to a relative path (e.g. `/c/<id>`) inside the already-running
+    /// Antigravity React SPA without tearing down WebSocket state, reloading the
+    /// bundle, or stacking duplicate entries in WKBackForwardList.
+    func navigateInPlace(path: String, fallbackOrigin: String) async {
+        let cleanPath = path.hasPrefix("/") ? path : "/"
+        guard let webView else {
+            if let url = URL(string: fallbackOrigin + cleanPath) {
+                pendingURL = url
+            }
+            return
+        }
+
+        // Only do SPA in-place navigation when already loaded on the same origin and not on login.
+        if let curURL = webView.url,
+           let curScheme = curURL.scheme,
+           let curHost = curURL.host,
+           !curURL.path.hasPrefix("/__agy/") {
+            var curOrigin = "\(curScheme)://\(curHost)"
+            if let port = curURL.port {
+                let isDefault = (curScheme == "http" && port == 80) || (curScheme == "https" && port == 443)
+                if !isDefault { curOrigin += ":\(port)" }
+            }
+            if curOrigin.caseInsensitiveCompare(fallbackOrigin) == .orderedSame {
+                let script = """
+                const cur = (location.pathname || '/') + (location.search || '');
+                if (cur === targetPath) return 'same';
+                if (window.__agyRouter && typeof window.__agyRouter.navigate === 'function') {
+                  try {
+                    window.__agyRouter.navigate({ to: targetPath, replace: true });
+                    return 'router';
+                  } catch (e) {}
+                }
+                if (window.history && typeof window.history.replaceState === 'function') {
+                  try {
+                    window.history.replaceState(null, '', targetPath);
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                    return 'popstate';
+                  } catch (e) {}
+                }
+                return 'fallback';
+                """
+                let result = (try? await webView.callAsyncJavaScript(
+                    script,
+                    arguments: ["targetPath": cleanPath],
+                    in: nil,
+                    contentWorld: .page
+                )) as? String
+                if result == "same" || result == "router" || result == "popstate" {
+                    return
+                }
+            }
+        }
+
+        if let url = URL(string: fallbackOrigin + cleanPath) {
+            load(url: url, replaceHistory: true)
+        }
     }
 
     func reload() {
@@ -94,12 +167,12 @@ final class WebViewControllerBridge {
                 URLQueryItem(name: "next", value: nextPath),
             ]
             if let handoffURL = comps?.url {
-                webView.load(URLRequest(url: handoffURL))
+                load(url: handoffURL, replaceHistory: true)
                 return
             }
         }
         if let directURL = URL(string: targetOrigin + nextPath) {
-            webView.load(URLRequest(url: directURL))
+            load(url: directURL, replaceHistory: true)
         }
     }
 
@@ -278,7 +351,10 @@ struct WebViewContainer: UIViewRepresentable {
         webView.backgroundColor = adaptiveBg
         webView.scrollView.backgroundColor = adaptiveBg
         webView.underPageBackgroundColor = adaptiveBg
-        webView.allowsBackForwardNavigationGestures = true
+        // Disable browser back/forward edge swipe: Antigravity is a single-page app
+        // with HTML Cache-Control: no-store, so WKBackForwardList swipes flash stale
+        // snapshots and tear down live WebSocket/React state.
+        webView.allowsBackForwardNavigationGestures = false
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
 
@@ -390,6 +466,11 @@ struct WebViewContainer: UIViewRepresentable {
             Task { @MainActor in
                 viewModel.onPageLoadFailed(url: url)
             }
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // Automatically recover if iOS reclaims the background WebContent process.
+            webView.reload()
         }
 
         func webView(

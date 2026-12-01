@@ -93,14 +93,14 @@ final class AppViewModel: ObservableObject {
         let token = comps.queryItems?.first(where: { $0.name == "t" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if comps.path == "/__agy/login", !token.isEmpty, let fullURL = comps.url {
             pendingAutoEnrollToken = token
-            bridge.load(url: fullURL)
+            bridge.load(url: fullURL, replaceHistory: true)
             showToast("扫码成功，正在自动登录…")
             return nil
         }
 
         pendingAutoEnrollToken = nil
         if let url = URL(string: origin + "/") {
-            bridge.load(url: url)
+            bridge.load(url: url, replaceHistory: true)
         }
         showToast("已自动配置服务器地址")
         return nil
@@ -110,10 +110,14 @@ final class AppViewModel: ObservableObject {
         PushCoordinator.shared.clearBadge()
         PushCoordinator.shared.refreshAuthorizationStatus()
         guard config.hasAnyRoute else { return }
-        // Avoid spamming probes on quick control-center flicks (< 3s)
-        if activeOrigin != nil && Date().timeIntervalSince(lastRouteCheckAt) < 3.0 {
+
+        // If a push notification was just tapped while already connected, jump in-place immediately
+        // without waiting for network probing or triggering a full page reload.
+        if activeOrigin != nil && !isOffline {
             openPendingDeepLinkIfPossible()
-            return
+            if Date().timeIntervalSince(lastRouteCheckAt) < 12.0 {
+                return
+            }
         }
         Task {
             await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
@@ -204,7 +208,7 @@ final class AppViewModel: ObservableObject {
                 path = await bridge.currentPath()
             }
             if let url = URL(string: norm + path) {
-                bridge.load(url: url)
+                bridge.load(url: url, replaceHistory: true)
             }
         }
 
@@ -256,9 +260,10 @@ final class AppViewModel: ObservableObject {
 
     func openPendingDeepLinkIfPossible() {
         guard let origin = activeOrigin,
-              let path = PushCoordinator.shared.consumeDeepLinkPath(),
-              let url = URL(string: origin + path) else { return }
-        bridge.load(url: url)
+              let path = PushCoordinator.shared.consumeDeepLinkPath() else { return }
+        Task {
+            await bridge.navigateInPlace(path: path, fallbackOrigin: origin)
+        }
     }
 
     private func syncDiscoveredLANRoutes() async {

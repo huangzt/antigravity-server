@@ -28,7 +28,7 @@
       if (window.location.pathname === target) return;
       try {
         if (window.__agyRouter && typeof window.__agyRouter.navigate === "function") {
-          window.__agyRouter.navigate({ to: target });
+          window.__agyRouter.navigate({ to: target, replace: true });
           return;
         }
       } catch (e) {}

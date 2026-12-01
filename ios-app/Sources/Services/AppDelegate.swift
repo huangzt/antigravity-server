@@ -59,6 +59,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // Generous persistent memory + disk HTTP cache so JS/CSS/fonts reuse
+        // ETag / Cache-Control cleanly across cold launches with minimal flash.
+        URLCache.shared = URLCache(
+            memoryCapacity: 64 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024,
+            diskPath: "agy_webview_cache"
+        )
         UNUserNotificationCenter.current().delegate = self
         Task { @MainActor in
             PushCoordinator.shared.refreshAuthorizationStatus()
