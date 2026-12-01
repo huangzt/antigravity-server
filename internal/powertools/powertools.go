@@ -1006,7 +1006,7 @@ func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
 	resp.CurrentEmail = curEmail
 	resp.CurrentName = curName
 	resp.CurrentPlan = curPlan
-	resp.LiveGroups = liveGroups
+	resp.LiveGroups = sortQuotaGroups(liveGroups)
 
 	// Overlay real-time quota onto the active account in the list.
 	matchedActive := false
@@ -1027,6 +1027,7 @@ func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
 				accounts[i].TierName = curPlan
 			}
 		}
+		accounts[i].Groups = sortQuotaGroups(accounts[i].Groups)
 	}
 	if !matchedActive && curEmail != "" && len(liveGroups) > 0 {
 		accounts = append([]AccountView{{
@@ -1036,11 +1037,68 @@ func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
 			TierName:      curPlan,
 			Active:        true,
 			HasCredential: true,
-			Groups:        liveGroups,
+			Groups:        sortQuotaGroups(liveGroups),
 		}}, accounts...)
 	}
+	sort.SliceStable(accounts, func(i, j int) bool {
+		if accounts[i].Active != accounts[j].Active {
+			return accounts[i].Active
+		}
+		return strings.ToLower(accounts[i].Email) < strings.ToLower(accounts[j].Email)
+	})
 	resp.Accounts = accounts
 	return resp
+}
+
+func quotaGroupRank(g QuotaGroup) int {
+	combined := strings.ToLower(g.DisplayName)
+	for _, b := range g.Buckets {
+		combined += " " + strings.ToLower(b.BucketID)
+	}
+	switch {
+	case strings.Contains(combined, "gemini"):
+		return 0
+	case strings.Contains(combined, "claude") || strings.Contains(combined, "gpt") || strings.Contains(combined, "3p"):
+		return 1
+	case strings.Contains(combined, "argon"):
+		return 2
+	default:
+		return 3
+	}
+}
+
+func sortQuotaGroups(in []QuotaGroup) []QuotaGroup {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]QuotaGroup, len(in))
+	for i, g := range in {
+		bs := append([]QuotaBucket(nil), g.Buckets...)
+		sort.SliceStable(bs, func(a, b int) bool {
+			wa := 1
+			if bs[a].Window == "5h" {
+				wa = 0
+			}
+			wb := 1
+			if bs[b].Window == "5h" {
+				wb = 0
+			}
+			if wa != wb {
+				return wa < wb
+			}
+			return bs[a].BucketID < bs[b].BucketID
+		})
+		g.Buckets = bs
+		out[i] = g
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ri, rj := quotaGroupRank(out[i]), quotaGroupRank(out[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return strings.ToLower(out[i].DisplayName) < strings.ToLower(out[j].DisplayName)
+	})
+	return out
 }
 
 func fetchLiveQuota(ctx context.Context, inst *lsproc.Instance) []QuotaGroup {

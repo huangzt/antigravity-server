@@ -2199,9 +2199,19 @@
       return html;
     }
 
+    function groupSortRank(g) {
+      var s = String((g && g.displayName) || "").toLowerCase();
+      var bs = (g && g.buckets) || [];
+      for (var k = 0; k < bs.length; k++) s += " " + String((bs[k] && bs[k].bucketId) || "").toLowerCase();
+      if (s.indexOf("gemini") !== -1) return 0;
+      if (/claude|gpt|\b3p\b/.test(s)) return 1;
+      if (s.indexOf("argon") !== -1) return 2;
+      return 3;
+    }
+
     var sorted = accts.slice().sort(function (a, b) {
       if (a.active !== b.active) return a.active ? -1 : 1;
-      return 0;
+      return String(a.email || "").toLowerCase().localeCompare(String(b.email || "").toLowerCase());
     });
 
     for (var i = 0; i < sorted.length; i++) {
@@ -2238,7 +2248,11 @@
         html += '<div class="agy-pt-callout" style="margin-top:0;margin-bottom:10px">' + esc(t("switchWarn")) + "</div>";
       }
 
-      var groups = a.groups || [];
+      var groups = (a.groups || []).slice().sort(function (x, y) {
+        var rx = groupSortRank(x), ry = groupSortRank(y);
+        if (rx !== ry) return rx - ry;
+        return String(x.displayName || "").toLowerCase().localeCompare(String(y.displayName || "").toLowerCase());
+      });
       if (!groups.length) {
         html += '<div class="agy-pt-sub">' + esc(t("noQuotaCache")) + "</div>";
       } else {
