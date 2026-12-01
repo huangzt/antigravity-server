@@ -17,6 +17,8 @@ final class WebViewControllerBridge {
     weak var webView: WKWebView?
     private var pendingURL: URL?
 
+    var currentWebView: WKWebView? { webView }
+
     func attach(_ webView: WKWebView) {
         self.webView = webView
         if let pendingURL {

@@ -23,12 +23,13 @@ import (
 // Sender broadcasts notifications to subscribed devices and prunes expired
 // subscriptions (HTTP 404/410).
 type Sender struct {
-	vapid   *VAPIDKeys
-	store   *Store
-	apns    *APNSSender
-	subject string
-	client  *http.Client
-	sendFn  func(ctx context.Context, client *http.Client, vapid *VAPIDKeys, sub Subscription, note Notification) error
+	vapid        *VAPIDKeys
+	store        *Store
+	apns         *APNSSender
+	liveActivity *LiveActivityDispatcher
+	subject      string
+	client       *http.Client
+	sendFn       func(ctx context.Context, client *http.Client, vapid *VAPIDKeys, sub Subscription, note Notification) error
 }
 
 // NewSender creates a push sender backed by vapid and store.
@@ -73,8 +74,20 @@ func (s *Sender) APNS() *APNSSender {
 	return s.apns
 }
 
+// WithLiveActivity attaches an APNs Live Activity dispatcher for Dynamic Island
+// and Lock Screen live status cards.
+func (s *Sender) WithLiveActivity(la *LiveActivityDispatcher) *Sender {
+	s.liveActivity = la
+	return s
+}
+
+// LiveActivity returns the configured Live Activity dispatcher, if any.
+func (s *Sender) LiveActivity() *LiveActivityDispatcher {
+	return s.liveActivity
+}
+
 // SubscriberCount returns the total number of active push targets (Web Push +
-// native iOS APNs when configured).
+// native iOS APNs + Live Activity when configured).
 func (s *Sender) SubscriberCount() int {
 	n := 0
 	if s.store != nil {
@@ -82,6 +95,9 @@ func (s *Sender) SubscriberCount() int {
 	}
 	if s.apns != nil && s.apns.Configured() && s.apns.Store() != nil {
 		n += s.apns.Store().Count()
+	}
+	if s.liveActivity != nil && s.liveActivity.Active() {
+		n += s.liveActivity.Store().ActiveTargetCount()
 	}
 	return n
 }
@@ -160,6 +176,11 @@ const maxStreamFrameBytes = 32 << 20
 //   - Subagent/CLI/internal/USER_CANCELED completions are suppressed.
 //   - Active waitingSteps (terminal command, URL, question, permission) emit
 //     deduplicated action notifications deep-linked to /c/<cascadeId>.
+type cachedCascadeMeta struct {
+	title     string
+	stepCount int
+}
+
 type Watcher struct {
 	instance     *lsproc.Instance
 	sender       *Sender
@@ -168,6 +189,8 @@ type Watcher struct {
 
 	seeded          bool
 	active          map[string]bool
+	meta            map[string]cachedCascadeMeta
+	subagentWaiting map[string]string // parent cascadeID -> active waiting action from child subagent
 	notifiedWaiting map[string]time.Time
 }
 
@@ -186,6 +209,8 @@ func NewWatcher(instance *lsproc.Instance, sender *Sender, pollInterval time.Dur
 			},
 		},
 		active:          make(map[string]bool),
+		meta:            make(map[string]cachedCascadeMeta),
+		subagentWaiting: make(map[string]string),
 		notifiedWaiting: make(map[string]time.Time),
 	}
 }
@@ -249,6 +274,8 @@ func (w *Watcher) Run(ctx context.Context) {
 func (w *Watcher) resetState() {
 	w.seeded = false
 	clear(w.active)
+	clear(w.meta)
+	clear(w.subagentWaiting)
 }
 
 type summaryStreamFrame struct {
@@ -267,7 +294,13 @@ type trajectorySummary struct {
 	HasActiveChildren               bool          `json:"hasActiveChildren"`
 	LatestExecutorTerminationReason string        `json:"latestExecutorTerminationReason"`
 	WaitingSteps                    []waitingStep `json:"waitingSteps"`
-	Annotations                     struct {
+	LatestTaskBoundaryStep          *struct {
+		TaskBoundary *struct {
+			TaskName   string `json:"taskName"`
+			TaskStatus string `json:"taskStatus"`
+		} `json:"taskBoundary"`
+	} `json:"latestTaskBoundaryStep"`
+	Annotations struct {
 		Title string `json:"title"`
 	} `json:"annotations"`
 	TrajectoryMetadata struct {
@@ -428,14 +461,31 @@ func (w *Watcher) processFrame(ctx context.Context, frame *summaryStreamFrame) {
 	}
 	now := time.Now()
 
-	// Initial snapshot frame: seed active & existing waiting steps without firing notifications.
+	// Initial snapshot frame: seed active & existing waiting steps without firing
+	// alert notifications, while reconciling any stale Live Activity cards left
+	// over from before a server restart or stream reconnect.
 	if !w.seeded {
 		for id, s := range frame.Updates {
 			if !isNotifiableSource(s.Source) || isHiddenConversation(s) {
 				continue
 			}
-			if !isSubagentOrInternal(id, s) && s.NotFullyIdle {
-				w.active[id] = true
+			if !isSubagentOrInternal(id, s) {
+				convTitle := compactTitle(s.Annotations.Title)
+				if convTitle == "" {
+					convTitle = compactTitle(s.Summary)
+				}
+				w.meta[id] = cachedCascadeMeta{title: convTitle, stepCount: s.StepCount}
+				if s.NotFullyIdle {
+					w.active[id] = true
+					hasPending := summaryMayHaveWaiting(s) && len(s.WaitingSteps) > 0
+					laStatus := "RUNNING"
+					laAction := formatLiveActivityAction(s)
+					if hasPending {
+						laStatus = "WAITING_APPROVAL"
+						laAction = formatWaitingLiveActivityAction(s.WaitingSteps[0].Step)
+					}
+					w.syncLiveActivityAsync(ctx, id, convTitle, laStatus, s.StepCount, laAction, hasPending)
+				}
 			}
 			trajID := s.TrajectoryID
 			if trajID == "" {
@@ -443,6 +493,14 @@ func (w *Watcher) processFrame(ctx context.Context, frame *summaryStreamFrame) {
 			}
 			for _, ws := range s.WaitingSteps {
 				w.notifiedWaiting[fmt.Sprintf("%s-%d", trajID, ws.StepIndex)] = now
+			}
+		}
+		if la := w.sender.LiveActivity(); la != nil && la.Active() && la.Store() != nil {
+			for _, trackedID := range la.Store().ListTrackedCascades() {
+				if !w.active[trackedID] {
+					m := w.meta[trackedID]
+					w.endLiveActivityImmediateAsync(ctx, trackedID, m.title, "COMPLETED", m.stepCount)
+				}
 			}
 		}
 		w.seeded = true
@@ -457,7 +515,13 @@ func (w *Watcher) processFrame(ctx context.Context, frame *summaryStreamFrame) {
 	}
 
 	for _, id := range frame.Deletes {
+		wasActive := w.active[id]
+		m := w.meta[id]
 		delete(w.active, id)
+		delete(w.meta, id)
+		if wasActive {
+			w.endLiveActivityImmediateAsync(ctx, id, m.title, "COMPLETED", m.stepCount)
+		}
 	}
 
 	for id, s := range frame.Updates {
@@ -468,40 +532,58 @@ func (w *Watcher) processFrame(ctx context.Context, frame *summaryStreamFrame) {
 		hidden := isHiddenConversation(s)
 		subagent := isSubagentOrInternal(id, s)
 
-		// 1. Completion transition (official Dab/n):
+		// 1. Completion transition (official Dab/n) & Live Activity status sync:
 		// Strictly top-level, visible user conversations only; uses notFullyIdle
 		// so subagent activity never triggers spurious completions.
 		if !hidden && !subagent {
+			convTitle := compactTitle(s.Annotations.Title)
+			if convTitle == "" {
+				convTitle = compactTitle(s.Summary)
+			}
+			w.meta[id] = cachedCascadeMeta{title: convTitle, stepCount: s.StepCount}
+
 			if s.NotFullyIdle {
 				w.active[id] = true
+				hasPending := summaryMayHaveWaiting(s) && len(s.WaitingSteps) > 0
+				laStatus := "RUNNING"
+				laAction := formatLiveActivityAction(s)
+				if hasPending {
+					laStatus = "WAITING_APPROVAL"
+					laAction = formatWaitingLiveActivityAction(s.WaitingSteps[0].Step)
+				} else if subAction, ok := w.subagentWaiting[id]; ok && s.HasActiveChildren {
+					// Preserve child subagent's pending approval state on the parent card until resolved.
+					hasPending = true
+					laStatus = "WAITING_APPROVAL"
+					laAction = subAction
+				} else {
+					delete(w.subagentWaiting, id)
+				}
+				w.syncLiveActivityAsync(ctx, id, convTitle, laStatus, s.StepCount, laAction, hasPending)
 			} else if w.active[id] {
 				delete(w.active, id)
-				if !isUserCanceled(s.LatestExecutorTerminationReason) {
-					title := compactTitle(s.Annotations.Title)
-					if title == "" {
-						title = compactTitle(s.Summary)
-					}
-					body := "Agent finished"
-					if title != "" {
-						body = "Agent finished: " + title
-					}
-					if s.Status == "CASCADE_RUN_STATUS_FAILED" || s.Status == "CASCADE_RUN_STATUS_ERROR" {
-						body = "Agent failed"
-						if title != "" {
-							body = "Agent failed: " + title
-						}
-					}
-					w.notifyAsync(ctx, Notification{
-						Title:     "Antigravity",
-						Body:      body,
-						URL:       conversationURL(id),
-						CascadeID: id,
-						Tag:       fmt.Sprintf("agent-finished-%s-%d", id, s.StepCount),
-					})
+				delete(w.subagentWaiting, id)
+				finalStatus := "COMPLETED"
+				canceled := isUserCanceled(s.LatestExecutorTerminationReason)
+				if canceled {
+					finalStatus = "CANCELLED"
+				} else if s.Status == "CASCADE_RUN_STATUS_FAILED" || s.Status == "CASCADE_RUN_STATUS_ERROR" {
+					finalStatus = "FAILED"
 				}
+				w.finishConversationAsync(ctx, id, convTitle, finalStatus, s.StepCount, canceled)
 			}
 		} else {
 			delete(w.active, id)
+		}
+
+		// Clear tracked subagent approval on parent once this subagent no longer has waiting steps.
+		if subagent && (!summaryMayHaveWaiting(s) || len(s.WaitingSteps) == 0) {
+			parentID := strings.TrimSpace(s.TrajectoryMetadata.RootConversationID)
+			if parentID == "" {
+				parentID = strings.TrimSpace(s.TrajectoryMetadata.ParentConversationID)
+			}
+			if parentID != "" {
+				delete(w.subagentWaiting, parentID)
+			}
 		}
 
 		// 2. Waiting / permission prompts (official Cab/m):
@@ -533,56 +615,58 @@ func (w *Watcher) processFrame(ctx context.Context, frame *summaryStreamFrame) {
 					targetID = parentID
 				}
 			}
+			if subagent && targetID != id {
+				// Preserve parent conversation's title & step count instead of overwriting with subagent metadata.
+				pm := w.meta[targetID]
+				parentTitle := pm.title
+				parentSteps := pm.stepCount
+				if parentSteps < 1 {
+					parentSteps = s.StepCount
+				}
+				waitAction := formatWaitingLiveActivityAction(ws.Step)
+				w.subagentWaiting[targetID] = waitAction
+				w.syncLiveActivityAsync(ctx, targetID, parentTitle, "WAITING_APPROVAL", parentSteps, waitAction, true)
+			}
 			title, body := formatWaitingNotification(ws.Step)
 			w.notifyAsync(ctx, Notification{
-				Title:     title,
-				Body:      body,
-				URL:       conversationURL(targetID),
-				CascadeID: targetID,
-				Tag:       fmt.Sprintf("%d%s", ws.StepIndex, targetID),
+				Title:             title,
+				Body:              body,
+				URL:               conversationURL(targetID),
+				CascadeID:         targetID,
+				Tag:               fmt.Sprintf("%d%s", ws.StepIndex, targetID),
+				InterruptionLevel: "time-sensitive",
 			})
 		}
 	}
 }
 
-// formatWaitingNotification mirrors Antigravity's official Gab() notification
-// wording for each interactive waiting step type.
+// formatWaitingNotification builds concise Chinese push alerts for interactive waiting steps.
 func formatWaitingNotification(st trajectoryStep) (title, body string) {
 	if st.RunCommand != nil && strings.TrimSpace(st.RunCommand.CommandLine) != "" {
-		return "Requesting your permission in Terminal:", "Command: " + compactLine(st.RunCommand.CommandLine, 140)
+		return "⚠️ 需要确认终端命令", sanitizePushText(compactLine(st.RunCommand.CommandLine, 120))
 	}
 	if st.RequestedInteraction != nil && st.RequestedInteraction.RunCommand != nil && strings.TrimSpace(st.RequestedInteraction.RunCommand.CommandLine) != "" {
-		return "Requesting your permission in Terminal:", "Command: " + compactLine(st.RequestedInteraction.RunCommand.CommandLine, 140)
+		return "⚠️ 需要确认终端命令", sanitizePushText(compactLine(st.RequestedInteraction.RunCommand.CommandLine, 120))
 	}
 	if st.OpenBrowserURL != nil && strings.TrimSpace(st.OpenBrowserURL.URL) != "" {
-		return "Requesting your permission to open URL:", "URL: " + compactLine(st.OpenBrowserURL.URL, 140)
+		return "⚠️ 需要确认打开网址", sanitizePushText(compactLine(st.OpenBrowserURL.URL, 120))
 	}
 	if st.AskQuestion != nil {
-		n := len(st.AskQuestion.Questions)
-		if n > 1 {
-			title = "The agent has questions for you:"
-		} else {
-			title = "The agent has a question for you:"
+		if len(st.AskQuestion.Questions) > 0 && strings.TrimSpace(st.AskQuestion.Questions[0].Question) != "" {
+			return "💬 Agent 有问题等你回答", sanitizePushText(compactLine(st.AskQuestion.Questions[0].Question, 120))
 		}
-		if n > 0 && strings.TrimSpace(st.AskQuestion.Questions[0].Question) != "" {
-			body = compactLine(st.AskQuestion.Questions[0].Question, 140)
-		} else if n > 1 {
-			body = "Click to respond to the questions."
-		} else {
-			body = "Click to respond to the question."
-		}
-		return title, body
+		return "💬 Agent 有问题等你回答", "轻点进入对话回复问题"
 	}
 	if st.RequestedInteraction != nil && st.RequestedInteraction.Permission != nil && st.RequestedInteraction.Permission.Resource != nil && strings.TrimSpace(st.RequestedInteraction.Permission.Resource.Target) != "" {
-		return "Requesting your permission:", compactLine(st.RequestedInteraction.Permission.Resource.Target, 140)
+		return "⚠️ 需要确认权限", sanitizePushText(compactLine(st.RequestedInteraction.Permission.Resource.Target, 120))
 	}
 	if strings.Contains(st.Type, "RUN_COMMAND") {
-		return "Requesting your permission in Terminal:", "The agent is waiting for your approval."
+		return "⚠️ 需要确认终端命令", "Agent 正在等待你确认后继续执行"
 	}
 	if strings.Contains(st.Type, "ASK") {
-		return "The agent has a question for you:", "Click to respond to the question."
+		return "💬 Agent 有问题等你回答", "轻点进入对话回复问题"
 	}
-	return "Action requires your attention", "The agent is waiting for your input."
+	return "⚠️ 需要你确认操作", "Agent 正在等待你的反馈"
 }
 
 func isUserCanceled(reason string) bool {
@@ -603,6 +687,151 @@ func (w *Watcher) notifyAsync(ctx context.Context, note Notification) {
 		defer cancel()
 		_, _ = w.sender.Broadcast(sendCtx, note)
 	}()
+}
+
+func (w *Watcher) syncLiveActivityAsync(ctx context.Context, cascadeID, title, status string, stepCount int, latestAction string, hasPending bool) {
+	la := w.sender.LiveActivity()
+	if la == nil || !la.Active() {
+		return
+	}
+	la.EnqueueSync(cascadeID, func(runCtx context.Context) {
+		action := latestAction
+		var runningCount int
+		var taskTitle, taskCmd string
+		var startedAt time.Time
+
+		// Fetch trailing steps from the local language_server so the Lock Screen /
+		// Dynamic Island shows real focus, plan progress, or running commands.
+		if !hasPending && w.instance != nil {
+			detail := w.fetchLiveActivityDetail(runCtx, cascadeID, stepCount)
+			runningCount = detail.RunningTaskCount
+			taskTitle = detail.ActiveTaskTitle
+			taskCmd = detail.ActiveTaskCommand
+			startedAt = detail.StartedAt
+			if detail.LatestAction != "" {
+				action = detail.LatestAction
+			}
+		}
+		la.SyncDetailedState(runCtx, cascadeID, title, status, stepCount, action, hasPending, runningCount, taskTitle, taskCmd, startedAt)
+	})
+}
+
+func (w *Watcher) endLiveActivityImmediateAsync(ctx context.Context, cascadeID, title, finalStatus string, stepCount int) {
+	la := w.sender.LiveActivity()
+	if la == nil || !la.Active() {
+		return
+	}
+	go func() {
+		sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		la.EndSessionImmediate(sendCtx, cascadeID, title, finalStatus, stepCount)
+	}()
+}
+
+// finishConversationAsync fetches the final reply summary (when available),
+// updates the Lock Screen Live Activity to its completed/failed/cancelled state
+// (retained on Lock Screen for 10 min while Dynamic Island collapses immediately),
+// and sends the persistent Chinese completion/error alert notification.
+func (w *Watcher) finishConversationAsync(ctx context.Context, cascadeID, convTitle, finalStatus string, stepCount int, canceled bool) {
+	go func() {
+		sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+
+		var finalSummary string
+		if !canceled && w.instance != nil {
+			detail := w.fetchLiveActivityDetail(sendCtx, cascadeID, stepCount)
+			finalSummary = detail.FinalReplySummary
+		}
+
+		if la := w.sender.LiveActivity(); la != nil && la.Active() {
+			retention := liveActivityEndRetention
+			if canceled {
+				retention = 30 * time.Second
+			}
+			la.EndSessionWithSummary(sendCtx, cascadeID, convTitle, finalStatus, stepCount, finalSummary, retention)
+		}
+
+		if canceled {
+			return
+		}
+
+		noteTitle := "✅ 任务已完成"
+		lvl := "active"
+		if finalStatus == "FAILED" {
+			noteTitle = "❌ 任务执行出错"
+			lvl = "time-sensitive"
+		}
+
+		var body string
+		prefix := ""
+		if convTitle != "" {
+			prefix = "「" + convTitle + "」"
+		}
+		if finalStatus == "FAILED" {
+			if finalSummary != "" {
+				body = prefix + finalSummary
+			} else if prefix != "" {
+				body = prefix + "执行遇到错误，轻点查看详情"
+			} else {
+				body = "执行遇到错误，轻点查看详情"
+			}
+		} else {
+			if finalSummary != "" {
+				body = prefix + finalSummary
+			} else if stepCount > 0 {
+				body = fmt.Sprintf("%s已执行完毕（共 %d 步），轻点查看结果", prefix, stepCount)
+			} else {
+				body = prefix + "已执行完毕，轻点查看结果"
+			}
+		}
+
+		plainBody := strings.NewReplacer("`", "", "**", "", "~~", "").Replace(body)
+		_, _ = w.sender.Broadcast(sendCtx, Notification{
+			Title:             noteTitle,
+			Body:              compactLine(sanitizePushText(plainBody), 160),
+			URL:               conversationURL(cascadeID),
+			CascadeID:         cascadeID,
+			Tag:               fmt.Sprintf("agent-finished-%s-%d", cascadeID, stepCount),
+			InterruptionLevel: lvl,
+		})
+	}()
+}
+
+func formatLiveActivityAction(s trajectorySummary) string {
+	if s.LatestTaskBoundaryStep != nil && s.LatestTaskBoundaryStep.TaskBoundary != nil {
+		if st := compactLine(s.LatestTaskBoundaryStep.TaskBoundary.TaskStatus, 90); st != "" {
+			return st
+		}
+		if name := compactLine(s.LatestTaskBoundaryStep.TaskBoundary.TaskName, 90); name != "" {
+			return name
+		}
+	}
+	if s.HasActiveChildren {
+		return "子任务协同分析处理中…"
+	}
+	return "Agent 正在分析并处理任务…"
+}
+
+func formatWaitingLiveActivityAction(st trajectoryStep) string {
+	if st.RunCommand != nil && strings.TrimSpace(st.RunCommand.CommandLine) != "" {
+		return "待确认命令: " + compactLine(st.RunCommand.CommandLine, 80)
+	}
+	if st.RequestedInteraction != nil && st.RequestedInteraction.RunCommand != nil && strings.TrimSpace(st.RequestedInteraction.RunCommand.CommandLine) != "" {
+		return "待确认命令: " + compactLine(st.RequestedInteraction.RunCommand.CommandLine, 80)
+	}
+	if st.OpenBrowserURL != nil && strings.TrimSpace(st.OpenBrowserURL.URL) != "" {
+		return "待确认打开网址: " + compactLine(st.OpenBrowserURL.URL, 72)
+	}
+	if st.AskQuestion != nil {
+		if len(st.AskQuestion.Questions) > 0 && strings.TrimSpace(st.AskQuestion.Questions[0].Question) != "" {
+			return "等待回答: " + compactLine(st.AskQuestion.Questions[0].Question, 80)
+		}
+		return "Agent 有问题需要你回答"
+	}
+	if st.RequestedInteraction != nil && st.RequestedInteraction.Permission != nil && st.RequestedInteraction.Permission.Resource != nil && strings.TrimSpace(st.RequestedInteraction.Permission.Resource.Target) != "" {
+		return "待确认权限: " + compactLine(st.RequestedInteraction.Permission.Resource.Target, 80)
+	}
+	return "需要你确认后继续执行"
 }
 
 func compactTitle(raw string) string {

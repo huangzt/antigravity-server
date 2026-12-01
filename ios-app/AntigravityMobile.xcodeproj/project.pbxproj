@@ -7,18 +7,49 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		02BEC1B5B3D407ED6AB5E6DC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 89BA2410A675497FDF787D40 /* Assets.xcassets */; };
+		087CFA62DE9AFCF3471902D9 /* AntigravityActivityExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 709FD5034D7141C587A2737E /* AntigravityActivityExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0D3F5A04335FCB3C7FC2D5DD /* AgentActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68BC4E40533A65E51FB39B85 /* AgentActivityBundle.swift */; };
+		0D66BA2E1B3D65962F29D238 /* AgentActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B8D748245C2818C62C97DE /* AgentActivityView.swift */; };
 		1F5CD88DD8756EADE8E6C4E4 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78A82B5E24AFC641B8AD26F0 /* AppViewModel.swift */; };
 		2E91E3CAF8D16B4299C3A038 /* QRScannerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7858DBD2208F36BAEAA74FEC /* QRScannerSheet.swift */; };
 		463BF09D19353492F3ACD8E1 /* NativeSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 939A9891A2990EAB2B9F87D5 /* NativeSettingsSheet.swift */; };
+		622BD73C29E76AC5682911CA /* AgentActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACA490F8FA27B2646D6EB6A6 /* AgentActivityAttributes.swift */; };
 		77E30BEB014BA8B6A7D8C7D7 /* WebViewContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7C56A6207DB257C1787927 /* WebViewContainer.swift */; };
 		953AF29BB2E851E02540D3B5 /* AntigravityMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3985C8FA0987EA651F61E3A1 /* AntigravityMobileApp.swift */; };
 		9AE5184E366C45134E7455F7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 209F7DB03828487F0F2AC7ED /* Assets.xcassets */; };
 		A4105938BFA66C8551A790B0 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F51D20EC3A9B35E1584A65 /* AppDelegate.swift */; };
 		AF04E221599F768E49D67DB9 /* ServerConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B82366610CD60B7BEE2B4478 /* ServerConfig.swift */; };
 		D50181CCB1D7F19CDB31851B /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19A8AF9F2FF4E6ED8E418F5 /* OnboardingView.swift */; };
+		E16EFFEEF4C3F2DFED15118A /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88CF0D092CEB6D4B86E8CBAB /* LiveActivityManager.swift */; };
 		E77B293263A2DBDBC1F6B169 /* NetworkRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FD855C1583B1191F1F81A6D /* NetworkRouter.swift */; };
+		F2AA7C3F9CB63985AC90C34C /* AgentActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACA490F8FA27B2646D6EB6A6 /* AgentActivityAttributes.swift */; };
 		FF30151E769C6E028AAE4C1A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D7EAAE66070591E2456E5A /* ContentView.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C27FB841E15B3F82DF36C0FB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1013F108822E9B31B6FDAF86 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 33A7C27CD0432E397B16FD98;
+			remoteInfo = AntigravityActivityExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		39636FD3E01FDD2D6D32B559 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				087CFA62DE9AFCF3471902D9 /* AntigravityActivityExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		209F7DB03828487F0F2AC7ED /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -28,12 +59,19 @@
 		5C448AF880C5261450DD457B /* AntigravityMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AntigravityMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6336D334D9FBAF41CF2535DD /* AntigravityMobile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AntigravityMobile.entitlements; sourceTree = "<group>"; };
 		64D7EAAE66070591E2456E5A /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		68BC4E40533A65E51FB39B85 /* AgentActivityBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivityBundle.swift; sourceTree = "<group>"; };
+		709FD5034D7141C587A2737E /* AntigravityActivityExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AntigravityActivityExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7858DBD2208F36BAEAA74FEC /* QRScannerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerSheet.swift; sourceTree = "<group>"; };
 		78A82B5E24AFC641B8AD26F0 /* AppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModel.swift; sourceTree = "<group>"; };
+		88CF0D092CEB6D4B86E8CBAB /* LiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManager.swift; sourceTree = "<group>"; };
+		89BA2410A675497FDF787D40 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		939A9891A2990EAB2B9F87D5 /* NativeSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsSheet.swift; sourceTree = "<group>"; };
+		ACA490F8FA27B2646D6EB6A6 /* AgentActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivityAttributes.swift; sourceTree = "<group>"; };
+		B0B8D748245C2818C62C97DE /* AgentActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivityView.swift; sourceTree = "<group>"; };
 		B5F51D20EC3A9B35E1584A65 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		B82366610CD60B7BEE2B4478 /* ServerConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConfig.swift; sourceTree = "<group>"; };
 		C78A9D83BA7D62F6038A912E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E996F76B9B8F4E3DB5342E29 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F19A8AF9F2FF4E6ED8E418F5 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -54,9 +92,21 @@
 			isa = PBXGroup;
 			children = (
 				B5F51D20EC3A9B35E1584A65 /* AppDelegate.swift */,
+				88CF0D092CEB6D4B86E8CBAB /* LiveActivityManager.swift */,
 				2FD855C1583B1191F1F81A6D /* NetworkRouter.swift */,
 			);
 			path = Services;
+			sourceTree = "<group>";
+		};
+		62F81933BF58CBEF48D05CEB /* ActivityExtension */ = {
+			isa = PBXGroup;
+			children = (
+				68BC4E40533A65E51FB39B85 /* AgentActivityBundle.swift */,
+				B0B8D748245C2818C62C97DE /* AgentActivityView.swift */,
+				89BA2410A675497FDF787D40 /* Assets.xcassets */,
+				E996F76B9B8F4E3DB5342E29 /* Info.plist */,
+			);
+			path = ActivityExtension;
 			sourceTree = "<group>";
 		};
 		64D9E3706C1AA43C7B0B9A84 /* Models */ = {
@@ -70,6 +120,7 @@
 		6C51D48B33A3C9F81F42B849 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				709FD5034D7141C587A2737E /* AntigravityActivityExtension.appex */,
 				5C448AF880C5261450DD457B /* AntigravityMobile.app */,
 			);
 			name = Products;
@@ -78,6 +129,8 @@
 		88B671785A09B66C54460671 = {
 			isa = PBXGroup;
 			children = (
+				62F81933BF58CBEF48D05CEB /* ActivityExtension */,
+				EDC6EC3C03E682C571454AB9 /* Shared */,
 				DCC0C047BE6CB0FD472D5255 /* Sources */,
 				6C51D48B33A3C9F81F42B849 /* Products */,
 			);
@@ -106,19 +159,47 @@
 			path = ViewModels;
 			sourceTree = "<group>";
 		};
+		EDC6EC3C03E682C571454AB9 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				ACA490F8FA27B2646D6EB6A6 /* AgentActivityAttributes.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		33A7C27CD0432E397B16FD98 /* AntigravityActivityExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A9B72653638C57E8D234ADD2 /* Build configuration list for PBXNativeTarget "AntigravityActivityExtension" */;
+			buildPhases = (
+				EA8EBDB3694847A9C83880CE /* Sources */,
+				A1CC19DC7C5719C35EBAC5F9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AntigravityActivityExtension;
+			packageProductDependencies = (
+			);
+			productName = AntigravityActivityExtension;
+			productReference = 709FD5034D7141C587A2737E /* AntigravityActivityExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		C0FFEAC1B1D32E2ED74C783A /* AntigravityMobile */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8332E58FD0094410D6C7DA9A /* Build configuration list for PBXNativeTarget "AntigravityMobile" */;
 			buildPhases = (
 				1D0332501517DB9FC1E9EC54 /* Sources */,
 				45161D826B5828E6493CC00C /* Resources */,
+				39636FD3E01FDD2D6D32B559 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				2B805C44BE2E745E7F5B7CFD /* PBXTargetDependency */,
 			);
 			name = AntigravityMobile;
 			packageProductDependencies = (
@@ -136,6 +217,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1500;
 				TargetAttributes = {
+					33A7C27CD0432E397B16FD98 = {
+						ProvisioningStyle = Automatic;
+					};
 					C0FFEAC1B1D32E2ED74C783A = {
 						ProvisioningStyle = Automatic;
 					};
@@ -156,6 +240,7 @@
 			projectRoot = "";
 			targets = (
 				C0FFEAC1B1D32E2ED74C783A /* AntigravityMobile */,
+				33A7C27CD0432E397B16FD98 /* AntigravityActivityExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -169,6 +254,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1CC19DC7C5719C35EBAC5F9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				02BEC1B5B3D407ED6AB5E6DC /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -176,10 +269,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				622BD73C29E76AC5682911CA /* AgentActivityAttributes.swift in Sources */,
 				953AF29BB2E851E02540D3B5 /* AntigravityMobileApp.swift in Sources */,
 				A4105938BFA66C8551A790B0 /* AppDelegate.swift in Sources */,
 				1F5CD88DD8756EADE8E6C4E4 /* AppViewModel.swift in Sources */,
 				FF30151E769C6E028AAE4C1A /* ContentView.swift in Sources */,
+				E16EFFEEF4C3F2DFED15118A /* LiveActivityManager.swift in Sources */,
 				463BF09D19353492F3ACD8E1 /* NativeSettingsSheet.swift in Sources */,
 				E77B293263A2DBDBC1F6B169 /* NetworkRouter.swift in Sources */,
 				D50181CCB1D7F19CDB31851B /* OnboardingView.swift in Sources */,
@@ -189,7 +284,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EA8EBDB3694847A9C83880CE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F2AA7C3F9CB63985AC90C34C /* AgentActivityAttributes.swift in Sources */,
+				0D3F5A04335FCB3C7FC2D5DD /* AgentActivityBundle.swift in Sources */,
+				0D66BA2E1B3D65962F29D238 /* AgentActivityView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		2B805C44BE2E745E7F5B7CFD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 33A7C27CD0432E397B16FD98 /* AntigravityActivityExtension */;
+			targetProxy = C27FB841E15B3F82DF36C0FB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		1E7CEAE29013F4524739C0D1 /* Release */ = {
@@ -217,6 +330,29 @@
 			};
 			name = Release;
 		};
+		66EF8A93B5BB8B463177F741 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ActivityExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.antigravity.mobile.ActivityExtension;
+				PRODUCT_NAME = AntigravityActivityExtension;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		6FF70FFBF76D29D4295C7BC2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -238,6 +374,29 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.antigravity.mobile;
 				PRODUCT_NAME = Antigravity;
 				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A64703833993C8CCF8EB8B68 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ActivityExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.antigravity.mobile.ActivityExtension;
+				PRODUCT_NAME = AntigravityActivityExtension;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -384,6 +543,15 @@
 			buildConfigurations = (
 				6FF70FFBF76D29D4295C7BC2 /* Debug */,
 				1E7CEAE29013F4524739C0D1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A9B72653638C57E8D234ADD2 /* Build configuration list for PBXNativeTarget "AntigravityActivityExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A64703833993C8CCF8EB8B68 /* Debug */,
+				66EF8A93B5BB8B463177F741 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

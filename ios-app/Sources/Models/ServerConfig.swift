@@ -31,6 +31,7 @@ struct ServerConfig: Codable, Equatable {
     var lanURLs: [String] = []
     var preferLAN: Bool = true
     var pushEnabled: Bool = true
+    var liveActivityEnabled: Bool = true
     var lastActiveOrigin: String?
 
     init(
@@ -38,12 +39,14 @@ struct ServerConfig: Codable, Equatable {
         lanURLs: [String] = [],
         preferLAN: Bool = true,
         pushEnabled: Bool = true,
+        liveActivityEnabled: Bool = true,
         lastActiveOrigin: String? = nil
     ) {
         self.publicURL = publicURL
         self.lanURLs = lanURLs
         self.preferLAN = preferLAN
         self.pushEnabled = pushEnabled
+        self.liveActivityEnabled = liveActivityEnabled
         self.lastActiveOrigin = lastActiveOrigin
     }
 
@@ -53,6 +56,7 @@ struct ServerConfig: Codable, Equatable {
         lanURLs = try c.decodeIfPresent([String].self, forKey: .lanURLs) ?? []
         preferLAN = try c.decodeIfPresent(Bool.self, forKey: .preferLAN) ?? true
         pushEnabled = try c.decodeIfPresent(Bool.self, forKey: .pushEnabled) ?? true
+        liveActivityEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveActivityEnabled) ?? true
         lastActiveOrigin = try c.decodeIfPresent(String.self, forKey: .lastActiveOrigin)
     }
 

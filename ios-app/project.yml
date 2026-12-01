@@ -18,6 +18,10 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources
+      - path: Shared
+    dependencies:
+      - target: AntigravityActivityExtension
+        embed: true
     entitlements:
       path: Sources/AntigravityMobile.entitlements
       properties:
@@ -33,6 +37,25 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES
+
+  AntigravityActivityExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: ActivityExtension
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: AntigravityActivityExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.antigravity.mobile.ActivityExtension
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: ActivityExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
         ENABLE_PREVIEWS: YES
 schemes:
   AntigravityMobile:

@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             PushCoordinator.shared.refreshAuthorizationStatus()
             PushCoordinator.shared.requestPermissionAndRegister()
             PushCoordinator.shared.clearBadge()
+            LiveActivityManager.shared.startObserving()
         }
         return true
     }

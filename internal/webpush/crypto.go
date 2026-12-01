@@ -263,13 +263,14 @@ func decodeB64(s string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(s)
 }
 
-// Notification is the JSON message delivered to the Service Worker.
+// Notification is the JSON message delivered to the Service Worker and APNs.
 type Notification struct {
-	Title     string `json:"title"`
-	Body      string `json:"body"`
-	URL       string `json:"url,omitempty"`
-	CascadeID string `json:"cascadeId,omitempty"`
-	Tag       string `json:"tag,omitempty"`
+	Title             string `json:"title"`
+	Body              string `json:"body"`
+	URL               string `json:"url,omitempty"`
+	CascadeID         string `json:"cascadeId,omitempty"`
+	Tag               string `json:"tag,omitempty"`
+	InterruptionLevel string `json:"interruptionLevel,omitempty"` // "active" | "time-sensitive"
 }
 
 // ErrSubscriptionGone indicates the push service permanently rejected the

@@ -573,6 +573,11 @@ func (r *runner) start(runCtx context.Context) error {
 			warn("could not initialize native APNs push: %v", aerr)
 		} else if apnsSender != nil {
 			pushSender.WithAPNS(apnsSender)
+			if laStore, lerr := webpush.NewLiveActivityStore(r.cfg.Path("apns-live-activities.json")); lerr != nil {
+				warn("could not initialize APNs Live Activity store: %v", lerr)
+			} else {
+				pushSender.WithLiveActivity(webpush.NewLiveActivityDispatcher(apnsSender, laStore))
+			}
 		}
 		webpush.NewHandler(vapid, pushStore, pushSender).WithSameOrigin(trusted, r.cfg.PublicURL).Register(publicMux)
 		pushWatcher := webpush.NewWatcher(instance, pushSender, 3*time.Second)

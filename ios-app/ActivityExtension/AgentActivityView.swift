@@ -1,0 +1,643 @@
+import ActivityKit
+import Foundation
+import SwiftUI
+import WidgetKit
+
+struct AgentActivityWidget: Widget {
+    private func deepLinkURL(for attributes: AgentActivityAttributes) -> URL? {
+        let cid = attributes.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cid.isEmpty, !cid.hasPrefix("la-test-") else {
+            return URL(string: "antigravity://home")
+        }
+        return URL(string: "antigravity://c/\(cid)")
+    }
+
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: AgentActivityAttributes.self) { context in
+            AgentLockScreenView(context: context)
+                .widgetURL(deepLinkURL(for: context.attributes))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    HStack(spacing: 8) {
+                        islandLeadingIcon(context: context, size: 22)
+                        Text(resolvedTitle(context: context))
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 4)
+                }
+
+                DynamicIslandExpandedRegion(.trailing) {
+                    expandedTrailingBadge(context: context)
+                }
+
+                DynamicIslandExpandedRegion(.bottom) {
+                    AgentExpandedBottomView(context: context)
+                }
+            } compactLeading: {
+                islandLeadingIcon(context: context, size: 18)
+            } compactTrailing: {
+                compactTrailingView(context: context)
+            } minimal: {
+                islandLeadingIcon(context: context, size: 17)
+            }
+            .widgetURL(deepLinkURL(for: context.attributes))
+        }
+    }
+
+    @ViewBuilder
+    private func islandLeadingIcon(context: ActivityViewContext<AgentActivityAttributes>, size: CGFloat) -> some View {
+        if context.state.hasPendingAction {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundColor(.orange)
+        } else if context.state.status == "COMPLETED" {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundColor(.green)
+        } else if context.state.status == "FAILED" {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundColor(.red)
+        } else if context.state.status == "CANCELLED" {
+            Image(systemName: "stop.circle.fill")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundColor(.secondary)
+        } else {
+            Image("AppLogo")
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        }
+    }
+
+    @ViewBuilder
+    private func compactTrailingView(context: ActivityViewContext<AgentActivityAttributes>) -> some View {
+        if context.state.hasPendingAction {
+            Text("待确认")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundColor(.orange)
+        } else if context.state.status == "COMPLETED" {
+            Text("已完成")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundColor(.green)
+        } else if context.state.status == "FAILED" {
+            Text("出错")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundColor(.red)
+        } else if context.state.status == "CANCELLED" {
+            Text("已停止")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(.secondary)
+        } else if context.state.runningTaskCount > 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "terminal.fill")
+                    .font(.system(size: 10))
+                Text("\(String(context.state.runningTaskCount)) 任务")
+                    .font(.system(size: 12, weight: .bold))
+            }
+            .foregroundColor(Color(red: 0.35, green: 0.88, blue: 1.0))
+        } else {
+            Text("第 \(String(context.state.stepCount)) 步")
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .foregroundColor(.white)
+        }
+    }
+
+    @ViewBuilder
+    private func expandedTrailingBadge(context: ActivityViewContext<AgentActivityAttributes>) -> some View {
+        if context.state.hasPendingAction {
+            Text("待审批")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.orange)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.orange.opacity(0.22))
+                .clipShape(Capsule())
+        } else if context.state.status == "COMPLETED" {
+            Text("已完成")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.green)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.green.opacity(0.22))
+                .clipShape(Capsule())
+        } else if context.state.status == "FAILED" {
+            Text("执行出错")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.red)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.red.opacity(0.22))
+                .clipShape(Capsule())
+        } else if context.state.status == "CANCELLED" {
+            Text("已停止")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.14))
+                .clipShape(Capsule())
+        } else if context.state.runningTaskCount > 0 {
+            Text("\(String(context.state.runningTaskCount)) 任务运行中")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(Color(red: 0.35, green: 0.88, blue: 1.0))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.cyan.opacity(0.22))
+                .clipShape(Capsule())
+        } else {
+            Text("执行中")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(Color(red: 0.62, green: 0.78, blue: 1.0))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.indigo.opacity(0.32))
+                .clipShape(Capsule())
+        }
+    }
+}
+
+private struct AgentExpandedBottomView: View {
+    let context: ActivityViewContext<AgentActivityAttributes>
+
+    private var isTerminal: Bool {
+        let st = context.state.status
+        return st == "COMPLETED" || st == "FAILED" || st == "CANCELLED"
+    }
+
+    private var hasRunningTaskChip: Bool {
+        !isTerminal && !context.state.hasPendingAction &&
+            (context.state.runningTaskCount > 0 || !(context.state.activeTaskCommand ?? "").isEmpty)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("当前第 \(String(context.state.stepCount)) 步")
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(Color(red: 0.48, green: 0.78, blue: 1.0))
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                timestampLabel(state: context.state, color: .secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+
+            // In expanded Dynamic Island, show running command chip OR latestAction exclusively
+            // so the compact vertical budget never clips on smaller Pro screens.
+            if hasRunningTaskChip {
+                HStack(spacing: 6) {
+                    Image(systemName: "terminal.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.cyan)
+                    if let cmd = context.state.activeTaskCommand, !cmd.isEmpty {
+                        Text(redactSensitiveAction(cmd))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(.cyan.opacity(0.95))
+                            .lineLimit(1)
+                    } else {
+                        Text(context.state.activeTaskTitle ?? "后台任务运行中")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if context.state.runningTaskCount > 1 {
+                        Text("+\(String(context.state.runningTaskCount - 1))")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else {
+                HStack(alignment: .top, spacing: 6) {
+                    let safeAction = redactSensitiveAction(context.state.latestAction)
+                    let iconInfo = dynamicActionIcon(for: safeAction, hasPendingAction: context.state.hasPendingAction, status: context.state.status)
+                    Image(systemName: iconInfo.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(iconInfo.color)
+                        .padding(.top, 1.5)
+
+                    Text(renderMarkdownText(safeAction, defaultColor: Color.white.opacity(0.92), isDark: true))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(2)
+                        .lineSpacing(2)
+                }
+                .padding(.vertical, 1)
+            }
+
+            if context.state.hasPendingAction {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("轻点进入 App 查看并确认")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundColor(.orange)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .background(Color.orange.opacity(0.18))
+                .clipShape(Capsule())
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+}
+
+private struct AgentLockScreenView: View {
+    let context: ActivityViewContext<AgentActivityAttributes>
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+
+    private var isDark: Bool {
+        colorScheme == .dark
+    }
+
+    private var isTerminal: Bool {
+        let st = context.state.status
+        return st == "COMPLETED" || st == "FAILED" || st == "CANCELLED"
+    }
+
+    private var hasRunningTaskChip: Bool {
+        !isTerminal && !context.state.hasPendingAction &&
+            (context.state.runningTaskCount > 0 || !(context.state.activeTaskCommand ?? "").isEmpty)
+    }
+
+    private var titleColor: Color {
+        isDark
+            ? Color(red: 0.98, green: 0.98, blue: 1.0)
+            : Color(red: 0.08, green: 0.09, blue: 0.12)
+    }
+
+    private var actionTextColor: Color {
+        isDark
+            ? Color(red: 0.91, green: 0.93, blue: 0.96)
+            : Color(red: 0.22, green: 0.24, blue: 0.28)
+    }
+
+    private var accentColor: Color {
+        isDark
+            ? Color(red: 0.54, green: 0.74, blue: 1.0)
+            : Color(red: 0.14, green: 0.35, blue: 0.88)
+    }
+
+    private var secondaryTextColor: Color {
+        isDark
+            ? Color(red: 0.68, green: 0.72, blue: 0.78)
+            : Color(red: 0.42, green: 0.45, blue: 0.50)
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            brandAvatar
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(resolvedTitle(context: context))
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundColor(titleColor)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    statusBadge
+                }
+
+                if hasRunningTaskChip {
+                    runningTaskChip
+                }
+
+                HStack(alignment: .top, spacing: 5.5) {
+                    let safeAction = redactSensitiveAction(context.state.latestAction)
+                    let iconInfo = dynamicActionIcon(for: safeAction, hasPendingAction: context.state.hasPendingAction, status: context.state.status)
+                    Image(systemName: iconInfo.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(iconInfo.color)
+                        .padding(.top, 2)
+
+                    Text(renderMarkdownText(safeAction, defaultColor: actionTextColor, isDark: isDark))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(hasRunningTaskChip ? 1 : 2)
+                        .lineSpacing(1.5)
+                }
+
+                HStack(spacing: 6) {
+                    Text("第 \(String(context.state.stepCount)) 步")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(accentColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    Text("·")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(secondaryTextColor)
+
+                    timestampLabel(state: context.state, color: secondaryTextColor)
+
+                    if context.state.runningTaskCount > 0 && !isTerminal {
+                        Text("·")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(secondaryTextColor)
+                        Text("\(String(context.state.runningTaskCount)) 个任务")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(secondaryTextColor)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if context.state.hasPendingAction {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.forward.app")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("去确认")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(isDark ? Color.orange : Color(red: 0.78, green: 0.42, blue: 0.0))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Color.orange.opacity(isDark ? 0.22 : 0.14))
+                        .clipShape(Capsule())
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        // Translucent frosted glass tint that adapts cleanly to both normal Lock Screen and AOD.
+        .activityBackgroundTint(
+            isDark
+                ? Color(red: 0.11, green: 0.13, blue: 0.18).opacity(isLuminanceReduced ? 0.45 : 0.72)
+                : Color.white.opacity(isLuminanceReduced ? 0.75 : 0.90)
+        )
+        .activitySystemActionForegroundColor(
+            isDark ? Color.white : Color(red: 0.10, green: 0.10, blue: 0.12)
+        )
+    }
+
+    @ViewBuilder
+    private var brandAvatar: some View {
+        Image("AppLogo")
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: 42, height: 42)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.white.opacity(isDark ? (isLuminanceReduced ? 0.08 : 0.16) : 0.08), lineWidth: 0.6)
+            )
+            .frame(width: 44, height: 44)
+    }
+
+    @ViewBuilder
+    private var runningTaskChip: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "terminal.fill")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundColor(isDark ? Color(red: 0.25, green: 0.84, blue: 1.0) : Color(red: 0.0, green: 0.44, blue: 0.75))
+
+            if let cmd = context.state.activeTaskCommand, !cmd.isEmpty {
+                Text(redactSensitiveAction(cmd))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundColor(titleColor)
+                    .lineLimit(1)
+            } else {
+                Text(context.state.activeTaskTitle ?? "后台任务运行中")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(titleColor)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if context.state.runningTaskCount > 1 {
+                Text("+\(String(context.state.runningTaskCount - 1))")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundColor(secondaryTextColor)
+            }
+
+            Text("运行中")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(isDark ? Color(red: 0.25, green: 0.84, blue: 1.0) : Color(red: 0.0, green: 0.44, blue: 0.75))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(isDark ? Color.cyan.opacity(0.18) : Color(red: 0.88, green: 0.95, blue: 1.0))
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(isDark ? Color.white.opacity(0.09) : Color(red: 0.94, green: 0.95, blue: 0.98))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06), lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var statusBadge: some View {
+        if context.state.hasPendingAction {
+            Text("待审批")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(isDark ? Color(red: 1.0, green: 0.72, blue: 0.40) : Color(red: 0.78, green: 0.28, blue: 0.0))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isDark ? Color.orange.opacity(0.22) : Color(red: 1.0, green: 0.93, blue: 0.86))
+                .clipShape(Capsule())
+        } else if context.state.status == "COMPLETED" {
+            Text("已完成")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(isDark ? Color(red: 0.45, green: 0.90, blue: 0.55) : Color(red: 0.08, green: 0.55, blue: 0.25))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isDark ? Color.green.opacity(0.22) : Color(red: 0.89, green: 0.96, blue: 0.91))
+                .clipShape(Capsule())
+        } else if context.state.status == "FAILED" {
+            Text("执行出错")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(isDark ? Color(red: 1.0, green: 0.52, blue: 0.52) : Color(red: 0.78, green: 0.14, blue: 0.14))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isDark ? Color.red.opacity(0.22) : Color(red: 1.0, green: 0.90, blue: 0.90))
+                .clipShape(Capsule())
+        } else if context.state.status == "CANCELLED" {
+            Text("已停止")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(secondaryTextColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                .clipShape(Capsule())
+        } else {
+            Text("执行中")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(isDark ? Color(red: 0.66, green: 0.80, blue: 1.0) : Color(red: 0.16, green: 0.30, blue: 0.82))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isDark ? Color.blue.opacity(0.24) : Color(red: 0.90, green: 0.94, blue: 1.0))
+                .clipShape(Capsule())
+        }
+    }
+}
+
+// MARK: - Helpers
+
+@ViewBuilder
+private func timestampLabel(state: AgentActivityAttributes.ContentState, color: Color) -> some View {
+    if state.status == "COMPLETED" {
+        HStack(spacing: 3) {
+            Text(state.lastUpdated, style: .time)
+            Text("完成")
+        }
+        .font(.system(size: 11.5))
+        .foregroundColor(color)
+        .lineLimit(1)
+    } else if state.status == "FAILED" {
+        HStack(spacing: 3) {
+            Text(state.lastUpdated, style: .time)
+            Text("出错")
+        }
+        .font(.system(size: 11.5))
+        .foregroundColor(color)
+        .lineLimit(1)
+    } else if state.status == "CANCELLED" {
+        HStack(spacing: 3) {
+            Text(state.lastUpdated, style: .time)
+            Text("已停止")
+        }
+        .font(.system(size: 11.5))
+        .foregroundColor(color)
+        .lineLimit(1)
+    } else {
+        Text(state.startedAt ?? state.lastUpdated, style: .relative)
+            .font(.system(size: 11.5))
+            .foregroundColor(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+    }
+}
+
+private func resolvedTitle(context: ActivityViewContext<AgentActivityAttributes>) -> String {
+    let dynamicTitle = context.state.conversationTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !dynamicTitle.isEmpty {
+        return dynamicTitle
+    }
+    let attrTitle = context.attributes.conversationTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !attrTitle.isEmpty {
+        return attrTitle
+    }
+    return "Antigravity Agent"
+}
+
+private func redactSensitiveAction(_ raw: String) -> String {
+    var out = raw
+    let patterns: [(String, String)] = [
+        (#"(?i)(Bearer\s+)[A-Za-z0-9._\-~+/=]+"#, "$1[已隐藏]"),
+        (#"(?i)((?:token|api[_-]?key|password|passwd|secret|auth_token|authorization)[=:]\s*)[^\s&"']+"#, "$1[已隐藏]"),
+        (#"(?i)(--(?:password|passwd|token|secret|api-key)[=\s]+)[^\s"']+"#, "$1[已隐藏]"),
+    ]
+    for (pat, repl) in patterns {
+        if let regex = try? NSRegularExpression(pattern: pat) {
+            let range = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = regex.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: repl)
+        }
+    }
+    return out
+}
+
+private func dynamicActionIcon(for text: String, hasPendingAction: Bool, status: String) -> (name: String, color: Color) {
+    if hasPendingAction {
+        return ("exclamationmark.circle.fill", .orange)
+    }
+    if status == "FAILED" {
+        return ("xmark.circle.fill", .red)
+    }
+    if status == "COMPLETED" {
+        return ("checkmark.circle.fill", Color(red: 0.25, green: 0.85, blue: 0.45))
+    }
+    if status == "CANCELLED" {
+        return ("stop.circle.fill", .secondary)
+    }
+    let lower = text.lowercased()
+    if lower.contains("build") || lower.contains("compile") || lower.contains("git") || text.contains("命令") || text.contains("编译") || text.contains("终端") {
+        return ("terminal.fill", Color(red: 0.35, green: 0.78, blue: 1.0))
+    }
+    if text.contains("阅读") || text.contains("修改") || text.contains("源码") {
+        return ("doc.text.fill", Color(red: 0.54, green: 0.76, blue: 1.0))
+    }
+    if text.contains("检索") || text.contains("搜索") || text.contains("网址") || lower.contains("http") {
+        return ("magnifyingglass", Color(red: 0.42, green: 0.82, blue: 1.0))
+    }
+    return ("sparkles", Color(red: 0.48, green: 0.72, blue: 1.0))
+}
+
+private func autoCloseInlineMarkdown(_ text: String) -> String {
+    var result = text
+    let codeCount = result.components(separatedBy: "`").count - 1
+    if codeCount % 2 != 0 {
+        result += "`"
+    }
+    // Strip inline code spans before counting bold/strikethrough delimiters so shell globs inside `...` are ignored.
+    let outsideCode = result.replacingOccurrences(of: #"`[^`]*`"#, with: "", options: .regularExpression)
+    if (outsideCode.components(separatedBy: "**").count - 1) % 2 != 0 {
+        result += "**"
+    }
+    if (outsideCode.components(separatedBy: "~~").count - 1) % 2 != 0 {
+        result += "~~"
+    }
+    return result
+}
+
+private func renderMarkdownText(_ rawText: String, defaultColor: Color, isDark: Bool) -> AttributedString {
+    let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+        return AttributedString("")
+    }
+    var cleaned = trimmed
+    cleaned = cleaned.replacingOccurrences(of: #"(?m)^#{1,6}\s+"#, with: "", options: .regularExpression)
+    cleaned = cleaned.replacingOccurrences(of: #"(?m)^>\s+"#, with: "", options: .regularExpression)
+    cleaned = cleaned.replacingOccurrences(of: #"(?m)^[-*+]\s+"#, with: "", options: .regularExpression)
+    cleaned = autoCloseInlineMarkdown(cleaned)
+
+    var options = AttributedString.MarkdownParsingOptions()
+    options.interpretedSyntax = .inlineOnlyPreservingWhitespace
+    guard var attr = try? AttributedString(markdown: cleaned, options: options) else {
+        var fallback = AttributedString(cleaned)
+        fallback.foregroundColor = defaultColor
+        return fallback
+    }
+    let codeBgColor = isDark ? Color(white: 0.22) : Color(red: 0.92, green: 0.93, blue: 0.96)
+    let codeFgColor = isDark ? Color(red: 1.0, green: 0.82, blue: 0.45) : Color(red: 0.75, green: 0.40, blue: 0.05)
+    let boldFgColor = isDark ? Color(red: 0.98, green: 0.98, blue: 1.0) : Color(red: 0.05, green: 0.06, blue: 0.08)
+
+    for run in attr.runs {
+        let range = run.range
+        // Always set defaultColor first so italic/strikethrough runs remain legible on Dynamic Island's dark background in Light Mode.
+        attr[range].foregroundColor = defaultColor
+        if let intent = run.inlinePresentationIntent {
+            if intent.contains(.code) {
+                attr[range].foregroundColor = codeFgColor
+                attr[range].backgroundColor = codeBgColor
+                attr[range].font = .system(size: 12.5, weight: .medium, design: .monospaced)
+            } else if intent.contains(.stronglyEmphasized) {
+                attr[range].foregroundColor = boldFgColor
+                attr[range].font = .system(size: 13, weight: .bold)
+            } else if intent.contains(.emphasized) {
+                attr[range].font = .system(size: 13).italic()
+            }
+        }
+    }
+    return attr
+}

@@ -3,12 +3,15 @@ import SwiftUI
 struct NativeSettingsSheet: View {
     @ObservedObject var viewModel: AppViewModel
     @ObservedObject private var push = PushCoordinator.shared
+    @ObservedObject private var liveActivity = LiveActivityManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var publicDraft: String = ""
     @State private var newLANDraft: String = ""
     @State private var preferLAN: Bool = true
     @State private var pushEnabled: Bool = true
+    @State private var liveActivityEnabled: Bool = true
+    @State private var isSendingTestLA: Bool = false
     @State private var lanError: String?
     @State private var showScanner: Bool = false
 
@@ -202,6 +205,55 @@ struct NativeSettingsSheet: View {
                     }
                 }
 
+                Section {
+                    Toggle("灵动岛与锁屏实时状态", isOn: $liveActivityEnabled)
+                        .onChange(of: liveActivityEnabled) { newVal in
+                            if newVal != viewModel.config.liveActivityEnabled {
+                                viewModel.setLiveActivityEnabled(newVal)
+                            }
+                        }
+
+                    HStack {
+                        Text("当前状态")
+                        Spacer()
+                        Text(liveActivityStatusText)
+                            .font(.subheadline)
+                            .foregroundStyle(liveActivityStatusColor)
+                    }
+
+                    if liveActivityEnabled {
+                        if !liveActivity.systemActivitiesEnabled {
+                            Button("前往系统设置开启「实时活动」") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                        } else if liveActivity.supportsPushToStart {
+                            Button {
+                                guard !isSendingTestLA else { return }
+                                isSendingTestLA = true
+                                Task {
+                                    await viewModel.sendTestLiveActivity()
+                                    isSendingTestLA = false
+                                }
+                            } label: {
+                                HStack {
+                                    Label(isSendingTestLA ? "正在发送测试卡片…" : "发送灵动岛测试卡片", systemImage: "sparkles.rectangle.stack")
+                                    if isSendingTestLA {
+                                        Spacer()
+                                        ProgressView()
+                                    }
+                                }
+                            }
+                            .disabled(isSendingTestLA || liveActivity.pushToStartTokenHex == nil)
+                        }
+                    }
+                } header: {
+                    Text("灵动岛与锁屏进度")
+                } footer: {
+                    Text("Agent 开始干活时，锁屏和灵动岛会自动亮起实时进度卡片；任务完成后灵动岛自动收起，锁屏「已完成」卡片会保留 10 分钟，轻点即可直达对话。")
+                }
+
                 Section("页面") {
                     Button {
                         viewModel.bridge.reload()
@@ -222,6 +274,8 @@ struct NativeSettingsSheet: View {
                 publicDraft = viewModel.config.publicURL
                 preferLAN = viewModel.config.preferLAN
                 pushEnabled = viewModel.config.pushEnabled
+                liveActivityEnabled = viewModel.config.liveActivityEnabled
+                liveActivity.refreshSystemStatus()
             }
         }
         .sheet(isPresented: $showScanner) {
@@ -246,7 +300,7 @@ struct NativeSettingsSheet: View {
             return "等待真机授权"
         }
         if push.serverAPNSConfigured == false {
-            return "待配置服务端 .p8 密钥"
+            return "电脑端尚未开启推送服务"
         }
         return "已就绪"
     }
@@ -256,6 +310,40 @@ struct NativeSettingsSheet: View {
             return .secondary
         }
         if push.deviceTokenHex != nil && push.serverAPNSConfigured != false && push.authorizationStatus != .denied {
+            return .green
+        }
+        return .orange
+    }
+
+    private var liveActivityStatusText: String {
+        if !liveActivityEnabled {
+            return "已关闭"
+        }
+        if !liveActivity.systemActivitiesEnabled {
+            return "系统实时活动未开启"
+        }
+        if !liveActivity.supportsPushToStart {
+            return "需 iOS 17.2+ 自动弹出"
+        }
+        if liveActivity.pushToStartTokenHex == nil {
+            return "等待系统激活"
+        }
+        let apnsReady = liveActivity.serverAPNSConfigured ?? push.serverAPNSConfigured
+        if apnsReady == false {
+            return "电脑端尚未开启推送服务"
+        }
+        if !liveActivity.serverSynced {
+            return "等待连接并同步"
+        }
+        return "已就绪"
+    }
+
+    private var liveActivityStatusColor: Color {
+        if !liveActivityEnabled {
+            return .secondary
+        }
+        let apnsReady = liveActivity.serverAPNSConfigured ?? push.serverAPNSConfigured
+        if liveActivity.systemActivitiesEnabled && liveActivity.pushToStartTokenHex != nil && liveActivity.serverSynced && apnsReady != false {
             return .green
         }
         return .orange

@@ -1,6 +1,7 @@
 package webpush
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -88,6 +89,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(APNSRegisterPath, h.handleAPNSRegister)
 	mux.HandleFunc(APNSUnregisterPath, h.handleAPNSUnregister)
 	mux.HandleFunc(APNSTestPath, h.handleAPNSTest)
+	mux.HandleFunc(APNSLiveActivityRegisterPath, h.handleLiveActivityRegister)
+	mux.HandleFunc(APNSLiveActivityUnregisterPath, h.handleLiveActivityUnregister)
+	mux.HandleFunc(APNSLiveActivityTestPath, h.handleLiveActivityTest)
+	mux.HandleFunc(APNSLiveActivityActivePath, h.handleLiveActivityActive)
 }
 
 func (h *Handler) handleSW(w http.ResponseWriter, r *http.Request) {
@@ -145,18 +150,23 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	apnsConfigured := false
 	apnsDevices := 0
+	liveActivityDevices := 0
 	if h.sender != nil && h.sender.APNS() != nil {
 		apnsConfigured = h.sender.APNS().Configured()
 		if st := h.sender.APNS().Store(); st != nil {
 			apnsDevices = st.Count()
 		}
 	}
+	if h.sender != nil && h.sender.LiveActivity() != nil && h.sender.LiveActivity().Store() != nil {
+		liveActivityDevices = h.sender.LiveActivity().Store().ActiveTargetCount()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"publicKey":       h.vapid.PublicKey,
-		"subscribedCount": h.store.Count(),
-		"apnsConfigured":  apnsConfigured,
-		"apnsDeviceCount": apnsDevices,
-		"enabled":         true,
+		"publicKey":               h.vapid.PublicKey,
+		"subscribedCount":         h.store.Count(),
+		"apnsConfigured":          apnsConfigured,
+		"apnsDeviceCount":         apnsDevices,
+		"liveActivityDeviceCount": liveActivityDevices,
+		"enabled":                 true,
 	})
 }
 
@@ -393,6 +403,150 @@ func (h *Handler) handleAPNSTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": sent})
+}
+
+func (h *Handler) handleLiveActivityRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	la := h.sender.LiveActivity()
+	if la == nil || la.Store() == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "服务端未启用灵动岛推送"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求无效"})
+		return
+	}
+	var req struct {
+		DeviceID         string `json:"deviceId"`
+		PushToStartToken string `json:"pushToStartToken"`
+		CascadeID        string `json:"cascadeId"`
+		ActivityToken    string `json:"activityToken"`
+		Sandbox          bool   `json:"sandbox"`
+		Label            string `json:"label"`
+		Enabled          *bool  `json:"enabled"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "参数格式不正确"})
+		return
+	}
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		label = "iOS App"
+	}
+
+	if strings.TrimSpace(req.CascadeID) != "" && strings.TrimSpace(req.ActivityToken) != "" {
+		if err := la.Store().UpsertActivityToken(req.DeviceID, req.CascadeID, req.ActivityToken, req.Sandbox, label); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		devID := req.DeviceID
+		cid := strings.TrimSpace(req.CascadeID)
+		go func() {
+			recCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			la.OnActivityTokenRegistered(recCtx, devID, cid)
+		}()
+	} else {
+		enabled := true
+		if req.Enabled != nil {
+			enabled = *req.Enabled
+		}
+		if err := la.Store().UpsertPushToStart(req.DeviceID, req.PushToStartToken, req.Sandbox, label, enabled); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+	}
+
+	apnsConfigured := h.sender.APNS() != nil && h.sender.APNS().Configured()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"apnsConfigured": apnsConfigured,
+		"deviceCount":    la.Store().ActiveTargetCount(),
+	})
+}
+
+func (h *Handler) handleLiveActivityUnregister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	la := h.sender.LiveActivity()
+	if la == nil || la.Store() == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	var req struct {
+		DeviceID   string `json:"deviceId"`
+		CascadeID  string `json:"cascadeId"`
+		DisableAll bool   `json:"disableAll"`
+	}
+	_ = json.Unmarshal(body, &req)
+	if req.DisableAll {
+		_ = la.Store().DisableDevice(req.DeviceID)
+	} else if strings.TrimSpace(req.CascadeID) != "" {
+		_ = la.Store().RemoveActivityToken(req.DeviceID, req.CascadeID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"deviceCount": la.Store().ActiveTargetCount(),
+	})
+}
+
+func (h *Handler) handleLiveActivityTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	la := h.sender.LiveActivity()
+	if la == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "服务端尚未启用灵动岛推送"})
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	var req struct {
+		DeviceID string `json:"deviceId"`
+	}
+	_ = json.Unmarshal(body, &req)
+	sent, err := la.SendTest(r.Context(), req.DeviceID)
+	if err != nil || sent == 0 {
+		msg := "发送失败"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": msg})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": sent})
+}
+
+func (h *Handler) handleLiveActivityActive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	la := h.sender.LiveActivity()
+	if la == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "activities": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"activities": la.ActiveSnapshots(),
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

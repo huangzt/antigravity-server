@@ -109,7 +109,11 @@ final class AppViewModel: ObservableObject {
     func onSceneBecomeActive() {
         PushCoordinator.shared.clearBadge()
         PushCoordinator.shared.refreshAuthorizationStatus()
+        LiveActivityManager.shared.reconcileExistingActivities()
         guard config.hasAnyRoute else { return }
+        Task {
+            await LiveActivityManager.shared.syncActiveActivitiesFromServer(force: false)
+        }
 
         // If a push notification was just tapped while already connected, jump in-place immediately
         // without waiting for network probing or triggering a full page reload.
@@ -148,6 +152,7 @@ final class AppViewModel: ObservableObject {
 
         if current == nil {
             let deepLink = PushCoordinator.shared.consumeDeepLinkPath() ?? "/"
+            dismissEndedLiveActivityIfConversation(deepLink)
             activeOrigin = target.origin
             activeKind = target.kind
             activeLatencyMs = target.latencyMs
@@ -193,6 +198,9 @@ final class AppViewModel: ObservableObject {
     func switchToRoute(_ targetOrigin: String, kind: RouteKind, latencyMs: Int?, currentReachable: Bool, showToast shouldToast: Bool) async {
         guard let norm = ServerConfig.normalizeOrigin(targetOrigin) else { return }
         let deepLink = PushCoordinator.shared.consumeDeepLinkPath()
+        if let deepLink {
+            dismissEndedLiveActivityIfConversation(deepLink)
+        }
 
         activeOrigin = norm
         activeKind = kind
@@ -224,6 +232,14 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func onSceneWillBackground() {
+        guard config.hasAnyRoute && config.liveActivityEnabled else { return }
+        Task {
+            await LiveActivityManager.shared.syncSessionCookies(from: bridge.currentWebView, activeOrigin: activeOrigin)
+            await LiveActivityManager.shared.syncActiveActivitiesFromServer(force: true)
+        }
+    }
+
     func onPageLoaded(url: URL?) {
         guard let url, let scheme = url.scheme, let host = url.host else { return }
         var origin = "\(scheme)://\(host)"
@@ -235,8 +251,9 @@ final class AppViewModel: ObservableObject {
         activeKind = config.routeKind(for: origin)
         isOffline = false
 
-        // Skip post-auth sync while on login page; auto-complete QR enrollment if just scanned
+        // Skip post-auth sync while on login page; clear stale saved session cookie if redirected to login
         if url.path.hasPrefix("/__agy/login") {
+            LiveActivityManager.shared.clearSavedSession()
             if let tok = pendingAutoEnrollToken {
                 pendingAutoEnrollToken = nil
                 Task {
@@ -247,8 +264,11 @@ final class AppViewModel: ObservableObject {
         }
 
         Task {
+            await LiveActivityManager.shared.syncSessionCookies(from: bridge.currentWebView, activeOrigin: origin)
             await syncDiscoveredLANRoutes()
             await registerAPNSIfPossible()
+            await syncLiveActivityTokensIfPossible()
+            await LiveActivityManager.shared.syncActiveActivitiesFromServer(force: false)
             openPendingDeepLinkIfPossible()
         }
     }
@@ -264,8 +284,17 @@ final class AppViewModel: ObservableObject {
     func openPendingDeepLinkIfPossible() {
         guard let origin = activeOrigin,
               let path = PushCoordinator.shared.consumeDeepLinkPath() else { return }
+        dismissEndedLiveActivityIfConversation(path)
         Task {
             await bridge.navigateInPlace(path: path, fallbackOrigin: origin)
+        }
+    }
+
+    private func dismissEndedLiveActivityIfConversation(_ path: String) {
+        guard path.hasPrefix("/c/") else { return }
+        let cid = String(path.dropFirst(3)).split(separator: "/").first.map(String.init) ?? ""
+        if !cid.isEmpty {
+            LiveActivityManager.shared.dismissEndedActivity(for: cid)
         }
     }
 
@@ -362,6 +391,57 @@ final class AppViewModel: ObservableObject {
             let res = await bridge.sendTestPush(token: PushCoordinator.shared.deviceTokenHex)
             showToast(res.message)
         }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "antigravity" else { return }
+        let host = (url.host ?? "").lowercased()
+        let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        var targetPath: String?
+        if (host == "c" || host == "cascade"), let cid = parts.first, !cid.isEmpty {
+            LiveActivityManager.shared.dismissEndedActivity(for: cid)
+            targetPath = "/c/\(cid)"
+        } else if host == "home" {
+            targetPath = "/"
+        }
+        guard let targetPath else { return }
+        PushCoordinator.shared.pendingDeepLinkPath = targetPath
+        openPendingDeepLinkIfPossible()
+    }
+
+    func syncLiveActivityTokensIfPossible() async {
+        await LiveActivityManager.shared.syncAllTokensToServer()
+    }
+
+    func setLiveActivityEnabled(_ enabled: Bool) {
+        var next = config
+        next.liveActivityEnabled = enabled
+        config = next
+        config.save()
+
+        Task {
+            let la = LiveActivityManager.shared
+            if enabled {
+                la.startObserving()
+                await la.syncSessionCookies(from: bridge.currentWebView, activeOrigin: activeOrigin)
+                await la.syncAllTokensToServer()
+                showToast("已开启灵动岛与锁屏实时状态")
+            } else {
+                la.endAllActivities()
+                await la.reportDisableDevice()
+                showToast("已关闭灵动岛与锁屏实时状态")
+            }
+        }
+    }
+
+    func sendTestLiveActivity() async {
+        guard config.liveActivityEnabled else {
+            showToast("请先开启灵动岛与锁屏实时状态")
+            return
+        }
+        await LiveActivityManager.shared.syncSessionCookies(from: bridge.currentWebView, activeOrigin: activeOrigin)
+        let res = await LiveActivityManager.shared.sendTestLiveActivityNative()
+        showToast(res.message)
     }
 
     func updatePublicURL(_ raw: String) {

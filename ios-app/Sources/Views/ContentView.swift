@@ -65,12 +65,17 @@ struct ContentView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 viewModel.onSceneBecomeActive()
+            } else if phase == .inactive {
+                viewModel.onSceneWillBackground()
             }
         }
         .onAppear {
             if viewModel.config.hasAnyRoute && viewModel.activeOrigin == nil {
                 viewModel.onSceneBecomeActive()
             }
+        }
+        .onOpenURL { url in
+            viewModel.handleIncomingURL(url)
         }
     }
 

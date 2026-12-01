@@ -181,11 +181,12 @@ type APNSSender struct {
 	key     *ecdsa.PrivateKey
 	store   *APNSStore
 	client  *http.Client
-	jwtMu   sync.Mutex
-	jwtTok  string
-	jwtAt   time.Time
-	sendFn  func(ctx context.Context, dev APNSDevice, note Notification) error
-	baseURL string // optional override for tests
+	jwtMu              sync.Mutex
+	jwtTok             string
+	jwtAt              time.Time
+	sendFn             func(ctx context.Context, dev APNSDevice, note Notification) error
+	sendLiveActivityFn func(ctx context.Context, target LiveActivityTarget, req LiveActivityPushRequest) error
+	baseURL            string // optional override for tests
 }
 
 // LoadAPNSFromEnvOrFile attempts to initialize an APNSSender from environment
@@ -357,16 +358,28 @@ func (a *APNSSender) sendOne(ctx context.Context, dev APNSDevice, note Notificat
 		urlPath = "/"
 	}
 
-	payload := map[string]any{
-		"aps": map[string]any{
-			"alert": map[string]string{
-				"title": title,
-				"body":  body,
-			},
-			"sound":     "default",
-			"badge":     1,
-			"thread-id": note.Tag,
+	threadID := strings.TrimSpace(note.CascadeID)
+	if threadID == "" {
+		threadID = strings.TrimSpace(note.Tag)
+	}
+	if threadID == "" {
+		threadID = "antigravity"
+	}
+	apsDict := map[string]any{
+		"alert": map[string]string{
+			"title": title,
+			"body":  body,
 		},
+		"sound":     "default",
+		"badge":     1,
+		"thread-id": threadID,
+	}
+	if lvl := strings.TrimSpace(note.InterruptionLevel); lvl == "time-sensitive" || lvl == "active" || lvl == "passive" {
+		apsDict["interruption-level"] = lvl
+	}
+
+	payload := map[string]any{
+		"aps": apsDict,
 		"url": urlPath,
 		"tag": note.Tag,
 	}
@@ -384,6 +397,13 @@ func (a *APNSSender) sendOne(ctx context.Context, dev APNSDevice, note Notificat
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-priority", "10")
 	req.Header.Set("content-type", "application/json")
+	if cid := strings.TrimSpace(note.CascadeID); cid != "" {
+		collapseID := "cascade-" + cid
+		if len(collapseID) > 64 {
+			collapseID = collapseID[:64]
+		}
+		req.Header.Set("apns-collapse-id", collapseID)
+	}
 
 	resp, err := a.client.Do(req)
 	if err != nil {

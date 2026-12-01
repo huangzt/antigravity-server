@@ -396,7 +396,7 @@ func TestWatcherStreamFiltersSubagentsAndCLISources(t *testing.T) {
 	}
 	select {
 	case n := <-noteCh:
-		if n.Title != "Requesting your permission in Terminal:" || n.Body != "Command: rm -rf dist" || n.URL != "/c/conv-main" {
+		if n.Title != "⚠️ 需要确认终端命令" || n.Body != "rm -rf dist" || n.URL != "/c/conv-main" {
 			t.Fatalf("unexpected approval notification: %+v", n)
 		}
 	case <-time.After(time.Second):
@@ -417,7 +417,7 @@ func TestWatcherStreamFiltersSubagentsAndCLISources(t *testing.T) {
 	}
 	select {
 	case n := <-noteCh:
-		if n.Title != "Antigravity" || n.Body != "Agent finished: 修复登录态刷新" || n.URL != "/c/conv-main" {
+		if n.Title != "✅ 任务已完成" || !strings.Contains(n.Body, "修复登录态刷新") || n.URL != "/c/conv-main" {
 			t.Fatalf("unexpected completion notification: %+v", n)
 		}
 	case <-time.After(time.Second):
