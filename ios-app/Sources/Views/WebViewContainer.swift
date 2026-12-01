@@ -96,30 +96,43 @@ final class WebViewControllerBridge {
         }
     }
 
-    /// Performs an in-place SPA back navigation (clicking Antigravity's native
-    /// mobile back-to-home button or popping the SPA router history) without
-    /// triggering WKWebView snapshot flashes or full document reloads.
+    /// Performs an in-place SPA back navigation toward the home conversation list
+    /// without WKWebView snapshot flashes, reloads, or ping-ponging back into a chat.
+    /// Returns false (no-op) when already on the home conversation list.
     func navigateBackInPlace() async -> Bool {
         guard let webView else { return false }
         let script = """
-        const backBtn = document.querySelector('[data-testid="mobile-back-to-home"]');
-        if (backBtn && backBtn.offsetParent !== null) {
-          backBtn.click();
+        function isVisible(el) {
+          if (!el) return false;
+          const st = getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        }
+        // 1. If a custom titlebar back button (e.g. plugin detail view) or mobile-back-to-home is visible, click it.
+        const customBack = document.querySelector('[data-testid="titlebar-custom-back-button"]');
+        if (isVisible(customBack)) {
+          customBack.click();
           return true;
         }
-        if (window.__agyRouter && window.__agyRouter.history) {
-          const curPath = (location.pathname || '/');
-          const curSearch = (location.search || '');
-          if (curPath !== '/' || curSearch !== '') {
-            if (curPath.startsWith('/c/')) {
-              try {
-                await window.__agyRouter.navigate({ to: '/', search: {} });
-                return true;
-              } catch (e) {}
-            }
-            window.__agyRouter.history.back();
+        const homeBack = document.querySelector('[data-testid="mobile-back-to-home"]');
+        if (isVisible(homeBack)) {
+          homeBack.click();
+          return true;
+        }
+        // 2. Otherwise check if we are already on the home conversation list.
+        // Never call history.back() here — that can ping-pong back into /c/<id>.
+        const curPath = location.pathname || '/';
+        const sp = new URLSearchParams(location.search || '');
+        const hasNewConvoScope = sp.has('project') || sp.has('section');
+        if (curPath === '/' && !hasNewConvoScope) {
+          return false;
+        }
+        if (window.__agyRouter && typeof window.__agyRouter.navigate === 'function') {
+          try {
+            await window.__agyRouter.navigate({ to: '/', search: () => ({}), replace: true });
             return true;
-          }
+          } catch (e) {}
         }
         return false;
         """

@@ -86,7 +86,7 @@ var (
 
 	mobileNewConvoHeaderRe = regexp.MustCompile(`([a-zA-Z0-9_$]+)=\(\)=>([a-zA-Z0-9_$]+)\(\{select:a=>a\.location\.pathname==="\/"\}\)`)
 
-	mobileBackClearsSectionRe = regexp.MustCompile(`(?:((?:function [a-zA-Z0-9_$]+\(\)|[a-zA-Z0-9_$]+\.memo\(function\(\))\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\()(\),c=[a-zA-Z0-9_$]+\(\),[\s\S]{1,800}?[\s\S]{0,600}?))?([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{iconName:"arrow_back",onClick:\(\)=>)\{?([a-zA-Z0-9_$]+)\(\)\}?(,"aria-label":"Back to home",dataTestId:"mobile-back-to-home"(?:,size:"[^"]+")?\}\))`)
+	mobileBackClearsSectionRe = regexp.MustCompile(`(?:((?:function [a-zA-Z0-9_$]+\(\)|[a-zA-Z0-9_$]+\.memo\(function\(\))\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\()(\),c=[a-zA-Z0-9_$]+\(\),[\s\S]{1,1000}?[\s\S]{0,800}?))?([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{iconName:"arrow_back",onClick:\(\)=>\{?(?:if\([a-zA-Z0-9_$]+!=null\)[a-zA-Z0-9_$]+\.onClick\(\);else\s+)?)([a-zA-Z0-9_$]+)\(\)\}?(,"aria-label":(?:[a-zA-Z0-9_$]+\?\.label\?\?)?"Back to home",dataTestId:(?:[a-zA-Z0-9_$]+!=null\?[a-zA-Z0-9_$]+\.testId\?\?"titlebar-custom-back-button":)?"mobile-back-to-home"(?:,size:"[^"]+")?\}\))`)
 	// Since 2.34 the row's icon comes first, its variant and whether it is selected depend on the layout, and it has a
 	// badge for its shortcut: groups 9 to 14 are that form's.
 	mobileHomeNewConvoRowRe = regexp.MustCompile(`(\{showNewConversation:a=!0,\s*(?:compact:[a-zA-Z0-9_$]+=!1,\s*)?className:[a-zA-Z0-9_$]+,\s*conciergeTestId:([a-zA-Z0-9_$]+)(?:,\s*[a-zA-Z0-9_$]+:[a-zA-Z0-9_$]+="[a-z]+")*\}\)\{[\s\S]{1,1000}?[\s\S]{0,1000}?;\s*)(?:return\s+|([a-zA-Z0-9_$]+)=)a\|\|((?:![a-zA-Z0-9_$]+\?\.hideConversationHistory\|\|)?[^?]{1,80}\?\s*[a-zA-Z0-9_$]+\.createElement\("div",\s*\{(?:ref:[a-zA-Z0-9_$]+,\s*)?className:[a-zA-Z0-9_$]+\((?:"flex flex-col gap-1\.5",\s*[a-zA-Z0-9_$]+|"flex flex-col",\s*[a-zA-Z0-9_$]+\?"gap-0\.5":(?:[a-zA-Z0-9_$]+\?"gap-1":)?"gap-1\.5",\s*[a-zA-Z0-9_$]+)\),\s*"data-testid":"sidebar-navigation-items"\},\s*)a&&(?:` +
@@ -729,7 +729,14 @@ func All() []Patch {
 				if len(g[1]) > 0 {
 					prefix = string(g[1]) + `!0` + string(g[2])
 				}
-				return prefix + string(g[3]) + string(g[4]) + `({clearSection:!0,clearProject:!0})` + string(g[5])
+				g3 := string(g[3])
+				closeBrace := ""
+				if strings.HasSuffix(g3, "onClick:()=>{") {
+					g3 = strings.TrimSuffix(g3, "{")
+				} else if strings.Contains(g3, "onClick:()=>{") {
+					closeBrace = "}"
+				}
+				return prefix + g3 + string(g[4]) + `({clearSection:!0,clearProject:!0})` + closeBrace + string(g[5])
 			},
 		},
 		{
