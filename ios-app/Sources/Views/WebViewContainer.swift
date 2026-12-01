@@ -353,6 +353,160 @@ final class WebViewControllerBridge {
             contentWorld: .page
         )
     }
+
+    /// Smoothly scrolls the active visible Antigravity scroll container (chat,
+    /// home list, settings, or open Enhance Hub sheet) back to the top.
+    func scrollToTop() async -> Bool {
+        guard let webView else { return false }
+        let script = """
+        function isVisible(el) {
+          if (!el) return false;
+          const st = getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 40 && r.height > 40;
+        }
+        function isScrollable(el) {
+          if (!el || !isVisible(el)) return false;
+          const st = getComputedStyle(el);
+          const oy = st.overflowY || st.overflow || '';
+          if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') return false;
+          return el.scrollHeight > el.clientHeight + 8 && el.scrollTop > 2;
+        }
+        function findLargestScrollable(root) {
+          let best = null;
+          let bestArea = 0;
+          const nodes = root.querySelectorAll('*');
+          for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            if (!isScrollable(el)) continue;
+            const r = el.getBoundingClientRect();
+            const area = r.width * r.height;
+            if (area > bestArea) {
+              bestArea = area;
+              best = el;
+            }
+          }
+          return best;
+        }
+
+        // 1. If Enhance Hub sheet or a modal dialog is open and scrolled, scroll it first.
+        const sheetBody = document.querySelector('#agy-pt-sheet .agy-pt-body');
+        if (isScrollable(sheetBody)) {
+          sheetBody.scrollTo({ top: 0, behavior: 'smooth' });
+          return true;
+        }
+        const openDialog = document.querySelector('[role="dialog"]');
+        if (openDialog && isVisible(openDialog)) {
+          const dlgTarget = isScrollable(openDialog) ? openDialog : findLargestScrollable(openDialog);
+          if (dlgTarget) {
+            dlgTarget.scrollTo({ top: 0, behavior: 'smooth' });
+            return true;
+          }
+        }
+
+        // 2. Active conversation view or home conversation list.
+        const prioritySelectors = [
+          '[data-testid="conversation-view"]',
+          '[data-sidebar-scroll-container="true"]'
+        ];
+        for (const sel of prioritySelectors) {
+          const el = document.querySelector(sel);
+          if (!el || !isVisible(el)) continue;
+          if (isScrollable(el)) {
+            el.scrollTo({ top: 0, behavior: 'smooth' });
+            return true;
+          }
+          const child = findLargestScrollable(el);
+          if (child) {
+            child.scrollTo({ top: 0, behavior: 'smooth' });
+            return true;
+          }
+        }
+
+        // 3. Largest visible scrolled container on screen, or document root.
+        const any = findLargestScrollable(document);
+        if (any) {
+          any.scrollTo({ top: 0, behavior: 'smooth' });
+          return true;
+        }
+        if ((window.scrollY || document.documentElement.scrollTop || 0) > 2) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return true;
+        }
+        return false;
+        """
+        let scrolled = (try? await webView.callAsyncJavaScript(
+            script,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )) as? Bool
+        return scrolled == true
+    }
+}
+
+/// Hosts WKWebView alongside an invisible full-width UIScrollView that acts as
+/// the sole `scrollsToTop = true` responder so tapping the iOS status bar
+/// reliably scrolls Antigravity's inner CSS scroll containers to the top.
+final class WebViewHostView: UIView {
+    let webView: WKWebView
+    let statusBarCatcher: UIScrollView
+
+    init(webView: WKWebView, statusBarDelegate: UIScrollViewDelegate) {
+        self.webView = webView
+        let catcher = UIScrollView(frame: .zero)
+        catcher.backgroundColor = .clear
+        catcher.isUserInteractionEnabled = false
+        catcher.showsVerticalScrollIndicator = false
+        catcher.showsHorizontalScrollIndicator = false
+        catcher.contentInsetAdjustmentBehavior = .never
+        catcher.scrollsToTop = true
+        catcher.delegate = statusBarDelegate
+        self.statusBarCatcher = catcher
+        super.init(frame: .zero)
+
+        backgroundColor = .clear
+        addSubview(webView)
+        addSubview(catcher)
+        disableCompetingScrollsToTop()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        webView.frame = bounds
+        let w = max(bounds.width, 1)
+        statusBarCatcher.frame = CGRect(x: 0, y: 0, width: w, height: min(bounds.height, 80))
+        statusBarCatcher.contentSize = CGSize(width: w, height: 240)
+        if statusBarCatcher.contentOffset.y < 10 {
+            statusBarCatcher.contentOffset = CGPoint(x: 0, y: 20)
+        }
+        disableCompetingScrollsToTop()
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // Ensure any dynamically spawned WKChildScrollView never competes with
+        // statusBarCatcher when the user taps the iOS status bar.
+        disableCompetingScrollsToTop()
+        return super.hitTest(point, with: event)
+    }
+
+    func disableCompetingScrollsToTop() {
+        Self.clearScrollsToTop(in: webView)
+    }
+
+    private static func clearScrollsToTop(in view: UIView) {
+        if let sv = view as? UIScrollView, sv.scrollsToTop {
+            sv.scrollsToTop = false
+        }
+        for sub in view.subviews {
+            clearScrollsToTop(in: sub)
+        }
+    }
 }
 
 struct WebViewContainer: UIViewRepresentable {
@@ -362,7 +516,7 @@ struct WebViewContainer: UIViewRepresentable {
         Coordinator(viewModel: viewModel)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> WebViewHostView {
         let contentController = WKUserContentController()
         let bridgeScript = WKUserScript(
             source: Self.nativeBridgeJS,
@@ -389,6 +543,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = adaptiveBg
         webView.scrollView.backgroundColor = adaptiveBg
+        webView.scrollView.scrollsToTop = false
         webView.underPageBackgroundColor = adaptiveBg
         // Use a custom left-edge swipe gesture routed to Antigravity's SPA back
         // button instead of WKWebView's native browser back-stack gesture, which
@@ -405,11 +560,13 @@ struct WebViewContainer: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
 
+        let host = WebViewHostView(webView: webView, statusBarDelegate: context.coordinator)
+        context.coordinator.hostView = host
         viewModel.bridge.attach(webView)
-        return webView
+        return host
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WebViewHostView, context: Context) {}
 
     private static let nativeBridgeJS = """
     (function () {
@@ -453,12 +610,24 @@ struct WebViewContainer: UIViewRepresentable {
     })();
     """
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate, UIScrollViewDelegate {
         private let viewModel: AppViewModel
+        weak var hostView: WebViewHostView?
         private var edgeSwipeTriggered = false
 
         init(viewModel: AppViewModel) {
             self.viewModel = viewModel
+        }
+
+        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+            Task { @MainActor in
+                let didScroll = await viewModel.bridge.scrollToTop()
+                if didScroll {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            }
+            // Return false so statusBarCatcher keeps contentOffset.y > 0 for future taps.
+            return false
         }
 
         func gestureRecognizer(
@@ -533,6 +702,7 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            hostView?.disableCompetingScrollsToTop()
             let url = webView.url
             Task { @MainActor in
                 viewModel.onPageLoaded(url: url)
