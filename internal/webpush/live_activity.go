@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,7 +29,7 @@ const (
 
 	liveActivityAttributesType      = "AgentActivityAttributes"
 	liveActivityTestCascadeID       = "la-test-preview"
-	liveActivityMaxConcurrentCards  = 3
+	liveActivityMaxConcurrentCards  = 5
 	liveActivityMinRoutineInterval  = 15 * time.Second
 	liveActivityStartRunTTL         = 90 * time.Second // if iOS never reports an activityToken within 90s (e.g. swallowed while foregrounded), allow retry
 	liveActivityMemberTTL           = 30 * time.Minute
@@ -1208,14 +1209,14 @@ type LiveActivityActiveSnapshot struct {
 }
 
 // ActiveSnapshots returns all currently active (non-ended) conversations for
-// foreground/background-transition local ActivityKit synchronization.
+// foreground/background-transition local ActivityKit synchronization, ordered
+// with pending-approval sessions first, then most recently updated.
 func (d *LiveActivityDispatcher) ActiveSnapshots() []LiveActivityActiveSnapshot {
 	if d == nil {
 		return nil
 	}
 	now := d.nowFunc()
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	out := make([]LiveActivityActiveSnapshot, 0, len(d.latestStates))
 	for cid, st := range d.latestStates {
 		if m, ok := d.members[cid]; ok && now.Sub(m.lastSeen) > liveActivityMemberTTL {
@@ -1226,6 +1227,13 @@ func (d *LiveActivityDispatcher) ActiveSnapshots() []LiveActivityActiveSnapshot 
 			State:     st,
 		})
 	}
+	d.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].State.HasPendingAction != out[j].State.HasPendingAction {
+			return out[i].State.HasPendingAction
+		}
+		return out[i].State.LastUpdated > out[j].State.LastUpdated
+	})
 	return out
 }
 

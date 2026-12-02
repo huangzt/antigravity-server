@@ -85,6 +85,7 @@ final class LiveActivityManager: ObservableObject {
 
     private static let deviceIdStorageKey = "agy_mobile_live_activity_device_id_v1"
     private static let legacyCookieDefaultsKey = "agy_mobile_live_activity_cookies_v1"
+    private static let maxConcurrentCards = 5
 
     private var observersStarted = false
     private var pushToStartTask: Task<Void, Never>?
@@ -336,7 +337,7 @@ final class LiveActivityManager: ObservableObject {
             guard let items = await fetchActiveSnapshots() else { return }
             #if canImport(ActivityKit)
             if #available(iOS 16.2, *) {
-                reconcileWithServerSnapshots(items)
+                await reconcileWithServerSnapshots(items)
             }
             #endif
         }
@@ -392,7 +393,7 @@ final class LiveActivityManager: ObservableObject {
 
     #if canImport(ActivityKit)
     @available(iOS 16.2, *)
-    private func reconcileWithServerSnapshots(_ items: [ActiveSnapshotItem]) {
+    private func reconcileWithServerSnapshots(_ items: [ActiveSnapshotItem]) async {
         deduplicateActivities(for: nil)
 
         var aliveByCascade: [String: Activity<AgentActivityAttributes>] = [:]
@@ -412,11 +413,16 @@ final class LiveActivityManager: ObservableObject {
                     hasPendingAction: false,
                     lastUpdated: Date()
                 )
-                Task {
-                    await act.end(.init(state: doneState, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(600)))
-                }
+                await act.end(.init(state: doneState, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(600)))
             }
+            aliveByCascade.removeValue(forKey: cid)
         }
+
+        // Collect retained .ended cards oldest-first so incoming active runs can
+        // immediately reclaim iOS per-app Live Activity slots (~5 max).
+        var retainedEnded = Activity<AgentActivityAttributes>.activities
+            .filter { $0.activityState == .ended }
+            .sorted { $0.content.state.lastUpdated < $1.content.state.lastUpdated }
 
         var currentAliveCount = aliveByCascade.count
         for item in items {
@@ -429,7 +435,19 @@ final class LiveActivityManager: ObservableObject {
                 attachObservers(to: existing)
                 continue
             }
-            guard currentAliveCount < 3 else { continue }
+            guard currentAliveCount < Self.maxConcurrentCards else { continue }
+
+            // Evict oldest retained completed cards if total cards would hit iOS's per-app limit.
+            while currentAliveCount + retainedEnded.count >= Self.maxConcurrentCards, !retainedEnded.isEmpty {
+                let oldest = retainedEnded.removeFirst()
+                await oldest.end(nil, dismissalPolicy: .immediate)
+            }
+            // Also dismiss any retained ended card for this exact cascade before starting a fresh run.
+            if let sameIdx = retainedEnded.firstIndex(where: { $0.attributes.cascadeId == item.cascadeId }) {
+                let oldSame = retainedEnded.remove(at: sameIdx)
+                await oldSame.end(nil, dismissalPolicy: .immediate)
+            }
+
             let title = state.conversationTitle.isEmpty ? "Antigravity Agent" : state.conversationTitle
             let attrs = AgentActivityAttributes(conversationTitle: title, cascadeId: item.cascadeId)
             do {
@@ -550,7 +568,8 @@ final class LiveActivityManager: ObservableObject {
             }
         }
 
-        // Also keep at most 1 retained .ended card per conversation when no active run exists.
+        // Also keep at most 1 retained .ended card per conversation when no active run exists,
+        // and trim oldest retained .ended cards so total (alive + retained) stays within maxConcurrentCards.
         let endedByCascade = Dictionary(
             grouping: Activity<AgentActivityAttributes>.activities.filter { act in
                 guard act.activityState == .ended else { return false }
@@ -559,12 +578,29 @@ final class LiveActivityManager: ObservableObject {
             },
             by: { $0.attributes.cascadeId }
         )
+        var keptEnded: [Activity<AgentActivityAttributes>] = []
         for (cid, endedGroup) in endedByCascade {
             if grouped[cid] != nil { continue }
             let sortedEnded = endedGroup.sorted(by: rankActivity)
+            if let newest = sortedEnded.first {
+                keptEnded.append(newest)
+            }
             for older in sortedEnded.dropFirst() {
                 Task {
                     await older.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+        }
+
+        if targetCascadeId == nil {
+            let aliveCount = grouped.count
+            let allowedEnded = max(0, Self.maxConcurrentCards - aliveCount)
+            if keptEnded.count > allowedEnded {
+                let sortedByRecent = keptEnded.sorted { $0.content.state.lastUpdated > $1.content.state.lastUpdated }
+                for overflow in sortedByRecent.dropFirst(allowedEnded) {
+                    Task {
+                        await overflow.end(nil, dismissalPolicy: .immediate)
+                    }
                 }
             }
         }
