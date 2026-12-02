@@ -541,6 +541,32 @@ final class LiveActivityManager: ObservableObject {
                     await duplicate.end(nil, dismissalPolicy: .immediate)
                 }
             }
+            // Dismiss any retained .ended cards for the same conversation once a fresh run starts.
+            for staleEnded in Activity<AgentActivityAttributes>.activities
+                where staleEnded.attributes.cascadeId == cid && staleEnded.activityState == .ended && staleEnded.id != winner.id {
+                Task {
+                    await staleEnded.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+        }
+
+        // Also keep at most 1 retained .ended card per conversation when no active run exists.
+        let endedByCascade = Dictionary(
+            grouping: Activity<AgentActivityAttributes>.activities.filter { act in
+                guard act.activityState == .ended else { return false }
+                if let targetCascadeId { return act.attributes.cascadeId == targetCascadeId }
+                return true
+            },
+            by: { $0.attributes.cascadeId }
+        )
+        for (cid, endedGroup) in endedByCascade {
+            if grouped[cid] != nil { continue }
+            let sortedEnded = endedGroup.sorted(by: rankActivity)
+            for older in sortedEnded.dropFirst() {
+                Task {
+                    await older.end(nil, dismissalPolicy: .immediate)
+                }
+            }
         }
     }
 
