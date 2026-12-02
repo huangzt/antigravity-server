@@ -443,3 +443,92 @@ func TestLateActivityTokenReceivesPendingEnd(t *testing.T) {
 		t.Fatalf("expected cached final summary on late end, got %q", recorded[1].ContentState.LatestAction)
 	}
 }
+
+func TestLiveActivityOverflowSummaryAndHysteresis(t *testing.T) {
+	apns := newTestAPNSSenderForLA(t, "")
+	laStore, err := NewLiveActivityStore(filepath.Join(t.TempDir(), "la-overflow.json"))
+	if err != nil {
+		t.Fatalf("NewLiveActivityStore: %v", err)
+	}
+	startTok := strings.Repeat("66", 32)
+	_ = laStore.UpsertPushToStart("dev-ov", startTok, true, "Test iPhone", true)
+
+	apns.sendLiveActivityFn = func(_ context.Context, _ LiveActivityTarget, _ LiveActivityPushRequest) error {
+		return nil
+	}
+
+	disp := NewLiveActivityDispatcher(apns, laStore)
+	now := time.Unix(1770001000, 0)
+	disp.nowFunc = func() time.Time { return now }
+
+	// 1. 1..5 concurrent runs -> pure 5 independent cards, no overflow summary card.
+	for i := 1; i <= 5; i++ {
+		now = now.Add(time.Second)
+		cid := "cid-" + string(rune('0'+i))
+		disp.SyncState(context.Background(), cid, "任务"+string(rune('0'+i)), "RUNNING", i, "正在执行", false)
+	}
+	snaps := disp.ActiveSnapshots()
+	if len(snaps) != 5 {
+		t.Fatalf("expected 5 direct cards at N=5, got %d", len(snaps))
+	}
+	for _, s := range snaps {
+		if s.CascadeID == liveActivityOverflowSummaryID {
+			t.Fatalf("unexpected overflow summary card at N=5: %+v", s)
+		}
+	}
+
+	// 2. 6th and 7th runs -> enter 4+1 overflow mode (4 direct + 1 summary card = 5 total).
+	for i := 6; i <= 7; i++ {
+		now = now.Add(time.Second)
+		cid := "cid-" + string(rune('0'+i))
+		disp.SyncState(context.Background(), cid, "任务"+string(rune('0'+i)), "RUNNING", i, "正在执行", false)
+	}
+	snaps = disp.ActiveSnapshots()
+	if len(snaps) != 5 {
+		t.Fatalf("expected exactly 5 displayed cards at N=7 (4+1), got %d", len(snaps))
+	}
+	last := snaps[len(snaps)-1]
+	if last.CascadeID != liveActivityOverflowSummaryID {
+		t.Fatalf("expected 5th slot to be overflow summary card, got %q", last.CascadeID)
+	}
+	if last.State.ConversationTitle != "其余 3 个对话运行中" || last.State.StepCount != 3 {
+		t.Fatalf("unexpected overflow summary state at N=7: %+v", last.State)
+	}
+
+	// 3. 7th run becomes WAITING_APPROVAL -> preempts a non-pending direct slot into top 4.
+	now = now.Add(2 * time.Second)
+	disp.SyncState(context.Background(), "cid-7", "任务7", "WAITING_APPROVAL", 8, "待确认命令: rm", true)
+	snaps = disp.ActiveSnapshots()
+	if len(snaps) != 5 {
+		t.Fatalf("expected 5 cards after preemption, got %d", len(snaps))
+	}
+	if snaps[0].CascadeID != "cid-7" || !snaps[0].State.HasPendingAction {
+		t.Fatalf("expected pending cid-7 promoted to first slot, got %+v", snaps[0])
+	}
+	if snaps[4].CascadeID != liveActivityOverflowSummaryID || snaps[4].State.StepCount != 3 {
+		t.Fatalf("expected overflow summary still holding 3 others, got %+v", snaps[4])
+	}
+
+	// 4. End 2 overflow runs (7 -> 6 -> 5): hysteresis keeps 4+1 mode at N=5 without 5<->6 churn.
+	now = now.Add(2 * time.Second)
+	disp.EndSession(context.Background(), "cid-6", "任务6", "COMPLETED", 6)
+	now = now.Add(2 * time.Second)
+	disp.EndSession(context.Background(), "cid-1", "任务1", "COMPLETED", 1)
+	snaps = disp.ActiveSnapshots()
+	if len(snaps) != 5 || snaps[4].CascadeID != liveActivityOverflowSummaryID || snaps[4].State.StepCount != 1 {
+		t.Fatalf("expected hysteresis 4+1 (1 in summary) at N=5, got %+v", snaps)
+	}
+
+	// 5. End 1 more run (5 -> 4): exits overflow mode cleanly -> 4 pure independent cards, summary dismissed.
+	now = now.Add(2 * time.Second)
+	disp.EndSession(context.Background(), "cid-2", "任务2", "COMPLETED", 2)
+	snaps = disp.ActiveSnapshots()
+	if len(snaps) != 4 {
+		t.Fatalf("expected 4 independent cards after exiting overflow at N=4, got %d: %+v", len(snaps), snaps)
+	}
+	for _, s := range snaps {
+		if s.CascadeID == liveActivityOverflowSummaryID {
+			t.Fatalf("overflow summary should be dismissed at N=4, still present: %+v", s)
+		}
+	}
+}

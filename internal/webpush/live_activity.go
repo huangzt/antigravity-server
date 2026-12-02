@@ -29,7 +29,9 @@ const (
 
 	liveActivityAttributesType      = "AgentActivityAttributes"
 	liveActivityTestCascadeID       = "la-test-preview"
+	liveActivityOverflowSummaryID   = "__agy_overflow_summary__"
 	liveActivityMaxConcurrentCards  = 5
+	liveActivityOverflowDirectSlots = 4
 	liveActivityMinRoutineInterval  = 15 * time.Second
 	liveActivityStartRunTTL         = 90 * time.Second // if iOS never reports an activityToken within 90s (e.g. swallowed while foregrounded), allow retry
 	liveActivityMemberTTL           = 30 * time.Minute
@@ -389,7 +391,7 @@ func (s *LiveActivityStore) ListTrackedCascades() []string {
 			continue
 		}
 		for cid, tok := range d.ActivityTokens {
-			if tok == "" || strings.HasPrefix(cid, "la-test-") {
+			if tok == "" || strings.HasPrefix(cid, "la-test-") || cid == liveActivityOverflowSummaryID {
 				continue
 			}
 			if _, ok := seen[cid]; !ok {
@@ -644,6 +646,21 @@ type liveActivityTrack struct {
 	failCount        map[string]int
 }
 
+type liveActivityPoolEntry struct {
+	cascadeID string
+	state     LiveActivityContentState
+	pending   bool
+	firstSeen time.Time
+	lastSeen  time.Time
+}
+
+type liveActivitySlotDiff struct {
+	demoted        []liveActivityPoolEntry
+	promoted       []liveActivityPoolEntry
+	summaryUpsert  *LiveActivityContentState
+	summaryDismiss bool
+}
+
 type liveActivityEndedSnapshot struct {
 	title       string
 	finalStatus string
@@ -659,18 +676,23 @@ type liveActivityQueuedJob struct {
 }
 
 // LiveActivityDispatcher converts Antigravity summary updates into serialized,
-// throttled, card-capped APNs Live Activity pushes.
+// throttled, card-capped APNs Live Activity pushes (up to 5 independent cards,
+// switching smoothly to 4 independent cards + 1 overflow summary card with
+// hysteresis when 6+ conversations run concurrently).
 type LiveActivityDispatcher struct {
-	mu             sync.Mutex
-	apns           *APNSSender
-	store          *LiveActivityStore
-	nowFunc        func() time.Time
-	tracks         map[string]*liveActivityTrack
-	members        map[string]*liveActivityMember
-	endedAt        map[string]time.Time
-	endedSnapshots map[string]liveActivityEndedSnapshot
-	latestStates   map[string]LiveActivityContentState
-	cascadeStripes [64]sync.Mutex
+	mu                sync.Mutex
+	apns              *APNSSender
+	store             *LiveActivityStore
+	nowFunc           func() time.Time
+	tracks            map[string]*liveActivityTrack
+	members           map[string]*liveActivityMember // conversations currently assigned a direct card slot
+	activePool        map[string]*liveActivityPoolEntry
+	overflowMode      bool
+	overflowStartedAt time.Time
+	endedAt           map[string]time.Time
+	endedSnapshots    map[string]liveActivityEndedSnapshot
+	latestStates      map[string]LiveActivityContentState // currently displayed cards (direct + optional summary)
+	cascadeStripes    [64]sync.Mutex
 
 	coalesceMu       sync.Mutex
 	pendingJobs      map[string]liveActivityQueuedJob
@@ -688,6 +710,7 @@ func NewLiveActivityDispatcher(apns *APNSSender, store *LiveActivityStore) *Live
 		nowFunc:          time.Now,
 		tracks:           make(map[string]*liveActivityTrack),
 		members:          make(map[string]*liveActivityMember),
+		activePool:       make(map[string]*liveActivityPoolEntry),
 		endedAt:          make(map[string]time.Time),
 		endedSnapshots:   make(map[string]liveActivityEndedSnapshot),
 		latestStates:     make(map[string]LiveActivityContentState),
@@ -763,10 +786,19 @@ func (d *LiveActivityDispatcher) runCoalesceWorker() {
 	}
 }
 
-func (d *LiveActivityDispatcher) admitLocked(cascadeID string, pending bool, title string, steps int, now time.Time) (allowed bool, victimID string, victim *liveActivityMember) {
-	for cid, m := range d.members {
-		if cid != cascadeID && now.Sub(m.lastSeen) > liveActivityMemberTTL {
+func (d *LiveActivityDispatcher) pruneStaleLocked(skipCascadeID string, now time.Time) {
+	for cid, p := range d.activePool {
+		if cid != skipCascadeID && now.Sub(p.lastSeen) > liveActivityMemberTTL {
+			delete(d.activePool, cid)
 			delete(d.members, cid)
+			delete(d.tracks, cid)
+			delete(d.latestStates, cid)
+		}
+	}
+	for cid, m := range d.members {
+		if cid != skipCascadeID && (now.Sub(m.lastSeen) > liveActivityMemberTTL || d.activePool[cid] == nil) {
+			delete(d.members, cid)
+			delete(d.latestStates, cid)
 		}
 	}
 	for cid, ts := range d.endedAt {
@@ -775,41 +807,235 @@ func (d *LiveActivityDispatcher) admitLocked(cascadeID string, pending bool, tit
 			delete(d.endedSnapshots, cid)
 		}
 	}
-	if m, ok := d.members[cascadeID]; ok {
-		m.pending = pending
-		m.lastSeen = now
-		m.title = title
-		m.steps = steps
-		return true, "", nil
+}
+
+// reconcileSlotsLocked computes the 4+1 slot assignment with hysteresis:
+//   - Enter overflow mode (4 direct + 1 summary card) when activePool >= 6.
+//   - Stay in overflow mode while activePool >= 5 (prevents 5<->6 churn).
+//   - Exit overflow mode back to pure direct cards when activePool <= 4.
+//
+// Existing direct-slot holders stay sticky unless evicted for overflow capacity
+// or preempted by a higher-priority pending-approval conversation.
+func (d *LiveActivityDispatcher) reconcileSlotsLocked(now time.Time) liveActivitySlotDiff {
+	var diff liveActivitySlotDiff
+
+	total := len(d.activePool)
+	wasOverflow := d.overflowMode
+	if !d.overflowMode && total > liveActivityMaxConcurrentCards {
+		d.overflowMode = true
+		d.overflowStartedAt = now
+	} else if d.overflowMode && total <= liveActivityOverflowDirectSlots {
+		d.overflowMode = false
+		d.overflowStartedAt = time.Time{}
 	}
-	nm := &liveActivityMember{
-		pending:  pending,
-		lastSeen: now,
-		title:    title,
-		steps:    steps,
+
+	directLimit := liveActivityMaxConcurrentCards
+	if d.overflowMode {
+		directLimit = liveActivityOverflowDirectSlots
 	}
-	if len(d.members) < liveActivityMaxConcurrentCards {
-		d.members[cascadeID] = nm
-		return true, "", nil
+
+	// Remove any member no longer in activePool.
+	for cid := range d.members {
+		if d.activePool[cid] == nil {
+			delete(d.members, cid)
+			delete(d.latestStates, cid)
+		}
 	}
-	if !pending {
-		return false, "", nil
+
+	// Helper: pick weakest direct member (non-pending first, then oldest lastSeen).
+	pickWeakestDirect := func(allowPending bool) string {
+		victimID := ""
+		var victimEntry *liveActivityPoolEntry
+		for cid := range d.members {
+			e := d.activePool[cid]
+			if e == nil {
+				continue
+			}
+			if !allowPending && e.pending {
+				continue
+			}
+			if victimID == "" ||
+				(victimEntry.pending && !e.pending) ||
+				(victimEntry.pending == e.pending && e.lastSeen.Before(victimEntry.lastSeen)) {
+				victimID = cid
+				victimEntry = e
+			}
+		}
+		return victimID
 	}
-	for cid, m := range d.members {
-		if m.pending {
+
+	// 1. If entering overflow mode reduced directLimit (5 -> 4), demote the weakest direct card into summary.
+	for len(d.members) > directLimit {
+		vID := pickWeakestDirect(true)
+		if vID == "" {
+			break
+		}
+		if e := d.activePool[vID]; e != nil {
+			diff.demoted = append(diff.demoted, *e)
+		}
+		delete(d.members, vID)
+		delete(d.tracks, vID)
+		delete(d.latestStates, vID)
+	}
+
+	// Collect overflow candidates sorted by priority (pending first, then most recently active).
+	var candidates []*liveActivityPoolEntry
+	for cid, e := range d.activePool {
+		if d.members[cid] == nil {
+			candidates = append(candidates, e)
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].pending != candidates[j].pending {
+			return candidates[i].pending
+		}
+		if !candidates[i].lastSeen.Equal(candidates[j].lastSeen) {
+			return candidates[i].lastSeen.After(candidates[j].lastSeen)
+		}
+		return candidates[i].cascadeID < candidates[j].cascadeID
+	})
+
+	// 2. Fill empty direct slots from highest-priority candidates.
+	for _, cand := range candidates {
+		if len(d.members) < directLimit {
+			d.members[cand.cascadeID] = &liveActivityMember{
+				pending:  cand.pending,
+				lastSeen: cand.lastSeen,
+				title:    cand.state.ConversationTitle,
+				steps:    cand.state.StepCount,
+			}
+			d.latestStates[cand.cascadeID] = cand.state
+			diff.promoted = append(diff.promoted, *cand)
 			continue
 		}
-		if victimID == "" || m.lastSeen.Before(d.members[victimID].lastSeen) {
-			victimID = cid
+		// 3. Preempt oldest non-pending direct card if a pending-approval conversation is waiting in overflow.
+		if cand.pending {
+			vID := pickWeakestDirect(false)
+			if vID == "" {
+				continue
+			}
+			if ve := d.activePool[vID]; ve != nil {
+				diff.demoted = append(diff.demoted, *ve)
+			}
+			delete(d.members, vID)
+			delete(d.tracks, vID)
+			delete(d.latestStates, vID)
+
+			d.members[cand.cascadeID] = &liveActivityMember{
+				pending:  cand.pending,
+				lastSeen: cand.lastSeen,
+				title:    cand.state.ConversationTitle,
+				steps:    cand.state.StepCount,
+			}
+			d.latestStates[cand.cascadeID] = cand.state
+			diff.promoted = append(diff.promoted, *cand)
 		}
 	}
-	if victimID == "" {
-		return false, "", nil
+
+	// Refresh metadata on remaining direct members.
+	for cid, m := range d.members {
+		if e := d.activePool[cid]; e != nil {
+			m.pending = e.pending
+			m.lastSeen = e.lastSeen
+			m.title = e.state.ConversationTitle
+			m.steps = e.state.StepCount
+			d.latestStates[cid] = e.state
+		}
 	}
-	vm := d.members[victimID]
-	delete(d.members, victimID)
-	d.members[cascadeID] = nm
-	return true, victimID, vm
+
+	// 4. Build or dismiss the 5th-slot overflow summary card.
+	if d.overflowMode {
+		var overflowEntries []*liveActivityPoolEntry
+		for cid, e := range d.activePool {
+			if d.members[cid] == nil {
+				overflowEntries = append(overflowEntries, e)
+			}
+		}
+		if len(overflowEntries) > 0 {
+			summaryState := buildOverflowSummaryState(overflowEntries, d.overflowStartedAt, now)
+			d.latestStates[liveActivityOverflowSummaryID] = summaryState
+			delete(d.endedSnapshots, liveActivityOverflowSummaryID)
+			delete(d.endedAt, liveActivityOverflowSummaryID)
+			diff.summaryUpsert = &summaryState
+		} else {
+			d.overflowMode = false
+			d.overflowStartedAt = time.Time{}
+			if wasOverflow {
+				delete(d.tracks, liveActivityOverflowSummaryID)
+				delete(d.latestStates, liveActivityOverflowSummaryID)
+				diff.summaryDismiss = true
+			}
+		}
+	} else if wasOverflow {
+		delete(d.tracks, liveActivityOverflowSummaryID)
+		delete(d.latestStates, liveActivityOverflowSummaryID)
+		diff.summaryDismiss = true
+	}
+
+	return diff
+}
+
+func buildOverflowSummaryState(overflow []*liveActivityPoolEntry, startedAt, now time.Time) LiveActivityContentState {
+	sort.Slice(overflow, func(i, j int) bool {
+		if overflow[i].pending != overflow[j].pending {
+			return overflow[i].pending
+		}
+		if !overflow[i].lastSeen.Equal(overflow[j].lastSeen) {
+			return overflow[i].lastSeen.After(overflow[j].lastSeen)
+		}
+		return overflow[i].cascadeID < overflow[j].cascadeID
+	})
+
+	pendingCount := 0
+	runningTasks := 0
+	var parts []string
+	for idx, e := range overflow {
+		if e.pending {
+			pendingCount++
+		}
+		runningTasks += e.state.RunningTaskCount
+		if idx < 3 {
+			label := compactLine(e.state.ConversationTitle, 18)
+			if label == "" {
+				label = "未命名对话"
+			}
+			if e.pending {
+				label += "(待审批)"
+			}
+			parts = append(parts, label)
+		}
+	}
+
+	title := fmt.Sprintf("其余 %d 个对话运行中", len(overflow))
+	status := "RUNNING"
+	if pendingCount > 0 {
+		title = fmt.Sprintf("其余 %d 个对话（含 %d 待审批）", len(overflow), pendingCount)
+		status = "WAITING_APPROVAL"
+	}
+
+	action := strings.Join(parts, "、")
+	if len(overflow) > 3 {
+		action += fmt.Sprintf(" 等 %d 个对话", len(overflow))
+	}
+	if action == "" {
+		action = "轻点进入 App 查看全部运行中的对话"
+	}
+
+	effStart := startedAt
+	if effStart.IsZero() {
+		effStart = now
+	}
+
+	return LiveActivityContentState{
+		ConversationTitle: compactLine(title, 40),
+		Status:            status,
+		StepCount:         len(overflow),
+		LatestAction:      compactLine(action, 96),
+		RunningTaskCount:  runningTasks,
+		HasPendingAction:  pendingCount > 0,
+		StartedAt:         float64(effStart.Unix()),
+		LastUpdated:       float64(now.Unix()),
+	}
 }
 
 // SyncState pushes a Live Activity start or update for a running or waiting conversation.
@@ -817,7 +1043,8 @@ func (d *LiveActivityDispatcher) SyncState(ctx context.Context, cascadeID, title
 	d.SyncDetailedState(ctx, cascadeID, title, status, stepCount, latestAction, hasPending, 0, "", "", time.Time{})
 }
 
-// SyncDetailedState pushes a Live Activity start or update including active background command metadata.
+// SyncDetailedState updates the active conversation pool, reconciles the 4+1
+// slot assignment with boundary hysteresis, and delivers throttled APNs pushes.
 func (d *LiveActivityDispatcher) SyncDetailedState(
 	ctx context.Context,
 	cascadeID, title, status string,
@@ -833,11 +1060,9 @@ func (d *LiveActivityDispatcher) SyncDetailedState(
 		return
 	}
 	cascadeID = strings.TrimSpace(cascadeID)
-	if cascadeID == "" {
+	if cascadeID == "" || cascadeID == liveActivityOverflowSummaryID {
 		return
 	}
-
-	defer d.lockCascade(cascadeID)()
 
 	now := d.nowFunc()
 	cleanTitle := normalizeLiveActivityTitle(sanitizePushText(title))
@@ -853,50 +1078,30 @@ func (d *LiveActivityDispatcher) SyncDetailedState(
 		}
 	}
 
+	unlockSelf := d.lockCascade(cascadeID)
+
 	d.mu.Lock()
 	if ended, ok := d.endedAt[cascadeID]; ok && now.Sub(ended) < 3*time.Second {
 		d.mu.Unlock()
+		unlockSelf()
 		return
 	}
-	allowed, victimID, victim := d.admitLocked(cascadeID, hasPending, cleanTitle, stepCount, now)
-	if !allowed {
-		d.mu.Unlock()
-		return
-	}
-	if victimID != "" {
-		delete(d.tracks, victimID)
-		delete(d.latestStates, victimID)
-		d.endedAt[victimID] = now
-	}
-
+	d.pruneStaleLocked(cascadeID, now)
 	delete(d.endedSnapshots, cascadeID)
-	tr, exists := d.tracks[cascadeID]
-	if !exists {
-		tr = &liveActivityTrack{
-			lastHashByDevice: make(map[string]string),
-			lastSentByDevice: make(map[string]time.Time),
-			retryAfter:       make(map[string]time.Time),
-			failCount:        make(map[string]int),
-			startedAt:        now,
-		}
-		d.tracks[cascadeID] = tr
-	}
-	if !startedAt.IsZero() && startedAt.Before(tr.startedAt) {
-		tr.startedAt = startedAt
-	}
-	effectiveStart := tr.startedAt
-	d.mu.Unlock()
 
-	if victimID != "" && victim != nil {
-		// Evict asynchronously under victimID's own stripe lock so high-priority
-		// approval pushes are never stalled and victimID pushes remain serialized.
-		go func(vID, vTitle string, vSteps int) {
-			defer d.lockCascade(vID)()
-			evictCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			d.store.ClearStartedForCascade(vID)
-			d.sendEnd(evictCtx, vID, vTitle, "COMPLETED", vSteps, "", d.nowFunc(), time.Second, true)
-		}(victimID, victim.title, victim.steps)
+	entry, existedInPool := d.activePool[cascadeID]
+	if !existedInPool {
+		effStart := now
+		if !startedAt.IsZero() && startedAt.Before(effStart) {
+			effStart = startedAt
+		}
+		entry = &liveActivityPoolEntry{
+			cascadeID: cascadeID,
+			firstSeen: effStart,
+		}
+		d.activePool[cascadeID] = entry
+	} else if !startedAt.IsZero() && startedAt.Before(entry.firstSeen) {
+		entry.firstSeen = startedAt
 	}
 
 	state := LiveActivityContentState{
@@ -908,39 +1113,104 @@ func (d *LiveActivityDispatcher) SyncDetailedState(
 		ActiveTaskTitle:   compactLine(sanitizePushText(activeTaskTitle), 44),
 		ActiveTaskCommand: compactLine(sanitizePushText(activeTaskCommand), 68),
 		HasPendingAction:  hasPending,
-		StartedAt:         float64(effectiveStart.Unix()),
+		StartedAt:         float64(entry.firstSeen.Unix()),
 		LastUpdated:       float64(now.Unix()),
 	}
-	stateHash := hashLiveActivityState(state)
+	entry.state = state
+	entry.pending = hasPending
+	entry.lastSeen = now
 
-	targets := d.store.ListTargets(cascadeID, true, now)
+	diff := d.reconcileSlotsLocked(now)
+	selfIsDirect := d.members[cascadeID] != nil
+	d.mu.Unlock()
+
+	if selfIsDirect {
+		d.pushCardStateLocked(ctx, cascadeID, state, now, false)
+	}
+	unlockSelf()
+
+	// Apply slot transitions for other cards outside cascadeID's stripe lock to prevent stripe collisions.
+	d.applySlotDiff(ctx, cascadeID, diff, now)
+}
+
+func (d *LiveActivityDispatcher) applySlotDiff(ctx context.Context, skipPromoteID string, diff liveActivitySlotDiff, now time.Time) {
+	for _, dem := range diff.demoted {
+		func(e liveActivityPoolEntry) {
+			defer d.lockCascade(e.cascadeID)()
+			d.store.ClearStartedForCascade(e.cascadeID)
+			d.sendEnd(ctx, e.cascadeID, e.state.ConversationTitle, "COMPLETED", e.state.StepCount, "已收纳至后台汇总卡片", now, time.Second, true)
+		}(dem)
+	}
+
+	for _, prom := range diff.promoted {
+		if prom.cascadeID == skipPromoteID {
+			continue
+		}
+		func(e liveActivityPoolEntry) {
+			defer d.lockCascade(e.cascadeID)()
+			d.pushCardStateLocked(ctx, e.cascadeID, e.state, now, true)
+		}(prom)
+	}
+
+	if diff.summaryDismiss {
+		func() {
+			defer d.lockCascade(liveActivityOverflowSummaryID)()
+			d.store.ClearStartedForCascade(liveActivityOverflowSummaryID)
+			d.sendEnd(ctx, liveActivityOverflowSummaryID, "其余对话汇总", "COMPLETED", 1, "全部对话已展开展示", now, time.Second, true)
+		}()
+	} else if diff.summaryUpsert != nil {
+		st := *diff.summaryUpsert
+		func() {
+			defer d.lockCascade(liveActivityOverflowSummaryID)()
+			d.pushCardStateLocked(ctx, liveActivityOverflowSummaryID, st, now, true)
+		}()
+	}
+}
+
+// pushCardStateLocked sends a start/update push for cardID. Caller MUST hold lockCascade(cardID).
+func (d *LiveActivityDispatcher) pushCardStateLocked(ctx context.Context, cardID string, state LiveActivityContentState, now time.Time, forceCriticalOnChange bool) {
+	targets := d.store.ListTargets(cardID, true, now)
 	if len(targets) == 0 {
 		return
 	}
+	stateHash := hashLiveActivityState(state)
 
 	d.mu.Lock()
-	curTr := d.tracks[cascadeID]
-	if curTr == nil {
-		// Evicted or ended while preparing state; abort to prevent resurrecting the card.
+	// Confirm this card is still an active displayed slot before pushing.
+	if _, stillActive := d.latestStates[cardID]; !stillActive {
 		d.mu.Unlock()
 		return
 	}
-	d.latestStates[cascadeID] = state
-	isCritical := !exists || curTr.lastStatus != state.Status || curTr.lastPending != state.HasPendingAction
+	tr, exists := d.tracks[cardID]
+	if !exists {
+		tr = &liveActivityTrack{
+			lastHashByDevice: make(map[string]string),
+			lastSentByDevice: make(map[string]time.Time),
+			retryAfter:       make(map[string]time.Time),
+			failCount:        make(map[string]int),
+			startedAt:        now,
+		}
+		d.tracks[cardID] = tr
+	}
+	isCritical := !exists ||
+		tr.lastStatus != state.Status ||
+		tr.lastPending != state.HasPendingAction ||
+		(forceCriticalOnChange && cardID == liveActivityOverflowSummaryID)
+
 	var toSend []LiveActivityTarget
 	for _, t := range targets {
-		if until, ok := curTr.retryAfter[t.DeviceID]; ok && now.Before(until) {
+		if until, ok := tr.retryAfter[t.DeviceID]; ok && now.Before(until) {
 			continue
 		}
 		if t.IsStart {
 			toSend = append(toSend, t)
 			continue
 		}
-		lastSent := curTr.lastSentByDevice[t.DeviceID]
+		lastSent := tr.lastSentByDevice[t.DeviceID]
 		if !isCritical && !lastSent.IsZero() && now.Sub(lastSent) < liveActivityMinRoutineInterval {
 			continue
 		}
-		if curTr.lastHashByDevice[t.DeviceID] == stateHash {
+		if tr.lastHashByDevice[t.DeviceID] == stateHash {
 			continue
 		}
 		toSend = append(toSend, t)
@@ -967,33 +1237,33 @@ func (d *LiveActivityDispatcher) SyncDetailedState(
 		}
 		if target.IsStart {
 			// Mark started BEFORE network call while holding per-cascade lock so no concurrent start can race.
-			d.store.MarkStarted(target.DeviceID, cascadeID, now)
+			d.store.MarkStarted(target.DeviceID, cardID, now)
 			req.Event = "start"
 			req.Priority = 10
 			req.AttributesType = liveActivityAttributesType
 			req.Attributes = &LiveActivityAttributes{
-				ConversationTitle: cleanTitle,
-				CascadeID:         cascadeID,
+				ConversationTitle: state.ConversationTitle,
+				CascadeID:         cardID,
 			}
-			req.AlertTitle = cleanTitle
-			req.AlertBody = cleanAction
+			req.AlertTitle = state.ConversationTitle
+			req.AlertBody = state.LatestAction
 			req.InputPushToken = true
 		}
 
 		err := d.apns.SendLiveActivity(ctx, target, req)
 		if err != nil {
 			if target.IsStart {
-				d.store.ClearStarted(target.DeviceID, cascadeID)
+				d.store.ClearStarted(target.DeviceID, cardID)
 			}
 			if errors.Is(err, ErrSubscriptionGone) {
 				if target.IsStart {
 					d.store.ClearPushToStartToken(target.DeviceID, target.Token)
 				} else {
-					_ = d.store.RemoveActivityToken(target.DeviceID, cascadeID)
+					_ = d.store.RemoveActivityToken(target.DeviceID, cardID)
 				}
 			}
 			d.mu.Lock()
-			if cur := d.tracks[cascadeID]; cur != nil {
+			if cur := d.tracks[cardID]; cur != nil {
 				delete(cur.lastHashByDevice, target.DeviceID)
 				fc := cur.failCount[target.DeviceID] + 1
 				cur.failCount[target.DeviceID] = fc
@@ -1008,14 +1278,14 @@ func (d *LiveActivityDispatcher) SyncDetailedState(
 				cur.retryAfter[target.DeviceID] = now.Add(backoff)
 			}
 			d.mu.Unlock()
-			log.Printf("[apns-la] %s failed for %s (%s): %v", req.Event, target.Label, cascadeID, err)
+			log.Printf("[apns-la] %s failed for %s (%s): %v", req.Event, target.Label, cardID, err)
 			continue
 		}
 
 		anySucceeded = true
-		log.Printf("[apns-la] %s OK -> %s (cascade=%s step=%d status=%s)", req.Event, target.Label, cascadeID, state.StepCount, state.Status)
+		log.Printf("[apns-la] %s OK -> %s (cascade=%s step=%d status=%s)", req.Event, target.Label, cardID, state.StepCount, state.Status)
 		d.mu.Lock()
-		if cur := d.tracks[cascadeID]; cur != nil {
+		if cur := d.tracks[cardID]; cur != nil {
 			cur.lastHashByDevice[target.DeviceID] = stateHash
 			cur.lastSentByDevice[target.DeviceID] = now
 			delete(cur.failCount, target.DeviceID)
@@ -1026,7 +1296,7 @@ func (d *LiveActivityDispatcher) SyncDetailedState(
 
 	if anySucceeded {
 		d.mu.Lock()
-		if cur := d.tracks[cascadeID]; cur != nil {
+		if cur := d.tracks[cardID]; cur != nil {
 			cur.lastStatus = state.Status
 			cur.lastPending = state.HasPendingAction
 		}
@@ -1062,26 +1332,41 @@ func (d *LiveActivityDispatcher) EndSessionWithSummary(ctx context.Context, casc
 	delete(d.pendingJobs, cascadeID)
 	d.coalesceMu.Unlock()
 
-	defer d.lockCascade(cascadeID)()
+	unlockSelf := d.lockCascade(cascadeID)
 
 	now := d.nowFunc()
 	d.mu.Lock()
+	wasDirect := d.members[cascadeID] != nil || d.tracks[cascadeID] != nil || cascadeID == liveActivityTestCascadeID
 	delete(d.tracks, cascadeID)
 	delete(d.members, cascadeID)
+	delete(d.activePool, cascadeID)
 	delete(d.latestStates, cascadeID)
 	d.endedAt[cascadeID] = now
-	d.endedSnapshots[cascadeID] = liveActivityEndedSnapshot{
-		title:       title,
-		finalStatus: finalStatus,
-		stepCount:   stepCount,
-		summary:     summary,
-		retention:   retention,
-		endedAt:     now,
+	if wasDirect {
+		d.endedSnapshots[cascadeID] = liveActivityEndedSnapshot{
+			title:       title,
+			finalStatus: finalStatus,
+			stepCount:   stepCount,
+			summary:     summary,
+			retention:   retention,
+			endedAt:     now,
+		}
+	}
+	var diff liveActivitySlotDiff
+	if cascadeID != liveActivityTestCascadeID && cascadeID != liveActivityOverflowSummaryID {
+		diff = d.reconcileSlotsLocked(now)
 	}
 	d.mu.Unlock()
 
 	d.store.ClearStartedForCascade(cascadeID)
-	d.sendEnd(ctx, cascadeID, title, finalStatus, stepCount, summary, now, retention, false)
+	if wasDirect {
+		d.sendEnd(ctx, cascadeID, title, finalStatus, stepCount, summary, now, retention, false)
+	}
+	unlockSelf()
+
+	if cascadeID != liveActivityTestCascadeID && cascadeID != liveActivityOverflowSummaryID {
+		d.applySlotDiff(ctx, "", diff, now)
+	}
 }
 
 // OnActivityTokenRegistered reconciles a newly reported per-activity update token.
@@ -1208,20 +1493,18 @@ type LiveActivityActiveSnapshot struct {
 	State     LiveActivityContentState `json:"state"`
 }
 
-// ActiveSnapshots returns all currently active (non-ended) conversations for
-// foreground/background-transition local ActivityKit synchronization, ordered
-// with pending-approval sessions first, then most recently updated.
+// ActiveSnapshots returns the exact displayed cards (up to 5 independent cards,
+// or 4 independent cards + 1 overflow summary card when 6+ conversations run),
+// ordered with pending-approval sessions first, summary card last.
 func (d *LiveActivityDispatcher) ActiveSnapshots() []LiveActivityActiveSnapshot {
 	if d == nil {
 		return nil
 	}
 	now := d.nowFunc()
 	d.mu.Lock()
+	d.pruneStaleLocked("", now)
 	out := make([]LiveActivityActiveSnapshot, 0, len(d.latestStates))
 	for cid, st := range d.latestStates {
-		if m, ok := d.members[cid]; ok && now.Sub(m.lastSeen) > liveActivityMemberTTL {
-			continue
-		}
 		out = append(out, LiveActivityActiveSnapshot{
 			CascadeID: cid,
 			State:     st,
@@ -1229,6 +1512,11 @@ func (d *LiveActivityDispatcher) ActiveSnapshots() []LiveActivityActiveSnapshot 
 	}
 	d.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
+		iSum := out[i].CascadeID == liveActivityOverflowSummaryID
+		jSum := out[j].CascadeID == liveActivityOverflowSummaryID
+		if iSum != jSum {
+			return !iSum // always put overflow summary card in the 5th slot
+		}
 		if out[i].State.HasPendingAction != out[j].State.HasPendingAction {
 			return out[i].State.HasPendingAction
 		}

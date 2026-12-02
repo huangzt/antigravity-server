@@ -85,6 +85,7 @@ final class LiveActivityManager: ObservableObject {
 
     private static let deviceIdStorageKey = "agy_mobile_live_activity_device_id_v1"
     private static let legacyCookieDefaultsKey = "agy_mobile_live_activity_cookies_v1"
+    private static let overflowSummaryCascadeID = "__agy_overflow_summary__"
     private static let maxConcurrentCards = 5
 
     private var observersStarted = false
@@ -402,18 +403,25 @@ final class LiveActivityManager: ObservableObject {
         }
 
         let serverActiveIds = Set(items.map { $0.cascadeId })
+        let serverInOverflowMode = serverActiveIds.contains(Self.overflowSummaryCascadeID)
         for (cid, act) in aliveByCascade where !cid.hasPrefix("la-test-") && !serverActiveIds.contains(cid) {
-            let st = act.content.state.status
-            if st == "RUNNING" || st == "WAITING_APPROVAL" {
-                let doneState = AgentActivityAttributes.ContentState(
-                    conversationTitle: act.content.state.conversationTitle,
-                    status: "COMPLETED",
-                    stepCount: act.content.state.stepCount,
-                    latestAction: "任务已完成，轻点查看结果",
-                    hasPendingAction: false,
-                    lastUpdated: Date()
-                )
-                await act.end(.init(state: doneState, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(600)))
+            if cid == Self.overflowSummaryCascadeID || serverInOverflowMode {
+                // Summary card dismissed (exited overflow mode) or card demoted into the overflow summary:
+                // dismiss immediately without leaving a misleading "COMPLETED" retained card.
+                await act.end(nil, dismissalPolicy: .immediate)
+            } else {
+                let st = act.content.state.status
+                if st == "RUNNING" || st == "WAITING_APPROVAL" {
+                    let doneState = AgentActivityAttributes.ContentState(
+                        conversationTitle: act.content.state.conversationTitle,
+                        status: "COMPLETED",
+                        stepCount: act.content.state.stepCount,
+                        latestAction: "任务已完成，轻点查看结果",
+                        hasPendingAction: false,
+                        lastUpdated: Date()
+                    )
+                    await act.end(.init(state: doneState, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(600)))
+                }
             }
             aliveByCascade.removeValue(forKey: cid)
         }

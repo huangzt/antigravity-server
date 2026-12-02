@@ -3,10 +3,12 @@ import Foundation
 import SwiftUI
 import WidgetKit
 
+private let overflowSummaryCascadeID = "__agy_overflow_summary__"
+
 struct AgentActivityWidget: Widget {
     private func deepLinkURL(for attributes: AgentActivityAttributes) -> URL? {
         let cid = attributes.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cid.isEmpty, !cid.hasPrefix("la-test-") else {
+        guard !cid.isEmpty, !cid.hasPrefix("la-test-"), cid != overflowSummaryCascadeID else {
             return URL(string: "antigravity://home")
         }
         return URL(string: "antigravity://c/\(cid)")
@@ -76,10 +78,15 @@ struct AgentActivityWidget: Widget {
 
     @ViewBuilder
     private func compactTrailingView(context: ActivityViewContext<AgentActivityAttributes>) -> some View {
+        let isSummary = context.attributes.cascadeId == overflowSummaryCascadeID
         if context.state.hasPendingAction {
             Text("待确认")
                 .font(.system(size: 12.5, weight: .bold))
                 .foregroundColor(.orange)
+        } else if isSummary {
+            Text("+\(String(context.state.stepCount)) 对话")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundColor(Color(red: 0.45, green: 0.84, blue: 1.0))
         } else if context.state.status == "COMPLETED" {
             Text("已完成")
                 .font(.system(size: 12.5, weight: .bold))
@@ -109,6 +116,7 @@ struct AgentActivityWidget: Widget {
 
     @ViewBuilder
     private func expandedTrailingBadge(context: ActivityViewContext<AgentActivityAttributes>) -> some View {
+        let isSummary = context.attributes.cascadeId == overflowSummaryCascadeID
         if context.state.hasPendingAction {
             Text("待审批")
                 .font(.system(size: 11, weight: .bold))
@@ -116,6 +124,14 @@ struct AgentActivityWidget: Widget {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(Color.orange.opacity(0.22))
+                .clipShape(Capsule())
+        } else if isSummary {
+            Text("后台汇总")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(Color(red: 0.45, green: 0.84, blue: 1.0))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.cyan.opacity(0.22))
                 .clipShape(Capsule())
         } else if context.state.status == "COMPLETED" {
             Text("已完成")
@@ -164,20 +180,24 @@ struct AgentActivityWidget: Widget {
 private struct AgentExpandedBottomView: View {
     let context: ActivityViewContext<AgentActivityAttributes>
 
+    private var isSummary: Bool {
+        context.attributes.cascadeId == overflowSummaryCascadeID
+    }
+
     private var isTerminal: Bool {
         let st = context.state.status
         return st == "COMPLETED" || st == "FAILED" || st == "CANCELLED"
     }
 
     private var hasRunningTaskChip: Bool {
-        !isTerminal && !context.state.hasPendingAction &&
+        !isSummary && !isTerminal && !context.state.hasPendingAction &&
             (context.state.runningTaskCount > 0 || !(context.state.activeTaskCommand ?? "").isEmpty)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("当前第 \(String(context.state.stepCount)) 步")
+                Text(isSummary ? "后台并发运行中" : "当前第 \(String(context.state.stepCount)) 步")
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                     .foregroundColor(Color(red: 0.48, green: 0.78, blue: 1.0))
                     .fixedSize(horizontal: true, vertical: false)
@@ -256,13 +276,17 @@ private struct AgentLockScreenView: View {
     let context: ActivityViewContext<AgentActivityAttributes>
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
+    private var isSummary: Bool {
+        context.attributes.cascadeId == overflowSummaryCascadeID
+    }
+
     private var isTerminal: Bool {
         let st = context.state.status
         return st == "COMPLETED" || st == "FAILED" || st == "CANCELLED"
     }
 
     private var hasRunningTaskChip: Bool {
-        !isTerminal && !context.state.hasPendingAction &&
+        !isSummary && !isTerminal && !context.state.hasPendingAction &&
             (context.state.runningTaskCount > 0 || !(context.state.activeTaskCommand ?? "").isEmpty)
     }
 
@@ -296,7 +320,9 @@ private struct AgentLockScreenView: View {
 
                 HStack(alignment: .top, spacing: 5.5) {
                     let safeAction = redactSensitiveAction(context.state.latestAction)
-                    let iconInfo = dynamicActionIcon(for: safeAction, hasPendingAction: context.state.hasPendingAction, status: context.state.status)
+                    let iconInfo = isSummary && !context.state.hasPendingAction
+                        ? (name: "square.stack.3d.up.fill", color: Color(red: 0.45, green: 0.84, blue: 1.0))
+                        : dynamicActionIcon(for: safeAction, hasPendingAction: context.state.hasPendingAction, status: context.state.status)
                     Image(systemName: iconInfo.name)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(iconInfo.color)
@@ -309,7 +335,7 @@ private struct AgentLockScreenView: View {
                 }
 
                 HStack(spacing: 6) {
-                    Text("第 \(String(context.state.stepCount)) 步")
+                    Text(isSummary ? "轻点查看全部" : "第 \(String(context.state.stepCount)) 步")
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                         .foregroundColor(accentColor)
                         .lineLimit(1)
@@ -429,6 +455,14 @@ private struct AgentLockScreenView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(Color.orange.opacity(0.22))
+                .clipShape(Capsule())
+        } else if isSummary {
+            Text("汇总")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(Color(red: 0.45, green: 0.84, blue: 1.0))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.cyan.opacity(0.22))
                 .clipShape(Capsule())
         } else if context.state.status == "COMPLETED" {
             Text("已完成")
