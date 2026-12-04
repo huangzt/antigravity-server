@@ -198,15 +198,33 @@ func TestAnchorsMatchLiveBundle(t *testing.T) {
 		}
 	}
 
-	// mobile-back-clears-section also tells the titlebar's home hook to treat a selected project as away from home, so
-	// the back button shows there. That part is optional for older bundles and would fail without a word, so check
-	// that it matches and that the hook it flags is the one mobile-new-convo-header rewrites.
+	// mobile-back-clears-section is optional since 2.38, where runtime-ui-adapter intercepts mobile-back-to-home and
+	// renders the project-home back button via React Fiber router. Guard the semantic anchors it depends on.
 	if header := regexpFindSubmatch(mobileNewConvoHeaderRe, mainJS); header == nil {
 		t.Error("mobile-new-convo-header: the home hook was not found")
-	} else if back := regexpFindSubmatch(mobileBackClearsSectionRe, mainJS); back == nil || len(back[1]) == 0 {
-		t.Error("mobile-back-clears-section: the titlebar around the back button was not found; the back button will not show for a selected project")
-	} else if hook := regexp.MustCompile(`b=([a-zA-Z0-9_$]+)\($`).FindSubmatch(back[1]); hook == nil || !bytes.Equal(hook[1], header[1]) {
-		t.Errorf("mobile-back-clears-section: the titlebar flags %q, not the home hook %q", hook, header[1])
+	} else if back := regexpFindSubmatch(mobileBackClearsSectionRe, mainJS); back != nil && len(back[1]) > 0 {
+		if hook := regexp.MustCompile(`b=([a-zA-Z0-9_$]+)\($`).FindSubmatch(back[1]); hook == nil || !bytes.Equal(hook[1], header[1]) {
+			t.Errorf("mobile-back-clears-section: the titlebar flags %q, not the home hook %q", hook, header[1])
+		}
+	} else if !bytes.Contains(mainJS, []byte(`"mobile-title-bar"`)) || !bytes.Contains(mainJS, []byte(`"mobile-back-to-home"`)) {
+		t.Error("mobile-back-clears-section: neither the legacy titlebar patch nor the mobile-title-bar / mobile-back-to-home anchors were found")
+	}
+
+	// Guard semantic DOM anchors that runtime-ui-adapter and pure CSS rely on in 2.38+ bundles.
+	if !regexpMatch(mobileProjectHeaderActionsRe, mainJS) && !bytes.Contains(mainJS, []byte(`"project-header-actions"`)) {
+		t.Error("mobile-project-header-actions: neither legacy class pattern nor project-header-actions testid found")
+	}
+	if !regexpMatch(mobileConversationRowActionsRe, mainJS) && !bytes.Contains(mainJS, []byte(`agy-row-actions`)) {
+		t.Error("mobile-conversation-row-actions: neither legacy class pattern nor agy-row-actions class found")
+	}
+	if !regexpMatch(questionModalWriteInFocusRe, mainJS) && !bytes.Contains(mainJS, []byte(`"ask-question-writein"`)) {
+		t.Error("question-modal-write-in-focus: neither legacy pattern nor ask-question-writein testid found")
+	}
+	if !regexpMatch(questionModalWriteInRadioRe, mainJS) && !bytes.Contains(mainJS, []byte(`"__write_in__"`)) {
+		t.Error("question-modal-write-in-radio: neither legacy pattern nor __write_in__ value found")
+	}
+	if !regexpMatch(mobileSettingsProjectsRe, mainJS) && (!bytes.Contains(mainJS, []byte(`settings-nav-item-`)) || !regexpMatch(reactCreateRootBridgeRe, mainJS) || !regexpMatch(reactRuntimeBridgeRe, mainJS)) {
+		t.Error("mobile-settings-projects: neither legacy Gqc patch nor runtime settings-nav-item / React root bridges found")
 	}
 
 	// 2.31+ sidecar gateway, loopback preview, and remote OAuth patches are marked optional for older bundles,
@@ -280,6 +298,7 @@ func TestAnchorsMatchLiveBundle(t *testing.T) {
 			}
 		} else if target.target == HTML {
 			for _, helper := range []string{
+				"window.__agyFiber",
 				"window.__agyResolveSidecarUrl",
 				"window.__agyFetchLoopbackPort",
 				"window.__agyOpenPluginAuth",

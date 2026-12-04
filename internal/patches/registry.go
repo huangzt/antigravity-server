@@ -23,7 +23,7 @@ var (
 	mobileEnterNewlineRe                = regexp.MustCompile(`registerCommand\(([a-zA-Z0-9_$]+),([a-zA-Z0-9_$]+)=>\{if\(![a-zA-Z0-9_$]+\)return!1;((?:if\([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\.current\)\)return!0;)?)((?:var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\.shiftKey&&\([a-zA-Z0-9_$]+\.metaKey\|\|[a-zA-Z0-9_$]+\.ctrlKey\);if\([a-zA-Z0-9_$]+\.shiftKey&&![a-zA-Z0-9_$]+\)return!1;)?)[a-zA-Z0-9_$]+\.preventDefault\(\);`)
 	mobileProjectAddButtonRe            = regexp.MustCompile(`if\((\w+)==="project"\|\|(\w+)==="environment"\|\|(\w+)==="status"\)\{let\s+([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)\?void 0:([a-zA-Z0-9_$]+)==="project"\?"New Conversation in Project":([a-zA-Z0-9_$]+)==="environment"\?"New Conversation in Workspace":[\r\n\s]*void 0`)
 	mobileProjectHeaderActionsRe        = regexp.MustCompile(`className:\s*([a-zA-Z0-9_$]+)\(\s*"absolute right-1 top-0 flex h-full items-center gap-1"\s*,\s*([a-zA-Z0-9_$]+)\s*\|\|\s*([a-zA-Z0-9_$]+)\s*\?\s*"opacity-100"\s*:\s*"opacity-0 group-hover\/header:opacity-100 group-focus-within\/header:opacity-100"\s*\)`)
-	mobileProjectKebabMenuRe            = regexp.MustCompile(`,([a-zA-Z0-9_$]+)=\(0,([a-zA-Z0-9_$]+)\.useContext\)\(([a-zA-Z0-9_$]+)\),([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)&&[a-zA-Z0-9_$]+!==null,|(function [a-zA-Z0-9_$]+\(a\)\{var \{isOpen:b,onOpenChange:c,ariaLabel:[de],sortMode:f,onSortModeChange:g,size:h="icon"\}=a;a=[a-zA-Z0-9_$]+\(a\);(?:var ([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)(?:,[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\(\))*;)?return )([a-zA-Z0-9_$]+)(\(\))?\|\|(a\.length===0&&!g\?null:)`)
+	mobileProjectKebabMenuRe            = regexp.MustCompile(`,([a-zA-Z0-9_$]+)=\(0,([a-zA-Z0-9_$]+)\.useContext\)\(([a-zA-Z0-9_$]+)\),([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)&&[a-zA-Z0-9_$]+!==null,|(function [a-zA-Z0-9_$]+\(a\)\{var \{isOpen:b,onOpenChange:c,ariaLabel:[de],sortMode:f,onSortModeChange:g,size:h="icon"(?:,[^{}]+)?\}=a;a=[a-zA-Z0-9_$]+\(a\);(?:var ([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)(?:,[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([^()]*\))*;)?return )([a-zA-Z0-9_$]+)(\(\))?\|\|(a\.length===0&&!g\?null:)`)
 	mobileProjectAddClickCloseSidebarRe = regexp.MustCompile(`onClick:([a-zA-Z0-9_$]+)=>[\r\n\s]*\{([a-zA-Z0-9_$]+)\.stopPropagation\(\);([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\|\|\([a-zA-Z0-9_$]+\.preventDefault\(\),([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\)\}`)
 	mobileProjectSortOrderRe            = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.length===\s*0\)return\s+([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+),[a-zA-Z0-9_$]+(?:,[a-zA-Z0-9_$]+)?\)\.map\([a-zA-Z0-9_$]+\));`)
 	mobileProjectSettingsExportRe       = regexp.MustCompile(`((?:export\s+)?)function ([a-zA-Z0-9_$]+)\(\)\{(var a=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\),b=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\),c=[a-zA-Z0-9_$]+\(\),[de]=[a-zA-Z0-9_$]+\(\),\{logEvent:f\}=[a-zA-Z0-9_$]+\(\),\[g,h\]=)([a-zA-Z0-9_$]+\("main"\))`)
@@ -101,7 +101,7 @@ var (
 	// 2.32 puts it in a variable first and passes that.
 	folderPickerInitialPathRe = regexp.MustCompile(
 		`(?:initialPath:\s*[a-zA-Z0-9_$]+\s*\?\s*[a-zA-Z0-9_$]+\.fsPath\s*:\s*[a-zA-Z0-9_$]+\s*\?\s*"C:/"\s*:\s*"/"|` +
-			`(=\s*[a-zA-Z0-9_$]+\s*\?\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*:\s*"/"\s*,\s*[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\(\s*await\s+[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\(\s*\{\s*)initialPath:\s*[a-zA-Z0-9_$]+)` +
+			`(\{\s*)initialPath:\s*[a-zA-Z0-9_$]+)` +
 			`(\s*,\s*fetchDirectoryContents:)`,
 	)
 
@@ -135,11 +135,11 @@ var (
 			`function [a-zA-Z0-9_$]+\(\s*a\s*,\s*b\s*\)\s*\{\s*a\s*=\s*` + extensionOfAExpr + `\s*;\s*if\s*\(\s*a\s*!==\s*"webm")`,
 	)
 
-	fileUploadLargeFileStreamingRe        = regexp.MustCompile(`var [a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+=5(?:,[a-zA-Z0-9_$]+)?\)=>\{[\s\S]{1,450}?if\([a-zA-Z0-9_$]+>=[a-zA-Z0-9_$]+\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\);(?:else if\([a-zA-Z0-9_$]+\.includes\([a-zA-Z0-9_$]+\.type\.toLowerCase\(\)\)\)|else\{var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.name,[a-zA-Z0-9_$]+\.type\);if\([a-zA-Z0-9_$]+\)\{?(?:if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\))?)if\(([a-zA-Z0-9_$]+)\.size>10485760\)[a-zA-Z0-9_$]+\?\.\("PDF file size exceeds 10MB limit"\)[\s\S]{1,600}?Error\("Document file size exceeds 10MB limit"\)\);[\s\S]{1,600}?Error\("Zip file size exceeds 20MB limit"\)\);[\s\S]{1,600}?Error\("Text file size exceeds 1MB limit"\)\);[\s\S]{1,1000}?[\s\S]{0,400}?Error\("Audio file size exceeds 20MB limit"\)\);(?:[\s\S]{1,1000}?[\s\S]{0,400}?Error\("File size exceeds 20MB limit"\)\);(?:[\s\S]{1,900}?if\([a-zA-Z0-9_$]+\.length!==0\)\{(?:(?:[a-zA-Z0-9_$]+\?\.\(null\);)?var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+-[a-zA-Z0-9_$]+;)?)?)?|if\(([a-zA-Z0-9_$]+)\)if\(([a-zA-Z0-9_$]+)\.size>1048576\)(?:console\.error\("Text file size exceeds 1MB limit"\);|[a-zA-Z0-9_$]+\?\.\("Text file size exceeds 1MB limit"\),[\r\n\s]*[a-zA-Z0-9_$]+\((?:[a-zA-Z0-9_$]+\.VALIDATION_CHECK_FAILED|"validation_check_failed"),[\r\n\s]*Error\("Text file size exceeds 1MB limit"\)\);)`)
-	fileUploadIcbHeaderRe                 = regexp.MustCompile(`(var [a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+),[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+)=5(?:,[a-zA-Z0-9_$]+)?\)=>\{)([\s\S]{1,350}?async ([a-zA-Z0-9_$]+)=>\{[\s\S]{1,150}?)if\(([a-zA-Z0-9_$]+)>=([a-zA-Z0-9_$]+)\)([a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\));`)
+	fileUploadLargeFileStreamingRe        = regexp.MustCompile(`var [a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+=5(?:,[a-zA-Z0-9_$]+){0,3}\)=>\{[\s\S]{1,450}?(?:if\([a-zA-Z0-9_$]+>=[a-zA-Z0-9_$]+\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\);(?:else if\([a-zA-Z0-9_$]+\.includes\([a-zA-Z0-9_$]+\.type\.toLowerCase\(\)\)\)|else\{var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.name,[a-zA-Z0-9_$]+\.type\);if\([a-zA-Z0-9_$]+\)\{?(?:if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\))?)|try\{let [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?[a-zA-Z0-9_$]+:\[\],[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.name,[a-zA-Z0-9_$]+\.type\);if\([a-zA-Z0-9_$]+\)\{(?:if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\))?)if\(([a-zA-Z0-9_$]+)\.size>10485760\)[a-zA-Z0-9_$]+\?\.\("PDF file size exceeds 10MB limit"\)[\s\S]{1,600}?Error\("Document file size exceeds 10MB limit"\)\);[\s\S]{1,600}?Error\("Zip file size exceeds 20MB limit"\)\);[\s\S]{1,600}?Error\("Text file size exceeds 1MB limit"\)\);[\s\S]{1,1000}?[\s\S]{0,400}?Error\("Audio file size exceeds 20MB limit"\)\);(?:[\s\S]{1,1000}?[\s\S]{0,400}?Error\("File size exceeds 20MB limit"\)\);(?:[\s\S]{1,900}?if\([a-zA-Z0-9_$]+\.length!==0\)\{(?:(?:[a-zA-Z0-9_$]+\?\.\(null\);)?(?:var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+-[a-zA-Z0-9_$]+;|[\s\S]{1,260}?[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+-[a-zA-Z0-9_$]+;if\([a-zA-Z0-9_$]+<=0\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\)))?)?)?|if\(([a-zA-Z0-9_$]+)\)if\(([a-zA-Z0-9_$]+)\.size>1048576\)(?:console\.error\("Text file size exceeds 1MB limit"\);|[a-zA-Z0-9_$]+\?\.\("Text file size exceeds 1MB limit"\),[\r\n\s]*[a-zA-Z0-9_$]+\((?:[a-zA-Z0-9_$]+\.VALIDATION_CHECK_FAILED|"validation_check_failed"),[\r\n\s]*Error\("Text file size exceeds 1MB limit"\)\);)`)
+	fileUploadIcbHeaderRe                 = regexp.MustCompile(`(var [a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+),[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+)=5(?:,[a-zA-Z0-9_$]+){0,3}\)=>\{)([\s\S]{1,350}?async ([a-zA-Z0-9_$]+)=>\{[\s\S]{1,150}?)(?:if\(([a-zA-Z0-9_$]+)>=([a-zA-Z0-9_$]+)\)([a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\));|(try\{)(let [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?[a-zA-Z0-9_$]+:\[\],))`)
 	fileUploadVideoBranchRe               = regexp.MustCompile(`else if\(([a-zA-Z0-9_$]+)\.includes\(([a-zA-Z0-9_$]+)\.type\.toLowerCase\(\)\)\)(?:(\{if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\.type\.toLowerCase\(\)\)\))try\{|try\{)`)
 	fileUploadSizeLimitBranchRe           = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.size>(10485760|20971520|1048576)\)[a-zA-Z0-9_$]+\?\.\("(?:(?:PDF|Document|Zip|Text|Audio) file|File) size exceeds \d+MB limit"\),[\r\n\s]*[a-zA-Z0-9_$]+\((?:[a-zA-Z0-9_$]+\.VALIDATION_CHECK_FAILED|"validation_check_failed"),[\r\n\s]*Error\("(?:(?:PDF|Document|Zip|Text|Audio) file|File) size exceeds \d+MB limit"\)\);`)
-	fileUploadBatchEntryRe                = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.length!==0\)\{(([a-zA-Z0-9_$]+\?\.\(null\);)?var ([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)-([a-zA-Z0-9_$]+);)?`)
+	fileUploadBatchEntryRe                = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.length!==0\)\{(([a-zA-Z0-9_$]+\?\.\(null\);)?(?:var ([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)-([a-zA-Z0-9_$]+);|([\s\S]{1,260}?)([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)-([a-zA-Z0-9_$]+);if\([a-zA-Z0-9_$]+<=0\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\)))?`)
 	virtualizationDisableContractionRe    = regexp.MustCompile(`contractionSafetyPx:3E3,outerRadiusPx:5E3`)
 	questionModalWriteInRadioRe           = regexp.MustCompile(`(value:"__write_in__",checked:([a-zA-Z0-9_$]+),onChange:\(\)=>\{(?:var|let|const)\s+([a-zA-Z0-9_$]+)=)[\r\n\s]*!([a-zA-Z0-9_$]+)(;(?:[a-zA-Z0-9_$]+\|\|\([a-zA-Z0-9_$]+\.current=!1,[a-zA-Z0-9_$]+\(\)\);)?[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\);[a-zA-Z0-9_$]+&&\(([a-zA-Z0-9_$]+)\.isMultiSelect\|\|)`)
 	questionModalWriteInFocusRe           = regexp.MustCompile(`(?:(onClick:\(\)=>\{([a-zA-Z0-9_$]+)\|\|[\r\n\s]*\(([a-zA-Z0-9_$]+)\(!0\),([a-zA-Z0-9_$]+)\.isMultiSelect\|\|([a-zA-Z0-9_$]+)\(\)\)\})(,onChange:))|("data-testid"\s*:\s*"ask-question-writein"\s*,\s*value\s*:\s*[a-zA-Z0-9_$]+\s*,\s*onClick\s*:\s*([a-zA-Z0-9_$]+|\(\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\(\)\s*\}))(\s*,\s*onChange\s*:)`)
@@ -182,7 +182,7 @@ var (
 			`(!\s*[a-zA-Z0-9_$]+\(\))\s*\)\s*\{\s*` +
 			`((?:var|let)\s+[a-zA-Z0-9_$]+\s*=[^;{}]{1,200};)\s*((?:[a-zA-Z0-9_$]+|\(\s*[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\s*\))\s*\?\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*\)\s*:\s*)` +
 			`\(\s*(?:[a-zA-Z0-9_$]+\s*!==\s*"clearStatus"\s*\|\|\s*[a-zA-Z0-9_$]+\?\.\(\)\s*\|\||[a-zA-Z0-9_$]+\s*===\s*"clearStatus"\s*&&)\s*` + userStatusSchemaDispatchExpr + `\s*,\s*([a-zA-Z0-9_$]+(?:\?\.)?\(\))\s*\)\s*\}\s*\})` +
-			`(\s*\}\s*finally\s*\{\s*[a-zA-Z0-9_$]+\(\)\s*\}\s*\}[\s\S]{1,1000}?[\s\S]{0,1000}?state\s*===\s*"signedOut"\s*\)\s*` + userStatusSchemaDispatchExpr + `(?:\s*,\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\.util\.resetApiState\(\)\s*\))?\s*;\s*else\s*\{\s*(?:var|let)\s+([a-zA-Z0-9_$]+)\s*=\s*!1\s*,[\s\S]{1,300}?;\s*)` +
+			`(\s*\}\s*finally\s*\{\s*[a-zA-Z0-9_$]+\(\)\s*\}\s*\}[\s\S]{1,1000}?[\s\S]{0,1000}?state\s*===\s*"signedOut"\s*\)\s*(?:[a-zA-Z0-9_$.,=\s]{1,120},\s*)?` + userStatusSchemaDispatchExpr + `(?:\s*,\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\.util\.resetApiState\(\)\s*\))*\s*;\s*else\s*\{\s*(?:[\s\S]{0,400}?;\s*)?(?:var|let)\s+([a-zA-Z0-9_$]+)\s*=\s*!1\s*,[\s\S]{1,300}?;\s*)` +
 			`(` + userStatusSyncCallExpr + `)\s*;\s*(?:var|let)\s+([a-zA-Z0-9_$]+)\s*=\s*setInterval\(\s*\(\s*\)\s*=>\s*(?:\{\s*(` + userStatusSyncCallExpr + `)\s*\}|(?:void\s+)?(` + userStatusSyncCallExpr + `))\s*,\s*6E5\s*\)\s*;\s*` +
 			`return\s*\(\s*\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\s*=\s*!0\s*[;,]\s*clearInterval\(\s*[a-zA-Z0-9_$]+\s*\)\s*\}`,
 	)
@@ -199,17 +199,26 @@ var (
 	)
 	// sidecarCommentOriginRe finds the sidecar panel's check that an
 	// add-artifact-comment message comes from the iframe's origin.
+	// Groups 1-7: <=2.36 inline URL parse; groups 8-18: 2.38+ helper call (g=Y1c(g)).
 	sidecarCommentOriginRe = regexp.MustCompile(
-		`(new URL\(\s*([a-zA-Z0-9_$]+)\.src\s*\)[^{}]{0,120}\}\s*catch(?:\s*\([a-zA-Z0-9_$]+\))?\s*\{\s*\}\s*[a-zA-Z0-9_$]+\s*=\s*void 0\s*\}\s*)` +
+		`(?:(new URL\(\s*([a-zA-Z0-9_$]+)\.src\s*\)[^{}]{0,120}\}\s*catch(?:\s*\([a-zA-Z0-9_$]+\))?\s*\{\s*\}\s*[a-zA-Z0-9_$]+\s*=\s*void 0\s*\}\s*)` +
 			`([a-zA-Z0-9_$]+)\s*=\s*([a-zA-Z0-9_$]+)\s*===\s*([a-zA-Z0-9_$]+)` +
-			`(\s*\}\s*if\s*\(\s*[a-zA-Z0-9_$]+\s*&&\s*([a-zA-Z0-9_$]+)\.data\?\.type\s*===\s*"add-artifact-comment")`,
+			`(\s*\}\s*if\s*\(\s*[a-zA-Z0-9_$]+\s*&&\s*([a-zA-Z0-9_$]+)\.data\?\.type\s*===\s*"add-artifact-comment")|` +
+			`(([a-zA-Z0-9_$]+)\?\.contentWindow\s*!=\s*null\s*&&\s*([a-zA-Z0-9_$]+)\.source\s*===\s*([a-zA-Z0-9_$]+)\.contentWindow\s*&&\s*)` +
+			`\(\s*([a-zA-Z0-9_$]+)\s*=\s*([a-zA-Z0-9_$]+)\(\s*([a-zA-Z0-9_$]+)\s*\)\s*\)\s*&&\s*([a-zA-Z0-9_$]+)\.origin\s*===\s*([a-zA-Z0-9_$]+)` +
+			`(\s*&&\s*([a-zA-Z0-9_$]+)\.data\?\.type\s*===\s*"add-artifact-comment"))`,
 	)
-	// sidecarIframeSandboxRe finds where the sidecar panel creates its iframe,
-	// before it sets the frame's src.
+	// sidecarIframeSandboxRe finds where the sidecar panel creates or configures its iframe
+	// before it is appended to the DOM. Groups 1-3: <=2.36 inline createElement; groups 4-6: 2.38+ R2c helper.
 	sidecarIframeSandboxRe = regexp.MustCompile(
 		`(let\s+([a-zA-Z0-9_$]+)\s*=\s*document\.createElement\("iframe"\)\s*;)` +
-			`(\s*[a-zA-Z0-9_$]+\.setAttribute\(\s*"allow"\s*,\s*"clipboard-read;)`,
+			`(\s*[a-zA-Z0-9_$]+\.setAttribute\(\s*"allow"\s*,\s*"clipboard-read;)|` +
+			`(([a-zA-Z0-9_$]+)\.title\s*=\s*[a-zA-Z0-9_$]+\s*;\s*([a-zA-Z0-9_$]+)\.dataset\.testid\s*=\s*"sidecar-iframe")`,
 	)
+	// reactCreateRootBridgeRe exposes the host ReactDOM.createRoot on window.__agyCreateRoot for runtime UI mounts.
+	reactCreateRootBridgeRe = regexp.MustCompile(`(\(0,\s*([a-zA-Z0-9_$]+)\.createRoot\))(\()`)
+	// reactRuntimeBridgeRe exposes the host React instance on window.__agyReact at root render.
+	reactRuntimeBridgeRe   = regexp.MustCompile(`("render"\);\s*\(\([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\)=>\{[a-zA-Z0-9_$]+\.render\()([a-zA-Z0-9_$]+)(\.createElement\()`)
 	sidecarModalEndpointRe = regexp.MustCompile(
 		`([a-zA-Z0-9_$]+\s*=\s*)` +
 			`([a-zA-Z0-9_$]+\.baseUrl\s*\|\|\s*\(\s*[a-zA-Z0-9_$]+\.webPort\s*\?\s*` +
@@ -557,12 +566,13 @@ func All() []Patch {
 			Target:       MainJS,
 			Kind:         Regexp,
 			Enabled:      mobile,
-			FindRe:       agentScreen.re,
+			FindRe:       agentScreenCombined.re,
 			Optional:     true,
 			Requires:     "mobile-agent-picker-in-model-menu",
 			Precondition: hasAgentPickerInModelMenu,
-			Accept:       agentScreenIsKnown,
+			Accept:       agentScreenCombinedIsKnown,
 			Replace:      mobileAgentPickerHookReplace,
+			ReplaceMatch: renderMobileAgentPickerHook,
 		},
 		// The phone screen calls the function as it draws its input: every time and in the same place, which is what
 		// hooks ask for. The new conversation screen is where a phone starts everything, so a function that throws at
@@ -717,13 +727,14 @@ func All() []Patch {
 			Replace: `$1=(_agyTb)=>$2({select:a=>a.location.pathname==="/"&&(!_agyTb||(!a.location.search?.section&&!a.location.search?.project))})`,
 		},
 		{
-			ID:      "mobile-back-clears-section",
-			Desc:    "Show the mobile titlebar's back button for a selected project, and make it clear the project to return to the conversation list",
-			Target:  MainJS,
-			Kind:    Regexp,
-			Enabled: mobile,
-			FindRe:  mobileBackClearsSectionRe,
-			Replace: `${1}!0${2}${3}${4}({clearSection:!0,clearProject:!0})${5}`,
+			ID:       "mobile-back-clears-section",
+			Desc:     "Show the mobile titlebar's back button for a selected project, and make it clear the project to return to the conversation list",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Enabled:  mobile,
+			Optional: true,
+			FindRe:   mobileBackClearsSectionRe,
+			Replace:  `${1}!0${2}${3}${4}({clearSection:!0,clearProject:!0})${5}`,
 			ReplaceMatch: func(g [][]byte, _ Options) string {
 				prefix := ""
 				if len(g[1]) > 0 {
@@ -810,14 +821,16 @@ func All() []Patch {
 			FindRe:   mobileProjectAddButtonRe,
 			Replace:  `if(true){let $4=$6==="project"?"New Conversation in Project":$7==="environment"?"New Conversation in Workspace":void 0`,
 		},
+		// Since 2.38, project-header-actions has a stable data-testid and is shown via pure CSS in safeArea.
 		{
-			ID:      "mobile-project-header-actions",
-			Desc:    "Always show project header actions (add conversation button and menu) on touch devices",
-			Target:  MainJS,
-			Kind:    Regexp,
-			Enabled: mobile,
-			FindRe:  mobileProjectHeaderActionsRe,
-			Replace: `className:$1("absolute right-1 top-0 flex h-full items-center gap-1",($2||$3||Boolean(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)))?"opacity-100":"opacity-0 group-hover/header:opacity-100 group-focus-within/header:opacity-100")`,
+			ID:       "mobile-project-header-actions",
+			Desc:     "Always show project header actions (add conversation button and menu) on touch devices",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Enabled:  mobile,
+			Optional: true,
+			FindRe:   mobileProjectHeaderActionsRe,
+			Replace:  `className:$1("absolute right-1 top-0 flex h-full items-center gap-1",($2||$3||Boolean(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)))?"opacity-100":"opacity-0 group-hover/header:opacity-100 group-focus-within/header:opacity-100")`,
 		},
 		{
 			ID:      "mobile-project-kebab-menu",
@@ -881,15 +894,17 @@ func All() []Patch {
 			FindRe:  mobileProjectSettingsExportRe,
 			Replace: `window.__agyProjectSettings=$2;${1}function $2(){$3(_s=>(window.__agyProjectSettingsBack=window.__agyProjectSettingsHost&&_s[0]!=="main"?()=>{_s[1]("main");return!0}:null,_s))($4)`,
 		},
+		// On 2.38+, runtime-ui-adapter injects Projects and Not in Project via Fiber + MutationObserver.
 		{
-			ID:      "mobile-settings-projects",
-			Desc:    "Add Projects and Not in Project sections and deep-link navigation to mobile Settings view",
-			Target:  MainJS,
-			Kind:    Regexp,
-			Enabled: mobile,
-			FindRe:  mobileSettingsProjectsRe,
-			Replace: `var ${1}var {projectManagementFeature:_pm}=${12},_hp=!!${11}().get("settings")?.hideProjects,_ps=${14}(_pm?.projectsStateProvider),_pl=(_ps||[]).filter(_x=>_x?.project&&!_x.project.isWorkspaceOnly&&!_x.project.archived),_init=(0,${4}.useRef)(!1);window.__agyProjectSettingsHost=!!m?.startsWith("project:");if(!window.__agyProjectSettingsHost)window.__agyProjectSettingsBack=null;(0,${4}.useEffect)(()=>()=>{window.__agyProjectSettingsHost=!1;window.__agyProjectSettingsBack=null},[]);(0,${4}.useEffect)(()=>{if(_init.current)return;_init.current=!0;try{var _u=new URLSearchParams(window.location.search),_cl=s=>s?s.replace(/^"|"$/g,""):"",_pid=_cl(_u.get("settingsProjectId")),_scr=_cl(_u.get("settingsScreen"));if(_pid){a({type:"settingsScreen/setContextProjectId",payload:_pid});a({type:"settingsScreen/navigateToProjectScreen",payload:{projectId:_pid}});if(_scr)a(${5}(_scr));${2}.push("project:"+_pid)}else if(_scr&&_scr!=="General"){a(${5}(_scr));${2}.push(_scr)}}catch(_e){}},[]);${3},!_hp&&_pm&&_pl.length>0&&${4}.createElement(${4}.Fragment,null,${4}.createElement(${6},{text:"Projects"}),_pl.map(_p=>${4}.createElement(${7},{key:_p.project.id,text:_p.project.name||"Project",label:_p.project.name||"Project",onClick:()=>{a({type:"settingsScreen/setContextProjectId",payload:_p.project.id});a({type:"settingsScreen/navigateToProjectScreen",payload:{projectId:_p.project.id}});${2}.push("project:"+_p.project.id)}}))),_pm&&${4}.createElement(${4}.Fragment,null,${4}.createElement(${6},{text:"Not in Project"}),${4}.createElement(${7},{key:"outside-of-project",text:"Conversations",label:"Conversations",onClick:()=>{a({type:"settingsScreen/setContextProjectId",payload:"outside-of-project"});a({type:"settingsScreen/navigateToProjectScreen",payload:{projectId:"outside-of-project"}});${2}.push("project:outside-of-project")}}))${8}m?.startsWith("project:")&&window.__agyProjectSettings?${4}.createElement(window.__agyProjectSettings,null):${9}${10}`,
-			Accept:  settingsProjects236IsKnown,
+			ID:       "mobile-settings-projects",
+			Desc:     "Add Projects and Not in Project sections and deep-link navigation to mobile Settings view",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Enabled:  mobile,
+			Optional: true,
+			FindRe:   mobileSettingsProjectsRe,
+			Replace:  `var ${1}var {projectManagementFeature:_pm}=${12},_hp=!!${11}().get("settings")?.hideProjects,_ps=${14}(_pm?.projectsStateProvider),_pl=(_ps||[]).filter(_x=>_x?.project&&!_x.project.isWorkspaceOnly&&!_x.project.archived),_init=(0,${4}.useRef)(!1);window.__agyProjectSettingsHost=!!m?.startsWith("project:");if(!window.__agyProjectSettingsHost)window.__agyProjectSettingsBack=null;(0,${4}.useEffect)(()=>()=>{window.__agyProjectSettingsHost=!1;window.__agyProjectSettingsBack=null},[]);(0,${4}.useEffect)(()=>{if(_init.current)return;_init.current=!0;try{var _u=new URLSearchParams(window.location.search),_cl=s=>s?s.replace(/^"|"$/g,""):"",_pid=_cl(_u.get("settingsProjectId")),_scr=_cl(_u.get("settingsScreen"));if(_pid){a({type:"settingsScreen/setContextProjectId",payload:_pid});a({type:"settingsScreen/navigateToProjectScreen",payload:{projectId:_pid}});if(_scr)a(${5}(_scr));${2}.push("project:"+_pid)}else if(_scr&&_scr!=="General"){a(${5}(_scr));${2}.push(_scr)}}catch(_e){}},[]);${3},!_hp&&_pm&&_pl.length>0&&${4}.createElement(${4}.Fragment,null,${4}.createElement(${6},{text:"Projects"}),_pl.map(_p=>${4}.createElement(${7},{key:_p.project.id,text:_p.project.name||"Project",label:_p.project.name||"Project",onClick:()=>{a({type:"settingsScreen/setContextProjectId",payload:_p.project.id});a({type:"settingsScreen/navigateToProjectScreen",payload:{projectId:_p.project.id}});${2}.push("project:"+_p.project.id)}}))),_pm&&${4}.createElement(${4}.Fragment,null,${4}.createElement(${6},{text:"Not in Project"}),${4}.createElement(${7},{key:"outside-of-project",text:"Conversations",label:"Conversations",onClick:()=>{a({type:"settingsScreen/setContextProjectId",payload:"outside-of-project"});a({type:"settingsScreen/navigateToProjectScreen",payload:{projectId:"outside-of-project"}});${2}.push("project:outside-of-project")}}))${8}m?.startsWith("project:")&&window.__agyProjectSettings?${4}.createElement(window.__agyProjectSettings,null):${9}${10}`,
+			Accept:   settingsProjects236IsKnown,
 			ReplaceMatch: func(g [][]byte, _ Options) string {
 				if g[1] == nil {
 					return mobileSettingsProjects236Replace(g)
@@ -918,14 +933,16 @@ func All() []Patch {
 			FindRe:   mobileUserMessageActionsRe,
 			Replace:  `${1}"relative self-end ml-auto mt-1 flex flex-row items-center p-1 rounded-full opacity-90 pointer-events-auto transition-all bg-transparent user-input-buttons-container select-none"`,
 		},
+		// Since 2.38, .agy-row-actions natively uses can-hover:opacity-0 and safeArea handles narrow viewports via CSS.
 		{
-			ID:      "mobile-conversation-row-actions",
-			Desc:    "Always show conversation row actions on touch/mobile devices while keeping hover behavior on desktop",
-			Target:  MainJS,
-			Kind:    Regexp,
-			Enabled: mobile,
-			FindRe:  mobileConversationRowActionsRe,
-			Replace: `className:${1}("${2}(${3}||${4}||Boolean(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)))?"opacity-100":"${5}")`,
+			ID:       "mobile-conversation-row-actions",
+			Desc:     "Always show conversation row actions on touch/mobile devices while keeping hover behavior on desktop",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Enabled:  mobile,
+			Optional: true,
+			FindRe:   mobileConversationRowActionsRe,
+			Replace:  `className:${1}("${2}(${3}||${4}||Boolean(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)))?"opacity-100":"${5}")`,
 		},
 		{
 			ID:      "mobile-titlebar-delete-hook",
@@ -1222,7 +1239,16 @@ func All() []Patch {
 				if g[2] != nil {
 					return `if(` + string(g[2]) + `)if(` + string(g[3]) + `.size>1048576){if(window.__agyUpload){if(!window.__agyHandledFiles||!window.__agyHandledFiles.has(` + string(g[3]) + `))window.__agyUpload([` + string(g[3]) + `]);return;}}`
 				}
-				out := fileUploadIcbHeaderRe.ReplaceAllString(string(g[0]), `${1}window.__agySyncMediaState&&window.__agySyncMediaState($2,$3);${4}if($6>=$7||(window.__agyShouldStreamSingle&&window.__agyShouldStreamSingle($5,$6,$7))){if(window.__agyUpload){if((!window.__agyHandledFiles||!window.__agyHandledFiles.has($5))&&(!window.__agyIsFileHandled||!window.__agyIsFileHandled($5)))window.__agyUpload([$5]);return;}$8}`)
+				out := fileUploadIcbHeaderRe.ReplaceAllStringFunc(string(g[0]), func(m string) string {
+					sub := fileUploadIcbHeaderRe.FindStringSubmatch(m)
+					if len(sub) < 11 {
+						return m
+					}
+					if sub[6] != "" {
+						return sub[1] + `window.__agySyncMediaState&&window.__agySyncMediaState(` + sub[2] + `,` + sub[3] + `);` + sub[4] + `if(` + sub[6] + `>=` + sub[7] + `||(window.__agyShouldStreamSingle&&window.__agyShouldStreamSingle(` + sub[5] + `,` + sub[6] + `,` + sub[7] + `))){if(window.__agyUpload){if((!window.__agyHandledFiles||!window.__agyHandledFiles.has(` + sub[5] + `))&&(!window.__agyIsFileHandled||!window.__agyIsFileHandled(` + sub[5] + `)))window.__agyUpload([` + sub[5] + `]);return;}` + sub[8] + `}`
+					}
+					return sub[1] + `window.__agySyncMediaState&&window.__agySyncMediaState(` + sub[2] + `,` + sub[3] + `);` + sub[4] + sub[9] + `if(window.__agyShouldStreamSingle&&window.__agyShouldStreamSingle(` + sub[5] + `,` + sub[2] + `,` + sub[3] + `)){if(window.__agyUpload){if((!window.__agyHandledFiles||!window.__agyHandledFiles.has(` + sub[5] + `))&&(!window.__agyIsFileHandled||!window.__agyIsFileHandled(` + sub[5] + `)))window.__agyUpload([` + sub[5] + `]);return;}}` + sub[10]
+				})
 				out = fileUploadVideoBranchRe.ReplaceAllStringFunc(out, func(m string) string {
 					sub := fileUploadVideoBranchRe.FindStringSubmatch(m)
 					if len(sub) < 4 {
@@ -1233,6 +1259,9 @@ func All() []Patch {
 				out = fileUploadSizeLimitBranchRe.ReplaceAllString(out, `if($1.size>$2){if(window.__agyUpload){if((!window.__agyHandledFiles||!window.__agyHandledFiles.has($1))&&(!window.__agyIsFileHandled||!window.__agyIsFileHandled($1)))window.__agyUpload([$1]);return;}}`)
 				return fileUploadBatchEntryRe.ReplaceAllStringFunc(out, func(m string) string {
 					sub := fileUploadBatchEntryRe.FindStringSubmatch(m)
+					if len(sub) >= 11 && sub[9] != "" && sub[10] != "" {
+						return sub[1] + `=window.__agyPartitionFiles?window.__agyPartitionFiles(` + sub[1] + `,` + sub[9] + `-` + sub[10] + `,` + sub[10] + `):Array.from(` + sub[1] + `).filter(_f=>(!window.__agyHandledFiles||!window.__agyHandledFiles.has(_f))&&(!window.__agyIsFileHandled||!window.__agyIsFileHandled(_f)));if(` + sub[1] + `.length!==0){` + sub[2]
+					}
 					if len(sub) >= 7 && sub[5] != "" && sub[6] != "" {
 						return sub[1] + `=window.__agyPartitionFiles?window.__agyPartitionFiles(` + sub[1] + `,` + sub[5] + `-` + sub[6] + `,` + sub[6] + `):Array.from(` + sub[1] + `).filter(_f=>(!window.__agyHandledFiles||!window.__agyHandledFiles.has(_f))&&(!window.__agyIsFileHandled||!window.__agyIsFileHandled(_f)));if(` + sub[1] + `.length!==0){` + sub[2]
 					}
@@ -1240,21 +1269,24 @@ func All() []Patch {
 				})
 			},
 		},
+		// Handled at runtime via capturing click/focusin listeners in runtime-ui-adapter for 2.38+.
 		{
-			ID:      "question-modal-write-in-radio",
-			Desc:    "Prevent write-in radio button from unchecking on repeated label taps in single-select questions",
-			Target:  MainJS,
-			Kind:    Regexp,
-			FindRe:  questionModalWriteInRadioRe,
-			Replace: `${1}(${6}.isMultiSelect?!${4}:!0)${5}`,
+			ID:       "question-modal-write-in-radio",
+			Desc:     "Prevent write-in radio button from unchecking on repeated label taps in single-select questions",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			FindRe:   questionModalWriteInRadioRe,
+			Replace:  `${1}(${6}.isMultiSelect?!${4}:!0)${5}`,
 		},
 		{
-			ID:      "question-modal-write-in-focus",
-			Desc:    "Trigger write-in radio selection and keyboard focus when write-in textarea is focused",
-			Target:  MainJS,
-			Kind:    Regexp,
-			FindRe:  questionModalWriteInFocusRe,
-			Replace: `${1},onFocus:()=>{${2}||(${3}(!0),${4}.isMultiSelect||${5}())}${6}`,
+			ID:       "question-modal-write-in-focus",
+			Desc:     "Trigger write-in radio selection and keyboard focus when write-in textarea is focused",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			FindRe:   questionModalWriteInFocusRe,
+			Replace:  `${1},onFocus:()=>{${2}||(${3}(!0),${4}.isMultiSelect||${5}())}${6}`,
 			// 2.33 names the click handler, which the write-in's focus gets as well; 2.36 wraps the call in an arrow.
 			ReplaceMatch: func(g [][]byte, _ Options) string {
 				if g[7] != nil {
@@ -1615,6 +1647,13 @@ func All() []Patch {
 		},
 
 		{
+			ID:      "runtime-ui-adapter",
+			Desc:    "Provide React Fiber helper and resilient runtime UI behavior for question modal, mobile back navigation, and mobile project settings",
+			Target:  HTML,
+			Kind:    InjectHead,
+			Replace: runtimeUIAdapterScript,
+		},
+		{
 			ID:      "remote-runtime-bridge",
 			Desc:    "Provide runtime helpers for proxied sidecar UIs, loopback previews, and remote OAuth callbacks",
 			Target:  HTML,
@@ -1639,7 +1678,19 @@ func All() []Patch {
 			Optional:     true,
 			Precondition: func(b []byte) bool { return bytes.Contains(b, []byte(`dataset.testid="sidecar-iframe"`)) },
 			FindRe:       sidecarIframeSandboxRe,
-			Replace:      `${1}${2}.setAttribute("sandbox",` + strconv.Quote(SidecarFrameSandbox) + `);${3}`,
+			Accept: func(g [][]byte) bool {
+				if g[1] != nil {
+					return true
+				}
+				return g[5] != nil && bytes.Equal(g[5], g[6])
+			},
+			Replace: `${1}${2}.setAttribute("sandbox",` + strconv.Quote(SidecarFrameSandbox) + `);${3}`,
+			ReplaceMatch: func(g [][]byte, _ Options) string {
+				if g[1] != nil {
+					return string(g[1]) + string(g[2]) + `.setAttribute("sandbox",` + strconv.Quote(SidecarFrameSandbox) + `);` + string(g[3])
+				}
+				return string(g[4]) + `;` + string(g[6]) + `.dataset.sidecarLoopback!=="true"&&` + string(g[6]) + `.setAttribute("sandbox",` + strconv.Quote(SidecarFrameSandbox) + `)`
+			},
 		},
 		{
 			ID:           "sidecar-artifact-comment-origin",
@@ -1649,7 +1700,46 @@ func All() []Patch {
 			Optional:     true,
 			Precondition: func(b []byte) bool { return bytes.Contains(b, []byte(`"add-artifact-comment"`)) },
 			FindRe:       sidecarCommentOriginRe,
-			Replace:      `${1}${3}=${4}===${5}||${4}==="null"&&!!window.__agySidecarMessageOK&&window.__agySidecarMessageOK(${2}.src,${7}.data)${6}`,
+			Accept: func(g [][]byte) bool {
+				if g[1] != nil {
+					return true
+				}
+				return g[9] != nil &&
+					bytes.Equal(g[9], g[11]) &&
+					bytes.Equal(g[9], g[12]) &&
+					bytes.Equal(g[9], g[14]) &&
+					bytes.Equal(g[9], g[16]) &&
+					bytes.Equal(g[10], g[15]) &&
+					bytes.Equal(g[10], g[18])
+			},
+			Replace: `${1}${3}=${4}===${5}||${4}==="null"&&!!window.__agySidecarMessageOK&&window.__agySidecarMessageOK(${2}.src,${7}.data)${6}`,
+			ReplaceMatch: func(g [][]byte, _ Options) string {
+				if g[1] != nil {
+					return string(g[1]) + string(g[3]) + `=` + string(g[4]) + `===` + string(g[5]) + `||` + string(g[4]) + `==="null"&&!!window.__agySidecarMessageOK&&window.__agySidecarMessageOK(` + string(g[2]) + `.src,` + string(g[7]) + `.data)` + string(g[6])
+				}
+				iframeVar := string(g[9])
+				evVar := string(g[10])
+				originFn := string(g[13])
+				return string(g[8]) + `(_agyF=>(` + iframeVar + `=` + originFn + `(_agyF))&&` + evVar + `.origin===` + iframeVar + `||` + evVar + `.origin==="null"&&!!window.__agySidecarMessageOK&&window.__agySidecarMessageOK(_agyF.src,` + evVar + `.data))(` + iframeVar + `)` + string(g[17])
+			},
+		},
+		{
+			ID:       "react-create-root-bridge",
+			Desc:     "Expose host ReactDOM.createRoot on window.__agyCreateRoot for runtime UI mounts",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			FindRe:   reactCreateRootBridgeRe,
+			Replace:  `(window.__agyCreateRoot=${2}.createRoot,${1})${3}`,
+		},
+		{
+			ID:       "react-runtime-bridge",
+			Desc:     "Expose host React instance on window.__agyReact for runtime UI mounts",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			FindRe:   reactRuntimeBridgeRe,
+			Replace:  `${1}(window.__agyReact=${2})${3}`,
 		},
 		{
 			ID:       "sidecar-modal-endpoint-url",
@@ -1957,6 +2047,16 @@ div.user-input-buttons-container > * {
   [data-testid="user-message-actions"] {
     opacity: 0.85 !important;
     pointer-events: auto !important;
+  }
+}
+
+/* Always reveal project header actions and conversation row actions on touch screens and narrow mobile viewports */
+@media (max-width: 768px), (pointer: coarse) {
+  [data-testid="project-header-actions"] {
+    opacity: 1 !important;
+  }
+  .agy-row-actions:not(.hidden) {
+    opacity: 1 !important;
   }
 }
 

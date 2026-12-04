@@ -108,6 +108,88 @@ var agentScreen = func() (s struct {
 	return s
 }()
 
+// Since 2.38 the desktop new conversation screen extracts its composer + agent picker into a standalone
+// function ({initialQuery, initialCustomSubagent}). Match either the legacy inline screen (<=2.36) or the
+// extracted 2.38+ component so both remain supported without coupling to wallpaper/tips layout changes.
+var agentScreen238 = func() (s struct {
+	re               *regexp.Regexp
+	names            map[string][]int
+	full, run, after int
+}) {
+	var b shapeBuilder
+	s.full = b.open()
+	b.raw(`function\s+`)
+	b.code(`«screen238»({initialQuery:«query238»,initialCustomSubagent:«asked238»}){var «open238»=«useOpen238»(),«input238»=«useApp238»().get("inputComponent"),`)
+	s.run = b.open()
+	b.code(`{agentScriptsEnabled:«enabled238»,selectedAgentScriptItem:«chosen238»,setSelectedAgentScriptItem:«choose238»,globalScriptsDir:«global238»,workspaceScriptsDir:«workspace238»}=«agents238»(),{data:«data238»,refetch:«again238»,isLoading:«loading238»,error:«error238»}=«fetch238»(),«all238»=(0,«React238».useMemo)(()=>«data238»?.agentCustomizations??[],[«data238»]),«offered238»=(0,«React238».useMemo)(()=>«all238».filter(«one238»=>!«one238».agent?.disabled),[«all238»]);«inStep238»({isLoadingAgentScripts:«loading238»,agentScriptsError:«error238»,selectedAgentScriptItem:«chosen238»,enabledCustomizations:«offered238»,setSelectedAgentScriptItem:«choose238»});«askedFor238»({initialCustomSubagent:«asked238»,agentCustomizations:«all238»,setSelectedAgentScriptItem:«choose238»});«asked238»=«shown238»({agentScriptsEnabled:«enabled238»,isLoadingAgentScripts:«loading238»,agentScriptsError:«error238»,hideAgentSelectorIfEmpty:«input238»?.hideAgentSelectorIfEmpty,agentCustomizationsCount:«all238».length,selectedAgentScriptItem:«chosen238»})?«React238».createElement(«picker238»,{agentScriptsEnabled:«enabled238»,selectedAgentScriptItem:«chosen238»,setSelectedAgentScriptItem:«choose238»,globalScriptsDir:«global238»,workspaceScriptsDir:«workspace238»,agentCustomizations:«all238»,refreshAgentScripts:«again238»,isLoadingAgentScripts:«loading238»,agentScriptsError:«error238»}):void 0;`)
+	b.close()
+	s.after = b.open()
+	b.raw(`\s*`)
+	b.code(`return «React238».createElement(`)
+	b.close()
+	b.close()
+	s.re, s.names = regexp.MustCompile(b.String()), b.names
+	return s
+}()
+
+// agentScreenCombinedRe matches either the legacy (<=2.36) inline screen or the 2.38+ extracted composer component.
+var agentScreenCombined = func() (s struct {
+	re         *regexp.Regexp
+	offset238  int
+	legacySize int
+}) {
+	s.legacySize = agentScreen.re.NumSubexp()
+	s.offset238 = s.legacySize
+	s.re = regexp.MustCompile(`(?:` + agentScreen.re.String() + `|` + agentScreen238.re.String() + `)`)
+	return s
+}()
+
+func agentScreenCombinedIsKnown(groups [][]byte) bool {
+	if groups[agentScreen.upToRun] != nil {
+		return agentScreenIsKnown(groups[:agentScreenCombined.legacySize+1])
+	}
+	sub := make([][]byte, agentScreen238.re.NumSubexp()+1)
+	sub[0] = groups[0]
+	for i := 1; i < len(sub); i++ {
+		sub[i] = groups[agentScreenCombined.offset238+i]
+	}
+	if !sameNames(sub, agentScreen238.names) {
+		return false
+	}
+	name := func(role string) string { return string(sub[agentScreen238.names[role][0]]) }
+	// Ensure no local parameter/var shadows any external hook called by the run.
+	locals := map[string]bool{
+		name("query238"): true,
+		name("asked238"): true,
+		name("open238"):  true,
+		name("input238"): true,
+	}
+	for _, role := range []string{"useApp238", "React238", "agents238", "fetch238", "inStep238", "askedFor238", "shown238", "picker238"} {
+		if locals[name(role)] {
+			return false
+		}
+	}
+	return true
+}
+
+func renderMobileAgentPickerHook(groups [][]byte, _ Options) string {
+	if groups[agentScreen.upToRun] != nil {
+		name := func(role string) string { return string(groups[agentScreen.names[role][0]]) }
+		return `__agyPhoneAgentPicker=window.__agyPhoneAgentPicker=function(){var{customSubagent:` + name("asked") + `}=` + name("useAddress") + `({strict:!1}),` +
+			name("input") + `=` + name("useApp") + `().get("inputComponent");` + string(groups[agentScreen.run]) + `return ` + name("input") + `},` +
+			string(groups[agentScreen.upToRun]) + string(groups[agentScreen.run]) + string(groups[agentScreen.after])
+	}
+	off := agentScreenCombined.offset238
+	name := func(role string) string { return string(groups[off+agentScreen238.names[role][0]]) }
+	asked := name("asked238")
+	input := name("input238")
+	useApp := name("useApp238")
+	run := string(groups[off+agentScreen238.run])
+	full := string(groups[off+agentScreen238.full])
+	return `window.__agyPhoneAgentPicker=function(){var ` + asked + `=typeof window!=="undefined"?(new URLSearchParams(window.location.search).get("customSubagent")||"").replace(/^"|"$/g,"")||void 0:void 0,` +
+		input + `=` + useApp + `().get("inputComponent"),` + run + `return ` + asked + `};` + full
+}
+
 // mobileAgentPickerHookReplace declares the function before the screen, as one more name in the list the screen is
 // declared in, and leaves the screen as it is. The function reads the two things the run takes from the screen the
 // way the screen's start reads them, and gives back what the run ends with.

@@ -523,12 +523,14 @@ func (r *runner) start(runCtx context.Context) error {
 	})
 
 	authenticator := auth.New(auth.Options{
-		Credentials:  r.authState.creds,
-		Sessions:     r.authState.sessions,
-		Trusted:      trusted,
-		PublicURL:    r.cfg.PublicURL,
-		LoginPage:    ui.LoginPage(r.mode == modeLocal && !localTokenMissing(r.mode, instance)),
-		IsPublic:     func(p string) bool { return assets.IsPublicPath(p) || webpush.IsPublicPath(p) || powertools.IsPublicPath(p) },
+		Credentials: r.authState.creds,
+		Sessions:    r.authState.sessions,
+		Trusted:     trusted,
+		PublicURL:   r.cfg.PublicURL,
+		LoginPage:   ui.LoginPage(r.mode == modeLocal && !localTokenMissing(r.mode, instance)),
+		IsPublic: func(p string) bool {
+			return assets.IsPublicPath(p) || webpush.IsPublicPath(p) || powertools.IsPublicPath(p)
+		},
 		AllowSidecar: p.ValidateSidecarCapability,
 	})
 

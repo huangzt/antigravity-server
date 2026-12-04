@@ -177,10 +177,10 @@ func (s *APNSStore) Count() int {
 
 // APNSSender delivers native iOS notifications directly to Apple APNs over HTTP/2.
 type APNSSender struct {
-	cfg     APNSConfig
-	key     *ecdsa.PrivateKey
-	store   *APNSStore
-	client  *http.Client
+	cfg                APNSConfig
+	key                *ecdsa.PrivateKey
+	store              *APNSStore
+	client             *http.Client
 	jwtMu              sync.Mutex
 	jwtTok             string
 	jwtAt              time.Time

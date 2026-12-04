@@ -7,18 +7,20 @@ import "regexp"
 // reads the parameter inline and falls back to "default". Each form is written token for token, so a release that
 // breaks its lines elsewhere is still matched.
 var websocketTransport = func() (s struct {
-	re                                     *regexp.Regexp
-	names                                  map[string][]int
-	name, body, explicit, hub, legacy, now int
+	re                                               *regexp.Regexp
+	names                                            map[string][]int
+	name, arg, body, explicit, hub, legacy, now, ret int
 }) {
 	var b shapeBuilder
 	b.raw(`function\s+`)
 	s.name = b.open()
 	b.raw(`[a-zA-Z0-9_$]+`)
 	b.close()
-	b.raw(`\s*`)
-	b.code(`(){`)
-	b.raw(`\s*(?:`)
+	b.raw(`\s*\(\s*`)
+	s.arg = b.open()
+	b.raw(`[a-zA-Z0-9_$]*`)
+	b.close()
+	b.raw(`\s*\)\s*\{\s*(?:`)
 	s.body = b.open()
 	b.raw(`(?:var|let|const)\s+`)
 	b.code(`«params»=new URLSearchParams(`)
@@ -47,14 +49,18 @@ var websocketTransport = func() (s struct {
 	b.code(`==="2"`)
 	b.raw(`)|`)
 	s.now = b.open()
-	b.raw(`(?:var|let|const)\s+`)
+	b.raw(`(?:(?:var|let|const)\s+)?`)
 	b.code(`«nowFlag»=`)
 	b.raw(`\s*\(?\s*`)
 	b.code(`new URLSearchParams(`)
-	b.raw(`\s*(?:window\s*\.\s*)?`)
-	b.code(`location.search)`)
+	b.raw(`\s*(?:(?:window\s*\.\s*)?location\s*\.\s*search|`)
+	b.code(`«nowArg»`)
+	b.raw(`)\s*`)
+	b.code(`)`)
 	b.raw(`\s*\)?\s*\.get\("useWebSocket"\)\s*`)
+	s.ret = b.open()
 	b.code(`;return «nowFlag»!==null?«nowFlag»==="true"?"explicit":"off":`)
+	b.close()
 	b.close()
 	b.raw(`\s*`)
 	b.code(`"default"`)
@@ -76,13 +82,25 @@ func websocketTransportIsKnown(g [][]byte) bool {
 			return false
 		}
 	}
+	if arg := g[websocketTransport.arg]; len(arg) > 0 {
+		if nowArg := at("nowArg"); nowArg == nil || string(nowArg) != string(arg) {
+			return false
+		}
+	} else if at("nowArg") != nil {
+		return false
+	}
 	return true
 }
 
 func renderWebsocketTransport(g [][]byte) string {
-	head := `function ` + string(g[websocketTransport.name]) + `(){`
+	arg := string(g[websocketTransport.arg])
+	head := `function ` + string(g[websocketTransport.name]) + `(` + arg + `){`
 	switch {
 	case g[websocketTransport.now] != nil:
+		if arg != "" {
+			flag := string(g[websocketTransport.names["nowFlag"][0]])
+			return head + `var _agyS=` + arg + `??(typeof window!=="undefined"?window.location.search:"");` + flag + `=(new URLSearchParams(_agyS)).get("useWebSocket")` + string(g[websocketTransport.ret]) + `new URLSearchParams(_agyS).get("wsTransport")==="1"?"off":"explicit"}`
+		}
 		return head + string(g[websocketTransport.now]) + `new URLSearchParams(window.location.search).get("wsTransport")==="1"?"off":"explicit"}`
 	case g[websocketTransport.legacy] != nil:
 		return head + string(g[websocketTransport.body]) + string(g[websocketTransport.legacy]) + `!=="1"}`

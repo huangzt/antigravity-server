@@ -1240,6 +1240,8 @@
     'html[data-agy-compact] [data-testid="user-input-step"]{padding-top:.7rem;line-height:1.42}',
 
     /* Composer inline cluster */
+    '.agy-pt-runtime-host{display:inline-flex;align-items:center;flex-shrink:0}',
+    '[data-agy-pt-hidden-native="1"]{display:none!important}',
     '.agy-pt-composer-group{position:relative;display:inline-flex;align-items:center;gap:2px;flex-shrink:0}',
     '.agy-pt-icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:28px;padding:0 6px;border-radius:7px;border:none;background:transparent;color:inherit;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .15s,color .15s}',
     '.agy-pt-icon-btn:hover,.agy-pt-icon-btn[aria-expanded="true"]{background:rgba(128,128,128,0.16)}',
@@ -2078,6 +2080,252 @@
 
   window.__agyPowertoolsComposerSlot = PowertoolsComposerSlot;
 
+  // 5b. Runtime Composer Slot Mount (2.38+ zero-regex mount beside native context indicator / send button)
+  var runtimeComposerHosts = new Set();
+
+  function currentRouteConversationId() {
+    var m = /^\/c\/([^/?#]+)/.exec(window.location.pathname || "");
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  function extractComposerAgentMetrics(inputBox, convId) {
+    var F = window.__agyFiber;
+    if (!F || typeof F.agentState !== "function") {
+      return { provider: null, usage: null, compacted: false, running: false };
+    }
+    var found = F.agentState(inputBox, convId);
+    var snap = found && found.state ? found.state : null;
+    if (!snap) {
+      return { provider: found ? found.provider : null, usage: null, compacted: false, running: false };
+    }
+    var usage = snap.contextWindowUsage || null;
+    var st = snap.status;
+    var tr = snap.executorMetadata && snap.executorMetadata.terminationReason;
+    var running = Boolean(
+      st === 2 ||
+      st === 4 ||
+      (st === 1 && tr !== 1 && tr !== 2 && tr !== 3 && tr !== 6 && tr !== 11 && Boolean(snap.notFullyIdle))
+    );
+    var compacted = false;
+    if (usage) {
+      var steps = (snap.trajectorySlice && snap.trajectorySlice.stepsInSlice) || [];
+      for (var i = steps.length - 1; i >= 0; i--) {
+        var f = steps[i];
+        var n = f && f.metadata && f.metadata.sourceTrajectoryStepInfo && f.metadata.sourceTrajectoryStepInfo.stepIndex != null
+          ? f.metadata.sourceTrajectoryStepInfo.stepIndex
+          : -1;
+        if (n >= 0 && n < usage.lastStepIndex) break;
+        if (n >= 0 && f.type === 23 && f.status === 3 && (!f.step || f.step.case !== "checkpoint" || !(f.step.value && f.step.value.intentOnly))) {
+          compacted = true;
+          break;
+        }
+      }
+    }
+    return { provider: found.provider || null, usage: usage, compacted: compacted, running: running };
+  }
+
+  function findNativeContextIndicator(inputBox) {
+    if (!inputBox) return null;
+    var nodes = inputBox.querySelectorAll('[data-testid="context-usage-indicator"]');
+    for (var i = 0; i < nodes.length; i++) {
+      if (!nodes[i].closest(".agy-pt-runtime-host, .agy-pt-composer-group")) {
+        return nodes[i];
+      }
+    }
+    return null;
+  }
+
+  function findComposerToolbarAnchor(inputBox) {
+    if (!inputBox) return null;
+    // 1. Best anchor on 2.38+: native context-usage-indicator button right beside Send/Mic.
+    var nativeCtx = findNativeContextIndicator(inputBox);
+    if (nativeCtx && nativeCtx.parentElement) {
+      return { parent: nativeCtx.parentElement, before: nativeCtx };
+    }
+    // 2. Semantic 2.38+ footer right-side action group (.agy-composer-footer > last div: [permissions, context, mic/send]).
+    var footer = inputBox.querySelector(".agy-composer-footer");
+    if (footer && footer.children.length >= 2) {
+      var rightGroup = footer.lastElementChild;
+      if (rightGroup && rightGroup.tagName === "DIV") {
+        var rightChildren = rightGroup.children;
+        var beforeNode = null;
+        for (var r = 0; r < rightChildren.length; r++) {
+          var ch = rightChildren[r];
+          if (ch.classList && ch.classList.contains("agy-pt-runtime-host")) continue;
+          var btn = ch.tagName === "BUTTON" ? ch : (ch.querySelector && ch.querySelector("button"));
+          var lbl = btn ? ((btn.getAttribute("aria-label") || "") + " " + (btn.getAttribute("title") || "") + " " + (btn.getAttribute("data-testid") || "")).toLowerCase() : "";
+          if ((btn && btn.type === "submit") || /\b(send|stop|cancel|submit|mic|voice|record|dictat|audio|live)\b|发送|停止|取消|语音|麦克风/.test(lbl)) {
+            beforeNode = ch;
+            break;
+          }
+        }
+        if (!beforeNode) {
+          for (var f = 0; f < rightChildren.length; f++) {
+            if (!(rightChildren[f].classList && rightChildren[f].classList.contains("agy-pt-runtime-host"))) {
+              beforeNode = rightChildren[f];
+              break;
+            }
+          }
+        }
+        return { parent: rightGroup, before: beforeNode };
+      }
+    }
+    // 3. Fallback (older bundles without .agy-composer-footer): right before Send / Stop / Mic button.
+    var btns = inputBox.querySelectorAll("button");
+    for (var i = btns.length - 1; i >= 0; i--) {
+      var b = btns[i];
+      if (b.closest('.agy-pt-runtime-host, .agy-pt-composer-group, [role="menu"], [role="dialog"]')) continue;
+      var bl = ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("title") || "") + " " + (b.getAttribute("data-testid") || "")).toLowerCase();
+      if (b.type === "submit" || /\b(send|stop|cancel|submit|mic|voice|record|dictat|live)\b|发送|停止|取消|语音|麦克风/.test(bl)) {
+        if (b.parentElement) return { parent: b.parentElement, before: b };
+      }
+    }
+    return null;
+  }
+
+  function RuntimeComposerSlotBridge(props) {
+    var R = props.React;
+    var inputBox = props.inputBox;
+    var statePair = R.useState(function () {
+      var cid = currentRouteConversationId();
+      var m = extractComposerAgentMetrics(inputBox, cid);
+      return { convId: cid, usage: m.usage, compacted: m.compacted, running: m.running };
+    });
+    var snap = statePair[0], setSnap = statePair[1];
+
+    R.useEffect(function () {
+      var unsub = null;
+      var subscribedProvider = null;
+      var sync = function () {
+        var cid = currentRouteConversationId();
+        var m = extractComposerAgentMetrics(inputBox, cid);
+        if (m.provider && m.provider !== subscribedProvider && typeof m.provider.subscribe === "function") {
+          if (unsub) { try { unsub(); } catch (_) {} unsub = null; }
+          subscribedProvider = m.provider;
+          try { unsub = m.provider.subscribe(sync); } catch (_) { unsub = null; }
+        }
+        setSnap(function (prev) {
+          if (prev.convId === cid && prev.usage === m.usage && prev.compacted === m.compacted && prev.running === m.running) {
+            return prev;
+          }
+          return { convId: cid, usage: m.usage, compacted: m.compacted, running: m.running };
+        });
+      };
+      sync();
+      var timer = setInterval(sync, 1000);
+      window.addEventListener("popstate", sync);
+      return function () {
+        clearInterval(timer);
+        window.removeEventListener("popstate", sync);
+        if (unsub) { try { unsub(); } catch (_) {} }
+      };
+    }, [inputBox]);
+
+    // Hide duplicate native 2.38+ context indicator while our upgraded Powertools context ring is showing.
+    R.useEffect(function () {
+      var nativeCtx = findNativeContextIndicator(inputBox);
+      if (!nativeCtx) return;
+      var ptCtx = snap.convId && contextCache[snap.convId] ? contextCache[snap.convId].data : null;
+      var hasPowertoolsCtx = Boolean(
+        (ptCtx && ptCtx.contextWindow && Number(ptCtx.contextWindow.usedTokens) > 0) ||
+        (snap.usage && Number(snap.usage.estimatedTokensUsed || 0) > 0 && Number(snap.usage.maxContextTokens || 0) > 0)
+      );
+      if (hasPowertoolsCtx) {
+        nativeCtx.setAttribute("data-agy-pt-hidden-native", "1");
+      } else {
+        nativeCtx.removeAttribute("data-agy-pt-hidden-native");
+      }
+      return function () {
+        if (nativeCtx && nativeCtx.isConnected) {
+          nativeCtx.removeAttribute("data-agy-pt-hidden-native");
+        }
+      };
+    }, [inputBox, snap.convId, snap.usage]);
+
+    return R.createElement(PowertoolsComposerSlot, {
+      React: R,
+      conversationId: snap.convId,
+      usage: snap.usage,
+      compacted: snap.compacted,
+      running: snap.running
+    });
+  }
+
+  function ensureRuntimeComposerSlot() {
+    if (location.pathname.indexOf("/__agy/") === 0) return;
+    // Prune detached hosts first.
+    runtimeComposerHosts.forEach(function (host) {
+      if (!host.isConnected) {
+        if (host.__agyPtRoot) {
+          try { host.__agyPtRoot.unmount(); } catch (_) {}
+          host.__agyPtRoot = null;
+        }
+        runtimeComposerHosts.delete(host);
+      }
+    });
+
+    if (!window.__agyReact || !window.__agyCreateRoot) return;
+    var boxes = document.querySelectorAll('[data-testid="agent-input-box"]');
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      // If legacy <=2.36 patched PowertoolsComposerSlot is already mounted inside this composer, skip.
+      var groups = box.querySelectorAll(".agy-pt-composer-group");
+      var hasLegacy = false;
+      for (var g = 0; g < groups.length; g++) {
+        if (!groups[g].closest(".agy-pt-runtime-host")) {
+          hasLegacy = true;
+          break;
+        }
+      }
+      if (hasLegacy) {
+        var oldHost = box.querySelector(".agy-pt-runtime-host");
+        if (oldHost) {
+          if (oldHost.__agyPtRoot) {
+            try { oldHost.__agyPtRoot.unmount(); } catch (_) {}
+            oldHost.__agyPtRoot = null;
+          }
+          if (oldHost.parentNode) oldHost.parentNode.removeChild(oldHost);
+          runtimeComposerHosts.delete(oldHost);
+        }
+        continue;
+      }
+
+      var existingHost = box.querySelector(".agy-pt-runtime-host");
+      var anchor = findComposerToolbarAnchor(box);
+      if (!anchor || !anchor.parent) continue;
+      if (existingHost && existingHost.isConnected) {
+        // Keep our host aligned in the right-side toolbar group right before nativeCtx / mic / send.
+        if (existingHost.parentElement !== anchor.parent || (anchor.before && existingHost.nextElementSibling !== anchor.before)) {
+          if (anchor.before && anchor.before.parentElement === anchor.parent) {
+            anchor.parent.insertBefore(existingHost, anchor.before);
+          } else {
+            anchor.parent.appendChild(existingHost);
+          }
+        }
+        continue;
+      }
+
+      var host = document.createElement("span");
+      host.className = "agy-pt-runtime-host";
+      host.setAttribute("data-agy-pt-runtime", "1");
+      host.setAttribute("data-agy-no-translate", "1");
+      if (anchor.before && anchor.before.parentElement === anchor.parent) {
+        anchor.parent.insertBefore(host, anchor.before);
+      } else {
+        anchor.parent.appendChild(host);
+      }
+      try {
+        var root = window.__agyCreateRoot(host);
+        host.__agyPtRoot = root;
+        runtimeComposerHosts.add(host);
+        root.render(window.__agyReact.createElement(RuntimeComposerSlotBridge, { React: window.__agyReact, inputBox: box }));
+      } catch (err) {
+        if (host.parentNode) host.parentNode.removeChild(host);
+        console.error("[agy] runtime composer mount failed:", err);
+      }
+    }
+  }
+
   // 6. Native-Matching Top-Right Header Entry Button (accessible on every screen)
   function updateHeaderButtonBadge() {
     var btn = document.getElementById("agy-pt-header-btn");
@@ -2104,15 +2352,38 @@
     if (fallbackSearch && fallbackSearch.nextElementSibling && fallbackSearch.nextElementSibling.tagName === "BUTTON") {
       return fallbackSearch.nextElementSibling;
     }
-    return fallbackSearch;
+    if (fallbackSearch) return fallbackSearch;
+    // Mobile conversation view (2.38+): mobile-title-bar omits settings/search buttons and shows aux sidebar / more menu on the right.
+    var mobileTitleBar = document.querySelector('[data-testid="mobile-title-bar"]');
+    if (mobileTitleBar) {
+      var auxBtn = mobileTitleBar.querySelector('[data-testid="mobile-toggle-aux-sidebar"]');
+      if (auxBtn) {
+        var ar = auxBtn.getBoundingClientRect ? auxBtn.getBoundingClientRect() : null;
+        if (ar && ar.width >= 18 && ar.height >= 18) return auxBtn;
+      }
+      var tbBtns = mobileTitleBar.querySelectorAll("button");
+      for (var j = tbBtns.length - 1; j >= 0; j--) {
+        var tb = tbBtns[j];
+        if (tb.id === "agy-pt-header-btn") continue;
+        var tid = tb.getAttribute("data-testid") || "";
+        if (tid === "mobile-back-to-home" || tid === "titlebar-custom-back-button") continue;
+        var tr = tb.getBoundingClientRect ? tb.getBoundingClientRect() : null;
+        if (tr && tr.width >= 18 && tr.height >= 18 && tr.right >= window.innerWidth * 0.45) return tb;
+      }
+    }
+    return null;
   }
 
   function ensureHeaderButton() {
     if (location.pathname.indexOf("/__agy/") === 0) return;
     var existing = document.getElementById("agy-pt-header-btn");
     if (existing && existing.isConnected) {
-      updateHeaderButtonBadge();
-      return;
+      var er = existing.getBoundingClientRect ? existing.getBoundingClientRect() : null;
+      if (er && er.width > 0 && er.height > 0) {
+        updateHeaderButtonBadge();
+        return;
+      }
+      if (existing.parentNode) existing.parentNode.removeChild(existing);
     }
     var anchor = findHeaderSettingsButton();
     if (!anchor || !anchor.parentElement) return;
@@ -4243,7 +4514,17 @@
   // Expose helper to open hub programmatically
   window.__agyOpenEnhanceHub = openSheet;
 
-  // Boot & Header Button Observer
+  // Boot & Header / Runtime Composer Observer
+  var uiSyncRaf = 0;
+  function scheduleUiMounts() {
+    if (uiSyncRaf) return;
+    uiSyncRaf = requestAnimationFrame(function () {
+      uiSyncRaf = 0;
+      ensureHeaderButton();
+      ensureRuntimeComposerSlot();
+    });
+  }
+
   function boot() {
     bindPushController();
     fetchOverview();
@@ -4251,14 +4532,14 @@
     refreshNetworkRoutes(true);
     installProjectPathMenuFeature();
     ensureHeaderButton();
+    ensureRuntimeComposerSlot();
     if (typeof MutationObserver === "function" && document.body) {
-      var headerObs = new MutationObserver(function () {
-        if (!document.getElementById("agy-pt-header-btn")) ensureHeaderButton();
-      });
-      headerObs.observe(document.body, { childList: true, subtree: true });
+      var uiObs = new MutationObserver(scheduleUiMounts);
+      uiObs.observe(document.body, { childList: true, subtree: true });
     }
-    setTimeout(ensureHeaderButton, 600);
-    setTimeout(ensureHeaderButton, 1800);
+    window.addEventListener("popstate", scheduleUiMounts);
+    setTimeout(scheduleUiMounts, 600);
+    setTimeout(scheduleUiMounts, 1800);
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot, { once: true });
