@@ -7,6 +7,8 @@
   var KEY_LEGACY_ZH = "agy_pt_zh";
   var KEY_COMPACT = "agy_pt_compact";
   var KEY_HIDE_CLAUDE = "agy_pt_hide_claude";
+  var KEY_SIDEBAR_LIMIT = "agy_pt_sidebar_project_limit";
+  var SIDEBAR_LIMIT_OPTIONS = [0, 1, 2, 3, 4, 5, 10, -1];
 
   var LANGUAGE_LABELS = {
     "zh-CN": "简体中文",
@@ -1281,10 +1283,200 @@
     return null;
   }
 
+  function readOptionalSidebarLimit() {
+    try {
+      var raw = localStorage.getItem(KEY_SIDEBAR_LIMIT);
+      if (raw === null || raw === "") return null;
+      var n = Number(raw);
+      if (SIDEBAR_LIMIT_OPTIONS.indexOf(n) >= 0) return n;
+    } catch (e) {}
+    return null;
+  }
+
   var currentLang = detectInitialLang();
   var compactEnabled = readFlag(KEY_COMPACT, true);
   var hideClaudeLocal = readOptionalFlag(KEY_HIDE_CLAUDE);
   var hideClaudeQuota = hideClaudeLocal !== null ? hideClaudeLocal : false;
+  var sidebarLimitLocal = readOptionalSidebarLimit();
+  var sidebarProjectLimit = sidebarLimitLocal !== null ? sidebarLimitLocal : 0;
+
+  // Sidebar / Mobile Home per-project conversation count override (ported from agy-powertools)
+  function refreshSidebarList() {
+    try {
+      var F = window.__agyFiber;
+      var getFiber = F && typeof F.fiber === "function" ? F.fiber : function (el) {
+        if (!el || typeof el !== "object") return null;
+        var ks = Object.keys(el);
+        for (var i = 0; i < ks.length; i++) {
+          if (ks[i].indexOf("__reactFiber$") === 0) return el[ks[i]];
+        }
+        return null;
+      };
+      var roots = [];
+      var nav = document.querySelector('[role="navigation"][aria-label="Sidebar"]');
+      if (nav) roots.push(nav);
+      var mobileList = document.querySelector('[data-sidebar-scroll-container="true"]');
+      if (mobileList) roots.push(mobileList);
+      var appRoot = document.getElementById("root");
+      if (!roots.length && appRoot && appRoot.firstElementChild) roots.push(appRoot.firstElementChild);
+
+      var seen = new Set();
+      var dispatched = 0;
+      for (var r = 0; r < roots.length; r++) {
+        var rootFiber = getFiber(roots[r]);
+        if (rootFiber && roots[r] === mobileList) {
+          var up = rootFiber;
+          for (var u = 0; u < 18 && up && up.return; u++) up = up.return;
+          rootFiber = up || rootFiber;
+        }
+        if (!rootFiber) continue;
+        var stack = [rootFiber];
+        while (stack.length) {
+          var node = stack.pop();
+          if (!node || seen.has(node)) continue;
+          seen.add(node);
+          for (var h = node.memoizedState; h && typeof h === "object"; h = h.next) {
+            if (h.memoizedState && typeof h.memoizedState === "object" && "onlyShowFirstFewConvos" in h.memoizedState && h.queue && typeof h.queue.dispatch === "function") {
+              h.queue.dispatch(function (prev) {
+                return prev ? Object.assign({}, prev) : { onlyShowFirstFewConvos: {} };
+              });
+              dispatched++;
+              break;
+            }
+          }
+          if (node.child) stack.push(node.child);
+          if (node.sibling) stack.push(node.sibling);
+        }
+      }
+      if (!dispatched && appRoot && appRoot.firstElementChild) {
+        var fb = getFiber(appRoot.firstElementChild);
+        if (fb) {
+          var st2 = [fb];
+          while (st2.length) {
+            var n2 = st2.pop();
+            if (!n2 || seen.has(n2)) continue;
+            seen.add(n2);
+            for (var h2 = n2.memoizedState; h2 && typeof h2 === "object"; h2 = h2.next) {
+              if (h2.memoizedState && typeof h2.memoizedState === "object" && "onlyShowFirstFewConvos" in h2.memoizedState && h2.queue && typeof h2.queue.dispatch === "function") {
+                h2.queue.dispatch(function (prev) {
+                  return prev ? Object.assign({}, prev) : { onlyShowFirstFewConvos: {} };
+                });
+                break;
+              }
+            }
+            if (n2.child) st2.push(n2.child);
+            if (n2.sibling) st2.push(n2.sibling);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  window.__agySidebarItemsWrap = function (origFn, args) {
+    if (sidebarProjectLimit === 0 || !args || args.groupBy === "none" || !Array.isArray(args.groups)) {
+      return origFn(Object.assign({}, args, { __agyRaw: true }));
+    }
+    var origFlags = args.onlyShowFirstFewConvos || {};
+    var allExpanded = Object.assign({}, origFlags);
+    var totals = new Map();
+    for (var gi = 0; gi < args.groups.length; gi++) {
+      var grp = args.groups[gi];
+      if (grp && grp.id && grp.id !== "standalone") {
+        allExpanded[grp.id] = false;
+        totals.set(grp.id, Array.isArray(grp.items) ? grp.items.length : 0);
+      }
+    }
+    var full = origFn(Object.assign({}, args, { onlyShowFirstFewConvos: allExpanded, __agyRaw: true }));
+    if (!Array.isArray(full)) return full;
+    if (sidebarProjectLimit === -1) {
+      return full.filter(function (item) {
+        return !(item && item.type === "show-more" && totals.has(item.groupId));
+      });
+    }
+    var out = [];
+    var seen = new Map();
+    for (var i = 0; i < full.length; i++) {
+      var item = full[i];
+      if (item && item.type === "show-more" && totals.has(item.groupId)) continue;
+      if (item && item.type === "row" && item.isIndented && totals.has(item.groupId)) {
+        var gid = item.groupId;
+        var total = totals.get(gid);
+        var collapsed = origFlags[gid] !== undefined ? origFlags[gid] : true;
+        var idx = seen.get(gid) || 0;
+        seen.set(gid, idx + 1);
+        if (!collapsed || idx < sidebarProjectLimit) out.push(item);
+        var nextItem = full[i + 1];
+        var isLastOfGroup = !nextItem || nextItem.type !== "row" || !nextItem.isIndented || nextItem.groupId !== gid;
+        if (isLastOfGroup && total > sidebarProjectLimit) {
+          out.push({
+            type: "show-more",
+            id: "show-more-" + gid,
+            label: collapsed ? ("See all (" + total + ")") : "See less",
+            groupId: gid,
+            isIndented: true
+          });
+        }
+        continue;
+      }
+      out.push(item);
+    }
+    return out;
+  };
+
+  function applySidebarProjectLimit(limit, persist) {
+    var next = SIDEBAR_LIMIT_OPTIONS.indexOf(Number(limit)) >= 0 ? Number(limit) : 0;
+    var changed = sidebarProjectLimit !== next;
+    sidebarProjectLimit = next;
+    if (persist !== false) {
+      sidebarLimitLocal = next;
+      try { localStorage.setItem(KEY_SIDEBAR_LIMIT, String(next)); } catch (e) {}
+    }
+    if (changed) {
+      refreshSidebarList();
+      notify();
+    }
+  }
+
+  function sidebarLimitTitle() {
+    if (currentLang === "zh-CN") return "项目默认显示会话数";
+    if (currentLang === "zh-TW") return "專案預設顯示會話數";
+    if (currentLang === "ja") return "プロジェクトごとの初期表示件数";
+    if (currentLang === "ko") return "프로젝트별 기본 표시 대화 수";
+    if (currentLang === "th") return "จำนวนแชทเริ่มต้นต่อโปรเจกต์";
+    return "Conversations per project";
+  }
+  function sidebarLimitDesc() {
+    if (currentLang === "zh-CN") return "控制侧栏每个项目默认展示的会话数量，超出部分收起至“查看全部”。";
+    if (currentLang === "zh-TW") return "控制側欄每個專案預設展示的會話數量，超出部分收合至「查看全部」。";
+    if (currentLang === "ja") return "サイドバーで各プロジェクトに初期表示する件数。超過分は「すべて表示」に折りたたみます。";
+    if (currentLang === "ko") return "사이드바에서 프로젝트당 기본 표시할 대화 수입니다. 초과분은 「모두 보기」로 접힙니다.";
+    if (currentLang === "th") return "จำนวนการสนทนาที่แสดงเริ่มต้นต่อโปรเจกต์ในแถบข้าง ส่วนที่เกินจะพับไว้ใน「ดูทั้งหมด」";
+    return "Number of conversations shown per project before collapsing into \"See all\".";
+  }
+  function sidebarLimitOptionLabel(val) {
+    if (val === 0) {
+      if (currentLang === "zh-CN") return "默认 (6)";
+      if (currentLang === "zh-TW") return "預設 (6)";
+      if (currentLang === "ja") return "デフォルト (6)";
+      if (currentLang === "ko") return "기본값 (6)";
+      if (currentLang === "th") return "ค่าเริ่มต้น (6)";
+      return "Default (6)";
+    }
+    if (val === -1) {
+      if (currentLang === "zh-CN") return "全部展开";
+      if (currentLang === "zh-TW") return "全部展開";
+      if (currentLang === "ja") return "すべて展開";
+      if (currentLang === "ko") return "모두 펼치기";
+      if (currentLang === "th") return "ขยายทั้งหมด";
+      return "Show all";
+    }
+    if (currentLang === "zh-CN") return val + " 条";
+    if (currentLang === "zh-TW") return val + " 筆";
+    if (currentLang === "ja") return val + " 件";
+    if (currentLang === "ko") return val + "개";
+    if (currentLang === "th") return val + " รายการ";
+    return String(val);
+  }
   var overviewData = null;
   var loadingOverview = false;
   var sheetOpen = false;
@@ -1581,6 +1773,12 @@
       if (hideClaudeLocal === null && d && typeof d.hideClaudeQuota === "boolean") {
         hideClaudeQuota = d.hideClaudeQuota;
       }
+      if (sidebarLimitLocal === null && d && typeof d.sidebarProjectLimit === "number" && SIDEBAR_LIMIT_OPTIONS.indexOf(d.sidebarProjectLimit) >= 0) {
+        if (sidebarProjectLimit !== d.sidebarProjectLimit) {
+          sidebarProjectLimit = d.sidebarProjectLimit;
+          refreshSidebarList();
+        }
+      }
       return d;
     }).catch(function () {
       return overviewData;
@@ -1768,13 +1966,20 @@
     }
     return bs[0] || null;
   }
-  function resolveActive5hQuota(modelHint) {
+  function findExactBucket(group, win) {
+    var bs = (group && group.buckets) || [];
+    for (var i = 0; i < bs.length; i++) {
+      if (bs[i] && bs[i].window === win && bs[i].remainingFraction != null) return bs[i];
+    }
+    return null;
+  }
+  function resolveActiveQuotaPair(modelHint) {
     var groups = activeGroups();
     if (!groups.length) return null;
     var hint = String(modelHint || "");
     if (!hint) {
       try {
-        var btn = document.querySelector('[data-testid*="model"], button[aria-label*="Model"], button[aria-label*="模型"]');
+        var btn = document.querySelector('[data-testid="model-selector-trigger"], [data-testid*="model"], button[aria-label*="Model"], button[aria-label*="模型"]');
         if (btn && btn.textContent) hint = btn.textContent.trim();
       } catch (e) {}
     }
@@ -1789,13 +1994,27 @@
       }
     }
     if (!targetGroup) targetGroup = groups[0];
-    var bucket = findBucketByWindow(targetGroup, "5h");
-    if (!bucket || bucket.remainingFraction == null) return null;
+    var toItem = function (b, win) {
+      if (!b || b.remainingFraction == null) return null;
+      return {
+        window: win,
+        fraction: b.remainingFraction,
+        percent: Math.round(Math.max(0, Math.min(1, b.remainingFraction)) * 100),
+        resetTimeMs: b.resetTimeMs || null
+      };
+    };
+    var fiveH = toItem(findExactBucket(targetGroup, "5h"), "5h");
+    var weekly = toItem(findExactBucket(targetGroup, "weekly"), "weekly");
+    if (!fiveH && !weekly) {
+      var fallback = findBucketByWindow(targetGroup, "5h");
+      if (!fallback || fallback.remainingFraction == null) return null;
+      fiveH = toItem(fallback, fallback.window || "5h");
+    }
     return {
       groupName: shortGroupName(targetGroup.displayName),
-      fraction: bucket.remainingFraction,
-      percent: Math.round(Math.max(0, Math.min(1, bucket.remainingFraction)) * 100),
-      resetTimeMs: bucket.resetTimeMs || null
+      fiveH: fiveH,
+      weekly: weekly,
+      dual: Boolean(fiveH && weekly)
     };
   }
 
@@ -2023,8 +2242,13 @@
     var cwLabel = cwPct != null ? (cwPrefix + cwPct + "%") : (cw ? cwPrefix + fmtTokens(cw.usedTokens) : "");
     var ringCirc = 40.84;
 
-    var q5 = resolveActive5hQuota(ptCtx && ptCtx.modelName);
-    var q5Color = q5 ? pctColor(q5.fraction) : undefined;
+    var qp = resolveActiveQuotaPair(ptCtx && ptCtx.modelName);
+    var qSingle = qp ? (qp.fiveH || qp.weekly) : null;
+    var q5Color = qp && qp.fiveH ? pctColor(qp.fiveH.fraction) : undefined;
+    var qWColor = qp && qp.weekly ? pctColor(qp.weekly.fraction) : undefined;
+    var qSingleColor = qSingle ? pctColor(qSingle.fraction) : undefined;
+    var outerCirc = 46.5; // 2 * pi * 7.4
+    var innerCirc = 25.76; // 2 * pi * 4.1
 
     var renderContextPopover = function () {
       if (!cw) return null;
@@ -2178,15 +2402,53 @@
         cwLabel ? h("span", null, cwLabel) : null
       ),
 
-      // 2. 5-Hour Quota Ring
-      q5 && h("button", {
+      // 2. Concentric Dual Quota Ring (outer = 5h, inner = weekly; falls back to single ring if only 1 bucket exists)
+      qp && (qp.dual ? h("button", {
         type: "button",
         "data-testid": "agy-pt-quota-trigger",
-        "aria-label": t("quotaTip", { g: q5.groupName }) + " " + q5.percent + "%",
+        "data-window": "both",
+        "data-percent": qp.fiveH.percent + "/" + qp.weekly.percent,
+        "aria-label": qp.groupName + " " + t("win5h") + " " + qp.fiveH.percent + "%, " + t("winWeekly") + " " + qp.weekly.percent + "%",
         "aria-expanded": popover && popover.kind === "quota" ? "true" : "false",
-        title: t("quotaTip", { g: q5.groupName }),
+        title: qp.groupName + " · " + t("win5h") + " " + qp.fiveH.percent + "% / " + t("winWeekly") + " " + qp.weekly.percent + "%",
         className: "agy-pt-icon-btn text-muted-foreground",
-        style: { color: q5Color },
+        style: { gap: "4px" },
+        onClick: function () { togglePopover("quota", 276); }
+      },
+        h("svg", { width: 17, height: 17, viewBox: "0 0 18 18", "data-testid": "agy-dual-quota-ring", "aria-hidden": "true", style: { flexShrink: 0 } },
+          h("circle", { cx: 9, cy: 9, r: 7.4, fill: "none", stroke: q5Color || "currentColor", strokeOpacity: 0.2, strokeWidth: 2 }),
+          qp.fiveH.percent > 0 && h("circle", {
+            cx: 9, cy: 9, r: 7.4, fill: "none", stroke: q5Color || "currentColor", strokeWidth: 2,
+            strokeLinecap: "round",
+            strokeDasharray: outerCirc,
+            strokeDashoffset: outerCirc * (1 - Math.min(100, Math.max(0, qp.fiveH.percent)) / 100),
+            transform: "rotate(-90 9 9)",
+            "data-ring": "5h"
+          }),
+          h("circle", { cx: 9, cy: 9, r: 4.1, fill: "none", stroke: qWColor || "currentColor", strokeOpacity: 0.22, strokeWidth: 2 }),
+          qp.weekly.percent > 0 && h("circle", {
+            cx: 9, cy: 9, r: 4.1, fill: "none", stroke: qWColor || "currentColor", strokeWidth: 2,
+            strokeLinecap: "round",
+            strokeDasharray: innerCirc,
+            strokeDashoffset: innerCirc * (1 - Math.min(100, Math.max(0, qp.weekly.percent)) / 100),
+            transform: "rotate(-90 9 9)",
+            "data-ring": "weekly"
+          })
+        ),
+        h("span", { style: { display: "inline-flex", alignItems: "center", gap: "3px", fontVariantNumeric: "tabular-nums" } },
+          h("span", { style: q5Color ? { color: q5Color } : undefined, "data-testid": "agy-pt-quota-5h-label" }, qp.fiveH.percent + "%"),
+          h("span", { style: { opacity: 0.45, fontSize: "0.85em" }, "aria-hidden": "true" }, "/"),
+          h("span", { style: qWColor ? { color: qWColor } : undefined, "data-testid": "agy-pt-quota-weekly-label" }, qp.weekly.percent + "%")
+        )
+      ) : (qSingle && h("button", {
+        type: "button",
+        "data-testid": "agy-pt-quota-trigger",
+        "data-window": qSingle.window,
+        "aria-label": t("quotaTip", { g: qp.groupName }) + " " + qSingle.percent + "%",
+        "aria-expanded": popover && popover.kind === "quota" ? "true" : "false",
+        title: t("quotaTip", { g: qp.groupName }),
+        className: "agy-pt-icon-btn text-muted-foreground",
+        style: { color: qSingleColor },
         onClick: function () { togglePopover("quota", 276); }
       },
         h("svg", { width: 15, height: 15, viewBox: "0 0 18 18", "aria-hidden": "true", style: { flexShrink: 0 } },
@@ -2195,13 +2457,13 @@
             cx: 9, cy: 9, r: 6.5, fill: "none", stroke: "currentColor", strokeWidth: 1.9,
             strokeLinecap: "round",
             strokeDasharray: ringCirc,
-            strokeDashoffset: ringCirc * (1 - Math.min(100, Math.max(0, q5.percent)) / 100),
+            strokeDashoffset: ringCirc * (1 - Math.min(100, Math.max(0, qSingle.percent)) / 100),
             transform: "rotate(-90 9 9)"
           }),
           h("path", { d: "M9.6 5.5L7.1 9.4H9.1L8.4 12.5L10.9 8.6H8.9Z", fill: "currentColor" })
         ),
-        h("span", null, q5.percent + "%")
-      ),
+        h("span", null, qSingle.percent + "%")
+      ))),
 
       popover && popover.kind === "context" ? renderContextPopover() : null,
       popover && popover.kind === "quota" ? renderQuotaPopover() : null
@@ -2879,10 +3141,22 @@
     html += "</div></div>";
 
     // Compact Layout Toggle Switch
-    html += '<div class="agy-pt-setting-row" style="padding-bottom:2px">';
+    html += '<div class="agy-pt-setting-row">';
     html += '<div style="min-width:0"><div style="font-size:13px;font-weight:550">' + esc(t("compactLabel")) + '</div><div class="agy-pt-sub">' + esc(t("compactDesc")) + "</div></div>";
     html += '<button type="button" role="switch" id="agy-pt-switch-compact" class="agy-pt-switch" aria-checked="' + (compactEnabled ? "true" : "false") + '" aria-label="' + esc(t("compactLabel")) + '"><span class="agy-pt-switch-knob"></span></button>';
     html += "</div>";
+
+    // Sidebar Per-Project Visible Conversation Limit (ported from agy-powertools)
+    html += '<div class="agy-pt-setting-row" style="padding-bottom:2px">';
+    html += '<div style="min-width:0"><div style="font-size:13px;font-weight:550">' + esc(sidebarLimitTitle()) + '</div><div class="agy-pt-sub">' + esc(sidebarLimitDesc()) + "</div></div>";
+    html += '<div class="agy-pt-select-wrap"><select id="agy-pt-sidebar-limit-select" class="agy-pt-select" aria-label="' + esc(sidebarLimitTitle()) + '">';
+    for (var si = 0; si < SIDEBAR_LIMIT_OPTIONS.length; si++) {
+      var sval = SIDEBAR_LIMIT_OPTIONS[si];
+      html += '<option value="' + sval + '"' + (sidebarProjectLimit === sval ? " selected" : "") + ">" + esc(sidebarLimitOptionLabel(sval)) + "</option>";
+    }
+    html += "</select>";
+    html += '<span class="agy-pt-select-chevron" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>';
+    html += "</div></div>";
     html += "</div>";
 
     // Card 3: Network Route Switcher (Domain <-> Wi-Fi / Ethernet LAN IP)
@@ -3622,6 +3896,8 @@
     if (langSel) langSel.onchange = function () { applyLang(langSel.value); };
     var compactSwitch = document.getElementById("agy-pt-switch-compact");
     if (compactSwitch) compactSwitch.onclick = function () { applyCompact(!compactEnabled); };
+    var limitSel = document.getElementById("agy-pt-sidebar-limit-select");
+    if (limitSel) limitSel.onchange = function () { applySidebarProjectLimit(Number(limitSel.value), true); };
 
     // Network Switcher Card bindings
     var netProbeBtn = document.getElementById("agy-pt-net-probe");

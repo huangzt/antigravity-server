@@ -138,15 +138,16 @@ type AccountView struct {
 
 // OverviewResponse is returned by GET /__agy/api/powertools/overview.
 type OverviewResponse struct {
-	CurrentEmail    string        `json:"currentEmail,omitempty"`
-	CurrentName     string        `json:"currentName,omitempty"`
-	CurrentPlan     string        `json:"currentPlan,omitempty"`
-	LiveGroups      []QuotaGroup  `json:"liveGroups"`
-	Accounts        []AccountView `json:"accounts"`
-	CanSwitch       bool          `json:"canSwitch"`
-	HasI18n         bool          `json:"hasI18n"`
-	HideClaudeQuota bool          `json:"hideClaudeQuota,omitempty"`
-	FetchedAtMs     int64         `json:"fetchedAtMs"`
+	CurrentEmail        string        `json:"currentEmail,omitempty"`
+	CurrentName         string        `json:"currentName,omitempty"`
+	CurrentPlan         string        `json:"currentPlan,omitempty"`
+	LiveGroups          []QuotaGroup  `json:"liveGroups"`
+	Accounts            []AccountView `json:"accounts"`
+	CanSwitch           bool          `json:"canSwitch"`
+	HasI18n             bool          `json:"hasI18n"`
+	HideClaudeQuota     bool          `json:"hideClaudeQuota,omitempty"`
+	SidebarProjectLimit int           `json:"sidebarProjectLimit,omitempty"`
+	FetchedAtMs         int64         `json:"fetchedAtMs"`
 }
 
 // ProjectPathView is one Antigravity project with its decoded local folder path.
@@ -1006,29 +1007,44 @@ console.log(JSON.stringify({
 	return nil, errors.New("empty parser output")
 }
 
-func (h *Handler) readHideClaudeQuotaDefault() bool {
-	if h.dataDir == "" {
+func validSidebarProjectLimit(v int) bool {
+	switch v {
+	case 0, 1, 2, 3, 4, 5, 10, -1:
+		return true
+	default:
 		return false
+	}
+}
+
+func (h *Handler) readPowertoolsSettingsDefaults() (hideClaude bool, sidebarLimit int) {
+	if h.dataDir == "" {
+		return false, 0
 	}
 	data, err := os.ReadFile(filepath.Join(h.dataDir, "settings.json"))
 	if err != nil {
-		return false
+		return false, 0
 	}
 	var parsed struct {
-		HideClaudeQuota bool `json:"hideClaudeQuota"`
+		HideClaudeQuota     bool `json:"hideClaudeQuota"`
+		SidebarProjectLimit int  `json:"sidebarProjectLimit"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return false
+		return false, 0
 	}
-	return parsed.HideClaudeQuota
+	if validSidebarProjectLimit(parsed.SidebarProjectLimit) {
+		sidebarLimit = parsed.SidebarProjectLimit
+	}
+	return parsed.HideClaudeQuota, sidebarLimit
 }
 
 func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
+	hideClaude, sidebarLimit := h.readPowertoolsSettingsDefaults()
 	resp := OverviewResponse{
-		CanSwitch:       h.canRunNodeBridge(),
-		HasI18n:         h.hasI18n(),
-		HideClaudeQuota: h.readHideClaudeQuotaDefault(),
-		FetchedAtMs:     time.Now().UnixMilli(),
+		CanSwitch:           h.canRunNodeBridge(),
+		HasI18n:             h.hasI18n(),
+		HideClaudeQuota:     hideClaude,
+		SidebarProjectLimit: sidebarLimit,
+		FetchedAtMs:         time.Now().UnixMilli(),
 	}
 
 	var wg sync.WaitGroup

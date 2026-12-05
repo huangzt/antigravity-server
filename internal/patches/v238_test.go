@@ -87,6 +87,12 @@ func TestAntigravity238PatchShapes(t *testing.T) {
 			want:   []string{`p.render((window.__agyReact=F).createElement(App,null))`},
 			syntax: true,
 		},
+		{
+			id:     "sidebar-items-bridge",
+			src:    `function uSc(a){var {groups:b,groupBy:c,collapsedSectionIds:d,onlyShowFirstFewConvos:n}=a;return []}`,
+			want:   []string{`if(window.__agySidebarItemsWrap&&!a?.__agyRaw)return window.__agySidebarItemsWrap(uSc,a);var {groups:b,`},
+			syntax: true,
+		},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			got, status := applyWithStatus(t, tc.id, tc.src, opts)

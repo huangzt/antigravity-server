@@ -195,6 +195,9 @@ func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
 		"agy-pt-hub-trigger",
 		"agy-pt-lang-select",
 		"agy-pt-quota-trigger",
+		"agy-dual-quota-ring",
+		"agy-pt-sidebar-limit-select",
+		"__agySidebarItemsWrap",
 		"context-usage-indicator",
 		`"zh-CN"`,
 		`"zh-TW"`,
@@ -277,14 +280,18 @@ func TestLocalePackAndZhTWEndpoints(t *testing.T) {
 	}
 }
 
-func TestOverviewReadsHideClaudeQuotaDefault(t *testing.T) {
+func TestOverviewReadsPowertoolsSettingsDefaults(t *testing.T) {
 	dataDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(`{"hideClaudeQuota":true}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(`{"hideClaudeQuota":true,"sidebarProjectLimit":10}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := &Handler{dataDir: dataDir}
-	if !h.readHideClaudeQuotaDefault() {
+	hideClaude, sidebarLimit := h.readPowertoolsSettingsDefaults()
+	if !hideClaude {
 		t.Fatal("expected hideClaudeQuota=true from settings.json")
+	}
+	if sidebarLimit != 10 {
+		t.Fatalf("expected sidebarProjectLimit=10 from settings.json, got %d", sidebarLimit)
 	}
 }
 

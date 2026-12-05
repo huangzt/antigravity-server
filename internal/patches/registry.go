@@ -218,7 +218,9 @@ var (
 	// reactCreateRootBridgeRe exposes the host ReactDOM.createRoot on window.__agyCreateRoot for runtime UI mounts.
 	reactCreateRootBridgeRe = regexp.MustCompile(`(\(0,\s*([a-zA-Z0-9_$]+)\.createRoot\))(\()`)
 	// reactRuntimeBridgeRe exposes the host React instance on window.__agyReact at root render.
-	reactRuntimeBridgeRe   = regexp.MustCompile(`("render"\);\s*\(\([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\)=>\{[a-zA-Z0-9_$]+\.render\()([a-zA-Z0-9_$]+)(\.createElement\()`)
+	reactRuntimeBridgeRe = regexp.MustCompile(`("render"\);\s*\(\([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\)=>\{[a-zA-Z0-9_$]+\.render\()([a-zA-Z0-9_$]+)(\.createElement\()`)
+	// sidebarItemsBridgeRe hooks the flat sidebar/home conversation list builder so powertools can customize per-project visible counts.
+	sidebarItemsBridgeRe   = regexp.MustCompile(`(function\s+([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\)\{)(var\s+\{groups:[a-zA-Z0-9_$]+,groupBy:[a-zA-Z0-9_$]+,[^{}]{0,450}?onlyShowFirstFewConvos:)`)
 	sidecarModalEndpointRe = regexp.MustCompile(
 		`([a-zA-Z0-9_$]+\s*=\s*)` +
 			`([a-zA-Z0-9_$]+\.baseUrl\s*\|\|\s*\(\s*[a-zA-Z0-9_$]+\.webPort\s*\?\s*` +
@@ -1740,6 +1742,15 @@ func All() []Patch {
 			Optional: true,
 			FindRe:   reactRuntimeBridgeRe,
 			Replace:  `${1}(window.__agyReact=${2})${3}`,
+		},
+		{
+			ID:       "sidebar-items-bridge",
+			Desc:     "Allow runtime customization of per-project visible conversation count in sidebar and mobile home list",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			FindRe:   sidebarItemsBridgeRe,
+			Replace:  `${1}if(window.__agySidebarItemsWrap&&!${3}?.__agyRaw)return window.__agySidebarItemsWrap(${2},${3});${4}`,
 		},
 		{
 			ID:       "sidecar-modal-endpoint-url",

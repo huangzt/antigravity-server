@@ -122,6 +122,7 @@ var regexpFixtures = map[string]string{
 	"sidecar-iframe-sandbox":               `(0,B.useEffect)(()=>{if(g.current){k(!1);g.current.textContent="";let m=document.createElement("iframe");m.setAttribute("allow","clipboard-read; clipboard-write; microphone");try{asa(m,2,b)}catch(n){}m.dataset.testid="sidecar-iframe";g.current?.appendChild(m)}},[b]);`,
 	"react-create-root-bridge":             `var p=(0,yo.createRoot)(d);`,
 	"react-runtime-bridge":                 `Q4("render");((z=k)=>{p.render(F.createElement(App,null))})();`,
+	"sidebar-items-bridge":                 `function uSc(a){var {groups:b,groupBy:c,collapsedSectionIds:d,onlyShowFirstFewConvos:n}=a;return []}`,
 	"sidecar-modal-endpoint-url":           `var A=c.baseUrl||(c.webPort?` + "`http://127.0.0.1:${c.webPort}`" + `:"\u2014"),D=f==="extension";`,
 	"loopback-preview-feature-gate":        `var gates={browserAuxPane:{feature:!1,applyFirst:[{runtimeGating:{host:[ti.Web.Desktop,ti.Web.Mobile],userCohort:["google"]},feature:qBb}],applyAll:[{runtimeGating:{host:[ti.Electron],customFlag:"enable-hub-builtin-browser"},feature:sBb}]},remoteConversationBrowserPane:{feature:!1,applyAll:[{runtimeGating:{host:[ti.Web.Desktop],userCohort:["google"],customFlag:"enable-remote-conversation-preview"},feature:rBb}]}};`,
 	"loopback-preview-fetch-fallback":      `var svc={streamTerminalOutput:(...u)=>f(v=>v.streamTerminalOutput(...u)),fetchSandboxPort:(...u)=>f(async v=>v.fetchSandboxPort(...u)),listBackgroundTasks:(...u)=>f(async v=>v.listBackgroundTasks(...u))};`,

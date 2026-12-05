@@ -18,16 +18,18 @@ struct ContentView: View {
                         WebViewContainer(viewModel: viewModel)
                             .ignoresSafeArea(.container, edges: .bottom)
 
-                        StatusBarScrollCatcher {
-                            Task { @MainActor in
-                                let didScroll = await viewModel.bridge.scrollToTop()
-                                if didScroll {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        if geo.safeAreaInsets.top > 0 {
+                            StatusBarScrollCatcher {
+                                Task { @MainActor in
+                                    let didScroll = await viewModel.bridge.scrollToTop()
+                                    if didScroll {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
                                 }
                             }
+                            .frame(width: geo.size.width, height: geo.safeAreaInsets.top)
+                            .ignoresSafeArea(.container, edges: .top)
                         }
-                        .frame(width: geo.size.width, height: max(geo.safeAreaInsets.top, 24))
-                        .ignoresSafeArea(.container, edges: .top)
                     }
                 }
 
