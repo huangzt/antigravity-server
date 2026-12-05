@@ -6,6 +6,7 @@
   var KEY_LANG = "agy_pt_lang";
   var KEY_LEGACY_ZH = "agy_pt_zh";
   var KEY_COMPACT = "agy_pt_compact";
+  var KEY_HIDE_CLAUDE = "agy_pt_hide_claude";
 
   var LANGUAGE_LABELS = {
     "zh-CN": "简体中文",
@@ -19,10 +20,11 @@
     "pt-BR": "Português (Brasil)",
     "ru": "Русский",
     "vi": "Tiếng Việt",
-    "tr": "Türkçe"
+    "tr": "Türkçe",
+    "th": "ไทย"
   };
   var SUPPORTED_LANGS = Object.keys(LANGUAGE_LABELS);
-  var PACK_LANGS = { fr: 1, ja: 1, ko: 1, de: 1, es: 1, ru: 1, vi: 1, "pt-BR": 1, tr: 1 };
+  var PACK_LANGS = { fr: 1, ja: 1, ko: 1, de: 1, es: 1, ru: 1, vi: 1, "pt-BR": 1, tr: 1, th: 1 };
 
   function matchLocale(raw) {
     var tag = String(raw || "").split(/[.@]/)[0].trim().replace(/_/g, "-").toLowerCase();
@@ -1174,11 +1176,115 @@
       catPlugins: "Eklentiler",
       catFree: "Boş Alan",
       catOther: "Diğer"
+    },
+    "th": {
+      hubTitle: "ศูนย์เสริมพลัง",
+      hubSubtitle: "โควตาบัญชี · แจ้งเตือน · การแสดงผล",
+      tabAccounts: "บัญชี & โควตา",
+      tabSettings: "แจ้งเตือน & UI",
+      close: "ปิด",
+      refresh: "รีเฟรช",
+      refreshAll: "รีเฟรชโควตาทั้งหมด",
+      refreshing: "กำลังรีเฟรช…",
+      accountsCount: "ซิงก์แล้ว {n} บัญชี",
+      noAccountsLoading: "กำลังโหลดบัญชีและโควตา…",
+      noAccountsEmpty: "ยังไม่มีข้อมูลโควตา แตะรีเฟรชด้านบนขวา",
+      currentActive: "กำลังใช้งาน",
+      switchBtn: "สลับ",
+      confirmSwitchBtn: "ยืนยันการสลับ",
+      cancel: "ยกเลิก",
+      reloginRequired: "ต้องลงชื่อเข้าใช้บนเดสก์ท็อป",
+      switchWarn: "การสลับบัญชีจะรีสตาร์ต Antigravity บนเดสก์ท็อป (เชื่อมต่อใหม่อัตโนมัติใน 5–10 วินาที) โปรดตรวจสอบว่าไม่มีงานสำคัญกำลังทำงานอยู่",
+      noQuotaCache: "ยังไม่มีแคชโควตา แตะ「รีเฟรชโควตาทั้งหมด」",
+      win5h: "รอบ 5 ชม.",
+      winWeekly: "รายสัปดาห์",
+      win5hShort: "5 ชม.",
+      winWeeklyShort: "รายสัปดาห์",
+      resetSoon: "รีเซ็ตเร็วๆ นี้",
+      resetMins: "รีเซ็ตใน {m} นาที",
+      resetHours: "รีเซ็ตใน {h} ชม.",
+      resetHoursMins: "รีเซ็ตใน {h} ชม. {m} นาที",
+      resetDays: "รีเซ็ตใน {d} วัน",
+      resetDaysHours: "รีเซ็ตใน {d} วัน {h} ชม.",
+      bannerRefreshing: "กำลังรีเฟรชโควตาทุกบัญชี…",
+      bannerRefreshed: "อัปเดตข้อมูลโควตาล่าสุดแล้ว",
+      bannerRefreshFailed: "รีเฟรชไม่สำเร็จ โปรดลองอีกครั้ง",
+      bannerSwitching: "กำลังสลับไปที่ {email}…",
+      bannerAlreadyActive: "กำลังใช้งานบัญชีนี้อยู่แล้ว",
+      bannerSwitchTriggered: "ส่งคำสั่งสลับบัญชีแล้ว กำลังรอเชื่อมต่อใหม่…",
+      bannerSwitchDone: "สลับไปที่ {email} แล้ว กำลังโหลดหน้าใหม่…",
+      bannerSwitchTimeout: "ส่งคำสั่งแล้ว โปรดรีเฟรชหน้าด้วยตนเองในภายหลัง",
+      bannerSwitchWaiting: "กำลังรอเดสก์ท็อปกลับมาทำงาน โปรดรีเฟรชภายหลัง",
+      bannerSwitchFailed: "สลับบัญชีไม่สำเร็จ โปรดลองอีกครั้ง",
+      ctxTitle: "หน้าต่างบริบท",
+      ctxTip: "หน้าต่างบริบท (แตะเพื่อดูรายละเอียด)",
+      ctxUsed: "ใช้ไป {p}%",
+      ctxUsedEst: "ใช้ไปประมาณ {p}%",
+      ctxCompactedEst: "เพิ่งบีบอัด (ประมาณ)",
+      ctxCompactedCount: "บีบอัดแล้ว {n} ครั้ง",
+      ctxCacheLine: "แคชฮิตล่าสุด {p}% (แคช {c} · ใหม่ {i})",
+      ctxNoteCompacted: "เพิ่งบีบอัดบริบท{delta} ค่าที่แม่นยำจะอัปเดตในข้อความถัดไป",
+      ctxNoteExact: "ปริมาณรวมมาจากคำขอจริงล่าสุด สัดส่วนแต่ละหมวดเป็นการประมาณ",
+      ctxNoteEstimate: "ค่าประมาณฝั่งไคลเอนต์ จะซิงก์ค่าจริงหลังการตอบกลับถัดไป",
+      quotaTip: "โควตา 5 ชม. ของ {g} ที่เหลือ (แตะเพื่อดูรายละเอียด)",
+      quotaPopTitle: "โควตาบัญชีปัจจุบัน",
+      quotaPopLoading: "กำลังดึงข้อมูลโควตา…",
+      quotaPopEmpty: "ไม่มีข้อมูลโควตา",
+      openHubCta: "เปิดศูนย์เสริมพลัง · บัญชี & ตั้งค่า",
+      headerHubLabel: "ศูนย์เสริมพลัง (บัญชี · แจ้งเตือน · UI)",
+      pushTitle: "การแจ้งเตือนแบบพุช",
+      pushDesc: "รับการแจ้งเตือนทันทีเมื่อการสนทนาเสร็จสิ้นหรือรอการยืนยัน",
+      pushOn: "เปิดอยู่",
+      pushOnDevices: "เปิดอยู่ · {n} อุปกรณ์",
+      pushOff: "ปิดอยู่",
+      pushChecking: "กำลังตรวจสอบ…",
+      pushNeedHomeScreen: "ต้องเพิ่มลงหน้าจอโฮม",
+      pushDeniedBadge: "ถูกปฏิเสธ",
+      pushUnsupportedBadge: "ไม่รองรับ",
+      pushEnableBtn: "เปิดการแจ้งเตือน",
+      pushTestBtn: "ส่งทดสอบ",
+      pushDisableBtn: "ปิดการแจ้งเตือน",
+      pushIosGuide: "บน iOS ให้แตะปุ่มแชร์ใน Safari แล้วเลือก「เพิ่มไปยังหน้าจอโฮม」และเปิดจากไอคอนนั้นเพื่อเปิดพุช",
+      pushDeniedGuide: "สิทธิ์การแจ้งเตือนถูกปิดกั้น โปรดเปิดในตั้งค่าเบราว์เซอร์หรือระบบ",
+      pushInsecureGuide: "การแจ้งเตือนแบบพุชต้องใช้งานผ่าน HTTPS",
+      pushUnsupportedGuide: "เบราว์เซอร์นี้ไม่รองรับ Web Push",
+      pushMsgEnabled: "เปิดการแจ้งเตือนแล้ว",
+      pushMsgTestSent: "ส่งการแจ้งเตือนทดสอบแล้ว",
+      pushMsgDisabled: "ปิดการแจ้งเตือนแล้ว",
+      pushErrDenied: "ไม่ได้รับอนุญาตการแจ้งเตือน",
+      pushErrNotGranted: "ยังไม่ได้อนุญาตการแจ้งเตือน",
+      pushErrFailed: "ดำเนินการไม่สำเร็จ โปรดลองอีกครั้ง",
+      displayTitle: "ภาษาและการแสดงผล",
+      langLabel: "ภาษาของอินเทอร์เฟซ",
+      langDesc: "สลับภาษาของเมนูและข้อความระบบทันที",
+      compactLabel: "เลย์เอาต์แบบกะทัดรัด",
+      compactDesc: "ลดระยะห่างเพื่อให้แสดงเนื้อหาได้มากขึ้นบนหน้าจอมือถือ",
+      catSystem: "คำสั่งระบบ",
+      catTools: "เครื่องมือ",
+      catMessages: "ข้อความสนทนา",
+      catSkills: "ทักษะ",
+      catRules: "กฎ",
+      catMcp: "เครื่องมือ MCP",
+      catSubagents: "เอเจนต์ย่อย",
+      catPlugins: "ปลั๊กอิน",
+      catFree: "พื้นที่ว่าง",
+      catOther: "อื่นๆ"
     }
   };
 
+  function readOptionalFlag(key) {
+    try {
+      var v = localStorage.getItem(key);
+      if (v === "0" || v === "false") return false;
+      if (v === "1" || v === "true") return true;
+    } catch (e) {}
+    return null;
+  }
+
   var currentLang = detectInitialLang();
   var compactEnabled = readFlag(KEY_COMPACT, true);
+  var hideClaudeLocal = readOptionalFlag(KEY_HIDE_CLAUDE);
+  var hideClaudeQuota = hideClaudeLocal !== null ? hideClaudeLocal : false;
   var overviewData = null;
   var loadingOverview = false;
   var sheetOpen = false;
@@ -1291,6 +1397,7 @@
     '.agy-pt-btn.sm{font-size:12px;padding:5px 10px;border-radius:8px}',
     '.agy-pt-btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}',
     '.agy-pt-btn.primary:hover{background:#2563eb;border-color:#2563eb}',
+    '.agy-pt-btn.gemini-on{background:rgba(59,130,246,0.16);border-color:rgba(59,130,246,0.45);color:#60a5fa}',
     '.agy-pt-btn.ghost-danger{background:transparent;border-color:rgba(239,68,68,0.34);color:#f87171}',
     '.agy-pt-btn:disabled{opacity:.52;cursor:wait}',
 
@@ -1321,6 +1428,10 @@
     '.agy-pt-qmeta{display:inline-flex;align-items:center;gap:6px}',
     '.agy-pt-bar-bg{width:100%;height:6px;border-radius:999px;background:rgba(128,128,128,0.18);overflow:hidden}',
     '.agy-pt-bar-fg{height:100%;border-radius:999px;transition:width .25s ease}',
+    '.agy-pt-gemini-dual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px}',
+    '.agy-pt-gemini-cell{padding:8px 10px;border-radius:10px;background:rgba(128,128,128,0.08);border:1px solid var(--border,rgba(128,128,128,0.14));min-width:0}',
+    '.agy-pt-gemini-cell .agy-pt-qtop{margin-bottom:5px}',
+    '.agy-pt-gemini-reset{font-size:10.5px;color:var(--muted-foreground,#9ca3af);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}',
 
     /* Banners & Callouts */
     '.agy-pt-banner{padding:10px 12px;border-radius:11px;font-size:12.5px;margin-bottom:12px;line-height:1.5}',
@@ -1467,6 +1578,9 @@
     notify();
     return api("/__agy/api/powertools/overview").then(function (d) {
       overviewData = d;
+      if (hideClaudeLocal === null && d && typeof d.hideClaudeQuota === "boolean") {
+        hideClaudeQuota = d.hideClaudeQuota;
+      }
       return d;
     }).catch(function () {
       return overviewData;
@@ -1603,6 +1717,38 @@
     if (/claude|gpt/i.test(name)) return "Claude / GPT";
     return name || "Models";
   }
+  function isGeminiGroup(g) {
+    if (!g) return false;
+    if (/gemini/i.test(g.displayName || "")) return true;
+    var bs = g.buckets || [];
+    for (var i = 0; i < bs.length; i++) {
+      if (/gemini/i.test((bs[i] && bs[i].bucketId) || "")) return true;
+    }
+    return false;
+  }
+
+  function filterQuotaGroups(groups) {
+    if (!Array.isArray(groups) || !groups.length || !hideClaudeQuota) return groups || [];
+    var onlyGemini = groups.filter(isGeminiGroup);
+    return onlyGemini.length ? onlyGemini : groups;
+  }
+
+  function toggleHideClaudeQuota() {
+    hideClaudeQuota = !hideClaudeQuota;
+    hideClaudeLocal = hideClaudeQuota;
+    saveFlag(KEY_HIDE_CLAUDE, hideClaudeQuota);
+    notify();
+  }
+
+  function geminiOnlyLabel() {
+    if (currentLang === "zh-CN") return hideClaudeQuota ? "仅看 Gemini" : "全部模型";
+    if (currentLang === "zh-TW") return hideClaudeQuota ? "僅看 Gemini" : "全部模型";
+    if (currentLang === "ja") return hideClaudeQuota ? "Gemini のみ" : "全モデル";
+    if (currentLang === "ko") return hideClaudeQuota ? "Gemini만" : "전체 모델";
+    if (currentLang === "th") return hideClaudeQuota ? "เฉพาะ Gemini" : "ทุกโมเดล";
+    return hideClaudeQuota ? "Gemini Only" : "All Models";
+  }
+
   function activeGroups() {
     var groups = (overviewData && overviewData.liveGroups) || [];
     if (!groups.length && overviewData && Array.isArray(overviewData.accounts)) {
@@ -1613,7 +1759,7 @@
         }
       }
     }
-    return groups;
+    return filterQuotaGroups(groups);
   }
   function findBucketByWindow(group, win) {
     var bs = (group && group.buckets) || [];
@@ -2057,22 +2203,6 @@
         h("span", null, q5.percent + "%")
       ),
 
-      // 3. Standalone Enhance Hub Trigger (right beside Context & Quota)
-      h("button", {
-        type: "button",
-        "data-testid": "agy-pt-account-trigger",
-        "aria-label": t("headerHubLabel"),
-        title: t("headerHubLabel"),
-        className: "agy-pt-icon-btn icon-only text-muted-foreground",
-        onClick: function () { setPopover(null); openSheet("accounts"); }
-      },
-        h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
-          h("path", { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" }),
-          h("circle", { cx: 9, cy: 7, r: 4 }),
-          h("path", { d: "M17 11l2 2 4-4" })
-        )
-      ),
-
       popover && popover.kind === "context" ? renderContextPopover() : null,
       popover && popover.kind === "quota" ? renderQuotaPopover() : null
     );
@@ -2336,15 +2466,19 @@
     btn.setAttribute("data-push-on", ps && ps.status === "on" ? "1" : "0");
   }
 
+  function isTopRightVisibleButton(b) {
+    if (!b || b.id === "agy-pt-header-btn") return false;
+    if (b.closest('[role="dialog"], [role="menu"], #agy-pt-backdrop, [data-testid="agy-pt-context-popover"], [data-testid="agy-pt-quota-popover"]')) return false;
+    var rect = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+    return Boolean(rect && rect.width >= 18 && rect.height >= 18 && rect.top >= -4 && rect.top <= 84 && rect.right >= window.innerWidth * 0.45);
+  }
+
   function findHeaderSettingsButton() {
     var buttons = document.querySelectorAll("button");
     var fallbackSearch = null;
     for (var i = 0; i < buttons.length; i++) {
       var b = buttons[i];
-      if (b.id === "agy-pt-header-btn") continue;
-      if (b.closest('[role="dialog"], #agy-pt-backdrop, [data-testid="agy-pt-context-popover"], [data-testid="agy-pt-quota-popover"]')) continue;
-      var rect = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
-      if (!rect || rect.width < 18 || rect.height < 18 || rect.top < -4 || rect.top > 84 || rect.right < window.innerWidth * 0.45) continue;
+      if (!isTopRightVisibleButton(b)) continue;
       var label = ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("title") || "") + " " + (b.getAttribute("data-testid") || "")).trim();
       if (/\bsettings\b|设置|設定/i.test(label)) return b;
       if (/\bsearch\b|搜索|搜尋/i.test(label)) fallbackSearch = b;
@@ -2353,40 +2487,45 @@
       return fallbackSearch.nextElementSibling;
     }
     if (fallbackSearch) return fallbackSearch;
-    // Mobile conversation view (2.38+): mobile-title-bar omits settings/search buttons and shows aux sidebar / more menu on the right.
+
+    // Mobile portrait conversation view (2.38+): mobile-title-bar right side.
     var mobileTitleBar = document.querySelector('[data-testid="mobile-title-bar"]');
     if (mobileTitleBar) {
-      var auxBtn = mobileTitleBar.querySelector('[data-testid="mobile-toggle-aux-sidebar"]');
-      if (auxBtn) {
-        var ar = auxBtn.getBoundingClientRect ? auxBtn.getBoundingClientRect() : null;
-        if (ar && ar.width >= 18 && ar.height >= 18) return auxBtn;
-      }
+      var mobileAux = mobileTitleBar.querySelector('[data-testid="mobile-toggle-aux-sidebar"]');
+      if (isTopRightVisibleButton(mobileAux)) return mobileAux;
       var tbBtns = mobileTitleBar.querySelectorAll("button");
       for (var j = tbBtns.length - 1; j >= 0; j--) {
-        var tb = tbBtns[j];
-        if (tb.id === "agy-pt-header-btn") continue;
-        var tid = tb.getAttribute("data-testid") || "";
+        var tid = tbBtns[j].getAttribute("data-testid") || "";
         if (tid === "mobile-back-to-home" || tid === "titlebar-custom-back-button") continue;
-        var tr = tb.getBoundingClientRect ? tb.getBoundingClientRect() : null;
-        if (tr && tr.width >= 18 && tr.height >= 18 && tr.right >= window.innerWidth * 0.45) return tb;
+        if (isTopRightVisibleButton(tbBtns[j])) return tbBtns[j];
       }
     }
-    return null;
+
+    // Desktop / tablet / mobile landscape titlebar right cluster (2.38+: toggle-maximize-pane / toggle-aux-sidebar).
+    var desktopAnchor =
+      document.querySelector('[data-testid="toggle-maximize-pane"]') ||
+      document.querySelector('[data-testid="toggle-aux-sidebar"]');
+    if (isTopRightVisibleButton(desktopAnchor)) return desktopAnchor;
+
+    // Generic fallback: any visible top-right action button (e.g. More / Review Changes in landscape/desktop).
+    var rightmost = null;
+    var rightmostLeft = -1;
+    for (var k = 0; k < buttons.length; k++) {
+      var cand = buttons[k];
+      if (!isTopRightVisibleButton(cand)) continue;
+      if (cand.closest('[data-testid="agent-input-box"], [role="navigation"]')) continue;
+      var ctid = cand.getAttribute("data-testid") || "";
+      if (ctid === "mobile-back-to-home" || ctid === "titlebar-custom-back-button") continue;
+      var cr = cand.getBoundingClientRect();
+      if (cr.top <= 64 && cr.right >= window.innerWidth * 0.65 && cr.left > rightmostLeft) {
+        rightmostLeft = cr.left;
+        rightmost = cand;
+      }
+    }
+    return rightmost;
   }
 
-  function ensureHeaderButton() {
-    if (location.pathname.indexOf("/__agy/") === 0) return;
-    var existing = document.getElementById("agy-pt-header-btn");
-    if (existing && existing.isConnected) {
-      var er = existing.getBoundingClientRect ? existing.getBoundingClientRect() : null;
-      if (er && er.width > 0 && er.height > 0) {
-        updateHeaderButtonBadge();
-        return;
-      }
-      if (existing.parentNode) existing.parentNode.removeChild(existing);
-    }
-    var anchor = findHeaderSettingsButton();
-    if (!anchor || !anchor.parentElement) return;
+  function createHeaderButtonEl() {
     var btn = document.createElement("button");
     btn.id = "agy-pt-header-btn";
     btn.type = "button";
@@ -2402,7 +2541,38 @@
       e.stopPropagation();
       openSheet(activeTab);
     };
-    anchor.parentElement.insertBefore(btn, anchor);
+    return btn;
+  }
+
+  function ensureHeaderButton() {
+    if (location.pathname.indexOf("/__agy/") === 0) return;
+    var anchor = findHeaderSettingsButton();
+    var existing = document.getElementById("agy-pt-header-btn");
+    if (anchor && anchor.parentElement) {
+      if (existing && existing.isConnected && existing.getAttribute("data-agy-floating") !== "1" && existing.parentElement === anchor.parentElement) {
+        var er = existing.getBoundingClientRect ? existing.getBoundingClientRect() : null;
+        if (er && er.width > 0 && er.height > 0 && er.top >= -4 && er.top <= 96) {
+          updateHeaderButtonBadge();
+          return;
+        }
+      }
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      var btn = createHeaderButtonEl();
+      anchor.parentElement.insertBefore(btn, anchor);
+      updateHeaderButtonBadge();
+      return;
+    }
+    // No native top-right header buttons (e.g. Desktop/Landscape New Conversation): keep a subtle top-right entry.
+    if (existing && existing.isConnected && existing.getAttribute("data-agy-floating") === "1") {
+      updateHeaderButtonBadge();
+      return;
+    }
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    if (!document.body) return;
+    var floatingBtn = createHeaderButtonEl();
+    floatingBtn.setAttribute("data-agy-floating", "1");
+    floatingBtn.style.cssText = "position:fixed;top:max(8px,env(safe-area-inset-top,8px));right:max(10px,env(safe-area-inset-right,10px));z-index:60;";
+    document.body.appendChild(floatingBtn);
     updateHeaderButtonBadge();
   }
 
@@ -2459,10 +2629,14 @@
 
     html += '<div class="agy-pt-toolbar">';
     html += '<span class="agy-pt-meta">' + esc(accts.length ? t("accountsCount", { n: accts.length }) : "") + "</span>";
+    html += '<div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">';
+    html += '<button type="button" class="agy-pt-btn sm' + (hideClaudeQuota ? " gemini-on" : "") + '" id="agy-pt-toggle-gemini-only" aria-pressed="' + (hideClaudeQuota ? "true" : "false") + '">'
+      + '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z"/></svg>'
+      + "<span>" + esc(geminiOnlyLabel()) + "</span></button>";
     html += '<button type="button" class="agy-pt-btn sm" id="agy-pt-refresh"' + (loadingOverview || switchingId ? " disabled" : "") + ">"
       + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>'
       + "<span>" + esc(loadingOverview ? t("refreshing") : t("refreshAll")) + "</span></button>";
-    html += "</div>";
+    html += "</div></div>";
 
     if (!accts.length) {
       html += '<div class="agy-pt-card" style="text-align:center;padding:24px 16px"><div class="agy-pt-sub">'
@@ -2519,7 +2693,7 @@
         html += '<div class="agy-pt-callout" style="margin-top:0;margin-bottom:10px">' + esc(t("switchWarn")) + "</div>";
       }
 
-      var groups = (a.groups || []).slice().sort(function (x, y) {
+      var groups = filterQuotaGroups((a.groups || []).slice()).sort(function (x, y) {
         var rx = groupSortRank(x), ry = groupSortRank(y);
         if (rx !== ry) return rx - ry;
         return String(x.displayName || "").toLowerCase().localeCompare(String(y.displayName || "").toLowerCase());
@@ -2529,25 +2703,45 @@
       } else {
         for (var gIdx = 0; gIdx < groups.length; gIdx++) {
           var g = groups[gIdx];
-          html += '<div class="agy-pt-group"><div class="agy-pt-gname"><span>' + esc(shortGroupName(g.displayName)) + "</span></div>";
           var bs = (g.buckets || []).slice().sort(function (x, y) {
             return (x.window === "5h" ? 0 : 1) - (y.window === "5h" ? 0 : 1);
           });
-          for (var bIdx = 0; bIdx < bs.length; bIdx++) {
-            var b = bs[bIdx];
-            var pct = b.remainingFraction != null ? Math.round(Math.max(0, Math.min(1, b.remainingFraction)) * 100) : 0;
-            var col = pctColor(b.remainingFraction);
-            var winLabel = b.window === "weekly" ? t("winWeekly") : t("win5h");
-            var resetTxt = fmtReset(b.resetTimeMs);
-            html += '<div class="agy-pt-qitem">'
-              + '<div class="agy-pt-qtop">'
-              + '<span style="color:var(--muted-foreground,#9ca3af)">' + esc(winLabel) + "</span>"
-              + '<span class="agy-pt-qmeta">'
-              + (resetTxt ? '<span style="color:var(--muted-foreground,#9ca3af);font-size:11px">' + esc(resetTxt) + "</span>" : "")
-              + '<span style="font-weight:600;color:' + col + ';min-width:34px;text-align:right">' + fmtPct(b.remainingFraction) + "</span>"
-              + "</span></div>"
-              + '<div class="agy-pt-bar-bg"><div class="agy-pt-bar-fg" style="width:' + pct + "%;background:" + col + '"></div></div>'
-              + "</div>";
+          html += '<div class="agy-pt-group"><div class="agy-pt-gname"><span>' + esc(shortGroupName(g.displayName)) + "</span></div>";
+          if (hideClaudeQuota && groups.length === 1 && bs.length >= 2) {
+            html += '<div class="agy-pt-gemini-dual">';
+            for (var dIdx = 0; dIdx < bs.length; dIdx++) {
+              var db = bs[dIdx];
+              var dpct = db.remainingFraction != null ? Math.round(Math.max(0, Math.min(1, db.remainingFraction)) * 100) : 0;
+              var dcol = pctColor(db.remainingFraction);
+              var dWin = db.window === "weekly" ? t("winWeekly") : t("win5h");
+              var dReset = fmtReset(db.resetTimeMs);
+              html += '<div class="agy-pt-gemini-cell">'
+                + '<div class="agy-pt-qtop">'
+                + '<span style="color:var(--muted-foreground,#9ca3af)">' + esc(dWin) + "</span>"
+                + '<span style="font-weight:600;color:' + dcol + '">' + fmtPct(db.remainingFraction) + "</span>"
+                + "</div>"
+                + '<div class="agy-pt-bar-bg"><div class="agy-pt-bar-fg" style="width:' + dpct + "%;background:" + dcol + '"></div></div>'
+                + (dReset ? '<div class="agy-pt-gemini-reset">' + esc(dReset) + "</div>" : "")
+                + "</div>";
+            }
+            html += "</div>";
+          } else {
+            for (var bIdx = 0; bIdx < bs.length; bIdx++) {
+              var b = bs[bIdx];
+              var pct = b.remainingFraction != null ? Math.round(Math.max(0, Math.min(1, b.remainingFraction)) * 100) : 0;
+              var col = pctColor(b.remainingFraction);
+              var winLabel = b.window === "weekly" ? t("winWeekly") : t("win5h");
+              var resetTxt = fmtReset(b.resetTimeMs);
+              html += '<div class="agy-pt-qitem">'
+                + '<div class="agy-pt-qtop">'
+                + '<span style="color:var(--muted-foreground,#9ca3af)">' + esc(winLabel) + "</span>"
+                + '<span class="agy-pt-qmeta">'
+                + (resetTxt ? '<span style="color:var(--muted-foreground,#9ca3af);font-size:11px">' + esc(resetTxt) + "</span>" : "")
+                + '<span style="font-weight:600;color:' + col + ';min-width:34px;text-align:right">' + fmtPct(b.remainingFraction) + "</span>"
+                + "</span></div>"
+                + '<div class="agy-pt-bar-bg"><div class="agy-pt-bar-fg" style="width:' + pct + "%;background:" + col + '"></div></div>'
+                + "</div>";
+            }
           }
           html += "</div>";
         }
@@ -3155,6 +3349,44 @@
       palNeon: "Neon",
       palAccent: "Tema",
       palQuota: "Kota"
+    },
+    "th": {
+      tabMotion: "แสงและการเคลื่อนไหว",
+      beamTitle: "แสงวิ่งรอบช่องพิมพ์ขณะทำงาน",
+      beamDesc: "แสดงแสงไล่ระดับหมุนรอบช่องพิมพ์ขณะเอเจนต์ทำงาน และค่อยๆ สลับเป็นวงแหวนโควตาเมื่อว่าง",
+      paletteLabel: "ชุดสีแสง",
+      speedLabel: "ความเร็วแสง",
+      previewStart: "ทดลองดู",
+      previewStop: "หยุดตัวอย่าง",
+      previewDesc: "เปิดดูตัวอย่างแสงขณะว่างเพื่อเลือกสีและความเร็วได้สะดวก",
+      haloTitle: "วงแหวนโควตารอบช่องพิมพ์",
+      haloDesc: "แสดงโควตาคงเหลือรอบขอบช่องพิมพ์ (≥50% เขียว, 20–49% เหลือง, <20% แดง)",
+      haloWinLabel: "รอบโควตา",
+      haloWinAuto: "อัตโนมัติ (ค่าต่ำกว่า)",
+      haloWin5h: "รอบ 5 ชม.",
+      haloWinWeekly: "รายสัปดาห์",
+      haloToneLabel: "โทนสีวงแหวน",
+      haloToneSemantic: "สีตามสถานะ",
+      haloToneMono: "สีเดียวเรียบง่าย",
+      sbTitle: "แสงแถบข้างเมื่อกำลังทำงาน",
+      sbDesc: "แสดงขอบแสงบนแชทที่กำลังทำงานในแถบข้าง และเปลี่ยนเป็นสีเหลืองเมื่อรอการยืนยัน",
+      sbStyleLabel: "รูปแบบแสง",
+      sbStyleSweep: "แสงกวาดด้านล่าง",
+      sbStyleInner: "ชีพจรแสงด้านใน",
+      sbStyleOutside: "ชีพจรแสงด้านนอก",
+      sbPaletteLabel: "ชุดสีแถบข้าง",
+      sbSpeedLabel: "ความเร็วแถบข้าง",
+      sbPreviewRow: "ตัวอย่าง: การสนทนาที่กำลังทำงาน",
+      sbPreviewBadge: "กำลังทำงาน",
+      sbHideSpinner: "ซ่อนไอคอนหมุน 4 จุดเดิม",
+      sbHideSpinnerDesc: "ซ่อนไอคอนหมุนเดิมในแถวที่มีแสง โดยยังคงปุ่มควบคุมไว้",
+      palSync: "ตามช่องพิมพ์",
+      palGemini: "Gemini",
+      palAurora: "ออโรรา",
+      palColorful: "หลากสี",
+      palNeon: "นีออน",
+      palAccent: "สีธีม",
+      palQuota: "สีโควตา"
     }
   };
 
@@ -3337,6 +3569,8 @@
 
     var refBtn = document.getElementById("agy-pt-refresh");
     if (refBtn) refBtn.onclick = refreshAllQuotas;
+    var geminiOnlyBtn = document.getElementById("agy-pt-toggle-gemini-only");
+    if (geminiOnlyBtn) geminiOnlyBtn.onclick = toggleHideClaudeQuota;
 
     backdropEl.querySelectorAll("[data-ask-switch]").forEach(function (btn) {
       btn.onclick = function () {
@@ -3468,7 +3702,8 @@
     "pt-BR": { item: "Copiar caminho do projeto", copied: "Caminho do projeto copiado" },
     "ru": { item: "Копировать путь к проекту", copied: "Путь к проекту скопирован" },
     "vi": { item: "Sao chép đường dẫn dự án", copied: "Đã sao chép đường dẫn dự án" },
-    "tr": { item: "Proje Yolunu Kopyala", copied: "Proje yolu kopyalandı" }
+    "tr": { item: "Proje Yolunu Kopyala", copied: "Proje yolu kopyalandı" },
+    "th": { item: "คัดลอกเส้นทางโปรเจกต์", copied: "คัดลอกเส้นทางโปรเจกต์แล้ว" }
   };
 
   var PPM_COPY_NAME_SET = {
@@ -4194,6 +4429,29 @@
       httpsHint: "HTTPS üzerinden Safari, HTTP LAN IP kontrolünü engeller. Yerel Wi-Fi'a bağlanınca yukarıdan Aç'a dokunun.",
       bannerOnline: "{kind} erişilebilir ({ms}ms)",
       bannerSwitch: "Geç"
+    },
+    "th": {
+      title: "สลับเส้นทางเครือข่าย",
+      desc: "ใช้โดเมนสาธารณะเมื่ออยู่นอกบ้าน และสลับเป็น IP วงแลนเมื่ออยู่ที่บ้าน/ออฟฟิศโดยไม่ต้องใส่รหัสใหม่",
+      probeBtn: "ตรวจสอบ",
+      probing: "กำลังตรวจ…",
+      kindPublic: "โดเมนสาธารณะ",
+      kindLan: "วงแลน (LAN)",
+      kindVpn: "VPN IP",
+      kindCustom: "กำหนดเอง",
+      statusCurrent: "ปัจจุบัน",
+      statusOnline: "ใช้งานได้ · {ms}ms",
+      statusOffline: "ไม่ตอบสนอง",
+      statusManual: "เปิดเอง",
+      statusChecking: "กำลังตรวจ…",
+      switchBtn: "สลับ",
+      directBtn: "เปิด",
+      switching: "กำลังสลับ…",
+      addPlaceholder: "เพิ่ม URL เช่น http://192.168.1.10:8765",
+      addBtn: "เพิ่ม",
+      httpsHint: "เมื่อเปิดผ่าน HTTPS เบราว์เซอร์ Safari จะบล็อกการตรวจ IP วงแลนแบบ HTTP แตะ「เปิด」เมื่อเชื่อมต่อ Wi-Fi ภายในแล้ว",
+      bannerOnline: "{kind} พร้อมใช้งาน ({ms}ms)",
+      bannerSwitch: "สลับ"
     }
   };
 
@@ -4538,6 +4796,11 @@
       uiObs.observe(document.body, { childList: true, subtree: true });
     }
     window.addEventListener("popstate", scheduleUiMounts);
+    window.addEventListener("resize", scheduleUiMounts);
+    window.addEventListener("orientationchange", function () {
+      scheduleUiMounts();
+      setTimeout(scheduleUiMounts, 250);
+    });
     setTimeout(scheduleUiMounts, 600);
     setTimeout(scheduleUiMounts, 1800);
   }

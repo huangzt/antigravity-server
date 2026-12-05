@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AFSlayer/antigravity-server/internal/lsproc"
 )
@@ -184,13 +185,16 @@ func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
 	if strings.Contains(clientScript, "__agyCustomPluginsSection") {
 		t.Fatal("client.js should keep official Settings > Appearance untouched")
 	}
+	if strings.Contains(clientScript, "agy-pt-account-trigger") {
+		t.Fatal("client.js should not render redundant composer account button when top-bar hub trigger exists")
+	}
 	for _, want := range []string{
 		"__agyPowertoolsComposerSlot",
 		"__agyOpenEnhanceHub",
 		"agy-pt-header-btn",
+		"agy-pt-hub-trigger",
 		"agy-pt-lang-select",
 		"agy-pt-quota-trigger",
-		"agy-pt-account-trigger",
 		"context-usage-indicator",
 		`"zh-CN"`,
 		`"zh-TW"`,
@@ -204,6 +208,8 @@ func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
 		`"ru"`,
 		`"vi"`,
 		`"tr"`,
+		`"th"`,
+		"agy-pt-toggle-gemini-only",
 	} {
 		if !strings.Contains(clientScript, want) {
 			t.Fatalf("client.js missing expected symbol %q", want)
@@ -219,12 +225,13 @@ func TestLocalePackAndZhTWEndpoints(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pluginDir, "lib", "zh-tw.mjs"), []byte("export function toZhTw(s){return s;}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mockIndex := `export function getLocalePack(lang){ return lang === 'ja' ? { lang: 'ja', entries: { Settings: '設定' }, uiEntries: {}, patterns: [] } : null; }`
-	if err := os.WriteFile(filepath.Join(pluginDir, "lib", "locales", "index.mjs"), []byte(mockIndex), 0o644); err != nil {
+	mockIndex := `export function getLocalePack(lang){ if (lang === 'ja') return { lang: 'ja', entries: { Settings: '設定' }, uiEntries: {}, patterns: [] }; if (lang === 'th') return { lang: 'th', entries: { Settings: 'การตั้งค่า' }, uiEntries: {}, patterns: [] }; return null; }`
+	indexPath := filepath.Join(pluginDir, "lib", "locales", "index.mjs")
+	if err := os.WriteFile(indexPath, []byte(mockIndex), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	h := &Handler{pluginDir: pluginDir, localeCache: make(map[string][]byte)}
+	h := &Handler{pluginDir: pluginDir, localeCache: make(map[string]cachedLocale)}
 	mux := http.NewServeMux()
 	h.Register(mux)
 
@@ -235,11 +242,31 @@ func TestLocalePackAndZhTWEndpoints(t *testing.T) {
 		t.Fatalf("expected 400 for bad lang, got %d", recBad.Code)
 	}
 
-	// Valid pack lang returns pack JSON.
+	// Valid pack lang returns pack JSON (including newly added Thai 'th').
 	recJA := httptest.NewRecorder()
 	mux.ServeHTTP(recJA, httptest.NewRequest(http.MethodGet, LocaleAPIPath+"?lang=ja", nil))
 	if recJA.Code != http.StatusOK || !strings.Contains(recJA.Body.String(), `"設定"`) {
 		t.Fatalf("unexpected ja locale response: %d %s", recJA.Code, recJA.Body.String())
+	}
+	recTH := httptest.NewRecorder()
+	mux.ServeHTTP(recTH, httptest.NewRequest(http.MethodGet, LocaleAPIPath+"?lang=th", nil))
+	if recTH.Code != http.StatusOK || !strings.Contains(recTH.Body.String(), `"การตั้งค่า"`) {
+		t.Fatalf("unexpected th locale response: %d %s", recTH.Code, recTH.Body.String())
+	}
+
+	// Updating index.mjs with a newer mtime invalidates localeCache automatically.
+	updatedIndex := `export function getLocalePack(lang){ return lang === 'ja' ? { lang: 'ja', entries: { Settings: '環境設定' }, uiEntries: {}, patterns: [] } : null; }`
+	if err := os.WriteFile(indexPath, []byte(updatedIndex), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(indexPath, future, future); err != nil {
+		t.Fatal(err)
+	}
+	recJA2 := httptest.NewRecorder()
+	mux.ServeHTTP(recJA2, httptest.NewRequest(http.MethodGet, LocaleAPIPath+"?lang=ja", nil))
+	if recJA2.Code != http.StatusOK || !strings.Contains(recJA2.Body.String(), `"環境設定"`) {
+		t.Fatalf("expected mtime-invalidated ja locale pack, got: %d %s", recJA2.Code, recJA2.Body.String())
 	}
 
 	// zh-tw.js exposes globalThis.__agyToZhTw without ESM export syntax.
@@ -250,6 +277,17 @@ func TestLocalePackAndZhTWEndpoints(t *testing.T) {
 	}
 }
 
+func TestOverviewReadsHideClaudeQuotaDefault(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(`{"hideClaudeQuota":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{dataDir: dataDir}
+	if !h.readHideClaudeQuotaDefault() {
+		t.Fatal("expected hideClaudeQuota=true from settings.json")
+	}
+}
+
 func TestEffectsScriptEmbeddedAndServedWithClient(t *testing.T) {
 	for _, want := range []string{
 		"__agyPowertoolsEffects",
@@ -257,6 +295,7 @@ func TestEffectsScriptEmbeddedAndServedWithClient(t *testing.T) {
 		"composerQuotaHalo: true",
 		"sidebarRunningBeam: true",
 		"agy-quota-halo-svg",
+		`preserveAspectRatio="none"`,
 		"agy-sb-beam-layer",
 	} {
 		if !strings.Contains(effectsScript, want) {

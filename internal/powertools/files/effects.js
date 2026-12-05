@@ -576,7 +576,7 @@
       if (fromAnchor && !seen.has(fromAnchor)) { seen.add(fromAnchor); set.push(fromAnchor); }
     }
     if (!set.length) {
-      var triggers = document.querySelectorAll('[data-testid="model-selector-trigger"], [data-testid="agy-pt-account-trigger"]');
+      var triggers = document.querySelectorAll('[data-testid="model-selector-trigger"], [data-testid="agy-pt-quota-trigger"], .agy-pt-composer-group');
       for (var j = 0; j < triggers.length; j++) {
         var el = findComposerCardFromAnchor(triggers[j]);
         if (el && !seen.has(el)) { seen.add(el); set.push(el); }
@@ -703,7 +703,7 @@
     var strokeDashAttr = full ? "" : empty ? ' stroke-dasharray="4 4"' : dashAttr;
 
     var svgHtml =
-      '<svg class="agy-quota-halo-svg" data-testid="agy-composer-quota-halo" data-tone="' + tone + '" data-halo-tone="' + (isMono ? "monochrome" : "semantic") + '" data-percent="' + Math.round(pct) + '"' + (beamActive ? ' data-dimmed="true"' : "") + ' viewBox="0 0 ' + (w + pad * 2).toFixed(1) + " " + (hPx + pad * 2).toFixed(1) + '" fill="none" aria-hidden="true">' +
+      '<svg class="agy-quota-halo-svg" data-testid="agy-composer-quota-halo" data-tone="' + tone + '" data-halo-tone="' + (isMono ? "monochrome" : "semantic") + '" data-percent="' + Math.round(pct) + '"' + (beamActive ? ' data-dimmed="true"' : "") + ' viewBox="0 0 ' + (w + pad * 2).toFixed(1) + " " + (hPx + pad * 2).toFixed(1) + '" preserveAspectRatio="none" fill="none" aria-hidden="true">' +
       (!isMono ? '<defs><linearGradient id="' + st.gradId + '" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="' + stops[0] + '"/><stop offset="55%" stop-color="' + stops[1] + '"/><stop offset="100%" stop-color="' + stops[2] + '"/></linearGradient></defs>' : "") +
       (!empty ? '<path class="agy-quota-halo-glow" d="' + d + '" pathLength="100" stroke="' + glowStroke + '" stroke-width="4.2" stroke-linecap="round"' + dashAttr + "/>" : "") +
       '<path class="agy-quota-halo-stroke" d="' + d + '" pathLength="100" stroke="' + arcStroke + '" stroke-width="1.65" stroke-linecap="round"' + strokeDashAttr + "/>" +
@@ -727,7 +727,7 @@
     function toRgb(c) { return "rgb(" + Math.round(c[0] * 255) + "," + Math.round(c[1] * 255) + "," + Math.round(c[2] * 255) + ")"; }
     var gid = st.gradId + "-fb";
     var html =
-      '<svg class="agy-beam-fallback-svg" data-testid="agy-composer-working-beam" data-active="' + (st.active ? "true" : "false") + '" style="--agy-beam-speed:' + st.speedScale + '" viewBox="0 0 ' + (w + pad * 2).toFixed(1) + " " + (hPx + pad * 2).toFixed(1) + '" fill="none" aria-hidden="true">' +
+      '<svg class="agy-beam-fallback-svg" data-testid="agy-composer-working-beam" data-active="' + (st.active ? "true" : "false") + '" style="--agy-beam-speed:' + st.speedScale + '" viewBox="0 0 ' + (w + pad * 2).toFixed(1) + " " + (hPx + pad * 2).toFixed(1) + '" preserveAspectRatio="none" fill="none" aria-hidden="true">' +
       '<defs><linearGradient id="' + gid + '" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="' + toRgb(cols[0]) + '"/><stop offset="50%" stop-color="' + toRgb(cols[Math.floor(cols.length / 2)]) + '"/><stop offset="100%" stop-color="' + toRgb(cols[cols.length - 1]) + '"/></linearGradient></defs>' +
       '<path class="agy-beam-fallback-arc" d="' + d + '" pathLength="100" stroke="url(#' + gid + ')" stroke-width="2" stroke-linecap="round" stroke-dasharray="32 68"/>' +
       "</svg>";

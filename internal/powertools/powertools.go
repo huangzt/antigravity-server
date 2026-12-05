@@ -87,6 +87,7 @@ var supportedPackLangs = map[string]bool{
 	"vi":    true,
 	"pt-BR": true,
 	"tr":    true,
+	"th":    true,
 }
 
 var supportedAllLangs = map[string]bool{
@@ -102,6 +103,7 @@ var supportedAllLangs = map[string]bool{
 	"vi":    true,
 	"pt-BR": true,
 	"tr":    true,
+	"th":    true,
 }
 
 // QuotaBucket is one 5h or weekly remaining-quota bucket.
@@ -136,14 +138,15 @@ type AccountView struct {
 
 // OverviewResponse is returned by GET /__agy/api/powertools/overview.
 type OverviewResponse struct {
-	CurrentEmail string        `json:"currentEmail,omitempty"`
-	CurrentName  string        `json:"currentName,omitempty"`
-	CurrentPlan  string        `json:"currentPlan,omitempty"`
-	LiveGroups   []QuotaGroup  `json:"liveGroups"`
-	Accounts     []AccountView `json:"accounts"`
-	CanSwitch    bool          `json:"canSwitch"`
-	HasI18n      bool          `json:"hasI18n"`
-	FetchedAtMs  int64         `json:"fetchedAtMs"`
+	CurrentEmail    string        `json:"currentEmail,omitempty"`
+	CurrentName     string        `json:"currentName,omitempty"`
+	CurrentPlan     string        `json:"currentPlan,omitempty"`
+	LiveGroups      []QuotaGroup  `json:"liveGroups"`
+	Accounts        []AccountView `json:"accounts"`
+	CanSwitch       bool          `json:"canSwitch"`
+	HasI18n         bool          `json:"hasI18n"`
+	HideClaudeQuota bool          `json:"hideClaudeQuota,omitempty"`
+	FetchedAtMs     int64         `json:"fetchedAtMs"`
 }
 
 // ProjectPathView is one Antigravity project with its decoded local folder path.
@@ -158,6 +161,11 @@ type cachedContext struct {
 	fetchedAt  time.Time
 	transcript int64
 	payload    map[string]any
+}
+
+type cachedLocale struct {
+	mtime int64
+	raw   []byte
 }
 
 // NetworkEndpoint describes one reachable host address (LAN IP or public URL).
@@ -188,7 +196,7 @@ type Handler struct {
 	ctxMu          sync.Mutex
 	ctxCache       map[string]cachedContext
 	localeMu       sync.Mutex
-	localeCache    map[string][]byte
+	localeCache    map[string]cachedLocale
 	projectsMu     sync.Mutex
 	projectsAt     time.Time
 	projectsCache  []ProjectPathView
@@ -216,7 +224,7 @@ func NewHandler(instance *lsproc.Instance) *Handler {
 		appDataDir:  appDataDir,
 		listenPort:  8765,
 		ctxCache:    make(map[string]cachedContext),
-		localeCache: make(map[string][]byte),
+		localeCache: make(map[string]cachedLocale),
 		handoffs:    make(map[string]handoffEntry),
 	}
 }
@@ -343,7 +351,7 @@ func (h *Handler) handleZhTWScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Cache-Control", "private, no-cache")
 	data, err := os.ReadFile(filepath.Join(h.pluginDir, "lib", "zh-tw.mjs"))
 	if err != nil {
 		w.WriteHeader(http.StatusOK)
@@ -375,21 +383,30 @@ func (h *Handler) handleLocalePack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	indexPath := filepath.Join(h.pluginDir, "lib", "locales", "index.mjs")
+	indexStat, err := os.Stat(indexPath)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"lang": lang, "available": false, "pack": nil})
+		return
+	}
+	curMtime := indexStat.ModTime().UnixNano()
+	if langStat, lerr := os.Stat(filepath.Join(h.pluginDir, "lib", "locales", lang+".mjs")); lerr == nil {
+		if lm := langStat.ModTime().UnixNano(); lm > curMtime {
+			curMtime = lm
+		}
+	}
+
 	h.localeMu.Lock()
-	if cached, ok := h.localeCache[lang]; ok {
+	if cached, ok := h.localeCache[lang]; ok && cached.mtime == curMtime {
 		h.localeMu.Unlock()
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Set("Cache-Control", "private, no-cache")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(cached)
+		_, _ = w.Write(cached.raw)
 		return
 	}
 	h.localeMu.Unlock()
 
-	if _, err := os.Stat(filepath.Join(h.pluginDir, "lib", "locales", "index.mjs")); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"lang": lang, "available": false, "pack": nil})
-		return
-	}
 	if _, err := exec.LookPath("node"); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"lang": lang, "available": false, "pack": nil})
 		return
@@ -403,13 +420,13 @@ func (h *Handler) handleLocalePack(w http.ResponseWriter, r *http.Request) {
 
 	h.localeMu.Lock()
 	if h.localeCache == nil {
-		h.localeCache = make(map[string][]byte)
+		h.localeCache = make(map[string]cachedLocale)
 	}
-	h.localeCache[lang] = raw
+	h.localeCache[lang] = cachedLocale{mtime: curMtime, raw: raw}
 	h.localeMu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Cache-Control", "private, no-cache")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
 }
@@ -989,11 +1006,29 @@ console.log(JSON.stringify({
 	return nil, errors.New("empty parser output")
 }
 
+func (h *Handler) readHideClaudeQuotaDefault() bool {
+	if h.dataDir == "" {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(h.dataDir, "settings.json"))
+	if err != nil {
+		return false
+	}
+	var parsed struct {
+		HideClaudeQuota bool `json:"hideClaudeQuota"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return false
+	}
+	return parsed.HideClaudeQuota
+}
+
 func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
 	resp := OverviewResponse{
-		CanSwitch:   h.canRunNodeBridge(),
-		HasI18n:     h.hasI18n(),
-		FetchedAtMs: time.Now().UnixMilli(),
+		CanSwitch:       h.canRunNodeBridge(),
+		HasI18n:         h.hasI18n(),
+		HideClaudeQuota: h.readHideClaudeQuotaDefault(),
+		FetchedAtMs:     time.Now().UnixMilli(),
 	}
 
 	var wg sync.WaitGroup
