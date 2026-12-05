@@ -21,6 +21,11 @@ import (
 	"time"
 )
 
+func liveActivityDebugEnabled() bool {
+	v := os.Getenv("AGY_DEBUG")
+	return v != "" && v != "0"
+}
+
 const (
 	APNSLiveActivityRegisterPath   = "/__agy/api/push/apns/live-activity/register"
 	APNSLiveActivityUnregisterPath = "/__agy/api/push/apns/live-activity/unregister"
@@ -1283,7 +1288,9 @@ func (d *LiveActivityDispatcher) pushCardStateLocked(ctx context.Context, cardID
 		}
 
 		anySucceeded = true
-		log.Printf("[apns-la] %s OK -> %s (cascade=%s step=%d status=%s)", req.Event, target.Label, cardID, state.StepCount, state.Status)
+		if liveActivityDebugEnabled() {
+			log.Printf("[apns-la] %s OK -> %s (cascade=%s step=%d status=%s)", req.Event, target.Label, cardID, state.StepCount, state.Status)
+		}
 		d.mu.Lock()
 		if cur := d.tracks[cardID]; cur != nil {
 			cur.lastHashByDevice[target.DeviceID] = stateHash
@@ -1479,7 +1486,9 @@ func (d *LiveActivityDispatcher) sendEnd(ctx context.Context, cascadeID, title, 
 				_ = d.store.RemoveActivityToken(target.DeviceID, cascadeID)
 			}
 		} else {
-			log.Printf("[apns-la] end OK -> %s (cascade=%s status=%s)", target.Label, cascadeID, finalStatus)
+			if liveActivityDebugEnabled() {
+				log.Printf("[apns-la] end OK -> %s (cascade=%s status=%s)", target.Label, cascadeID, finalStatus)
+			}
 			_ = d.store.RemoveActivityToken(target.DeviceID, cascadeID)
 		}
 	}
