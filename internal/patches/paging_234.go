@@ -18,7 +18,9 @@ var pagingTrimWaits234 = func() (s struct {
 }) {
 	b := shapeBuilder{groups: pagingTrimWaitsGroups}
 	s.upTo = b.open()
-	b.code(`var «start»=«next».startIndex,«grows»=«start»<«now».startIndex;if(«skip»(«a»,«next»,«b»))`)
+	b.code(`var «start»=«next».startIndex,«grows»=«start»<«now».startIndex;if(`)
+	b.raw(`(?:!\s*[a-zA-Z0-9_$]+\s*&&\s*)?`)
+	b.code(`«skip»(«a»,«next»,«b»))`)
 	b.raw(`(?:\s*`)
 	b.code(`«settle»(!«settleGrows»,!«settleGrowsEnd»),`)
 	b.raw(`)?\s*`)

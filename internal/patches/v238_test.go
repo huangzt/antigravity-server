@@ -177,3 +177,227 @@ assert.strictEqual(received[0].ok, 1);
 		t.Fatalf("2.38 runtime verification failed: %v\n%s", err, out)
 	}
 }
+
+func TestResilientConversationRowActionsAdapter(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+
+	// Verify safeArea CSS reveals .agy-row-actions even when upstream adds .hidden on touch devices.
+	for _, want := range []string{
+		"@media (max-width: 768px), (pointer: coarse), (hover: none)",
+		`[data-testid^="conversation-row-"]:not(:has([aria-disabled="true"])) .agy-row-actions`,
+		`[data-agy-row-actions="1"]`,
+		`[data-agy-row-reveal="1"]`,
+		`[data-testid="conversation-kebab"]`,
+		`[data-agy-runtime-kebab="1"]`,
+	} {
+		if !strings.Contains(safeArea, want) {
+			t.Fatalf("safeArea CSS missing expected resilient selector %q", want)
+		}
+	}
+	if strings.Contains(safeArea, ".agy-row-actions:not(.hidden)") {
+		t.Fatal("safeArea CSS must not exclude .hidden on .agy-row-actions (upstream 2.39+ applies .hidden on touch)")
+	}
+
+	// Exercise runtime_ui.go syncConversationRowActions across 2.39+, offline, editing, archived, future-no-kebab, and desktop scenarios.
+	js := strings.TrimPrefix(runtimeUIAdapterScript, `<script id="agy-runtime-ui">`)
+	js = strings.TrimSuffix(js, `</script>`)
+	harness := `
+"use strict";
+const assert = require("assert");
+
+class FakeEl {
+  constructor(tag, attrs = {}) {
+    this.nodeType = 1;
+    this.tagName = tag.toUpperCase();
+    this.attrs = { ...attrs };
+    this.children = [];
+    this.parentElement = null;
+    this.parentNode = null;
+    this.style = { cssText: "" };
+    this.className = attrs.class || "";
+    this.listeners = {};
+    this.isConnected = true;
+    this.innerHTML = "";
+  }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  appendChild(ch) {
+    ch.parentElement = this;
+    ch.parentNode = this;
+    ch.isConnected = true;
+    this.children.push(ch);
+    return ch;
+  }
+  removeChild(ch) {
+    const idx = this.children.indexOf(ch);
+    if (idx >= 0) this.children.splice(idx, 1);
+    ch.parentElement = null;
+    ch.parentNode = null;
+    ch.isConnected = false;
+  }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  contains(node) {
+    let cur = node;
+    while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+    return false;
+  }
+  addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
+  dispatchEvent(ev) {
+    for (const fn of (this.listeners[ev.type] || [])) fn(ev);
+    return true;
+  }
+  getBoundingClientRect() { return { left: 100, bottom: 50, width: 28, height: 28 }; }
+  matchesOne(sel) {
+    sel = sel.trim();
+    if (sel === ".agy-row-actions") return this.className.split(/\s+/).includes("agy-row-actions");
+    if (sel === ".agy-row-status") return this.className.split(/\s+/).includes("agy-row-status");
+    if (sel === "input" || sel === "textarea") return this.tagName.toLowerCase() === sel;
+    if (sel === '[data-testid^="conversation-row-"]') return (this.getAttribute("data-testid") || "").startsWith("conversation-row-");
+    if (sel === '.agy-sidebar-row[data-cascade-id]') return this.className.split(/\s+/).includes("agy-sidebar-row") && this.getAttribute("data-cascade-id") !== null;
+    const eq = sel.match(/^(?:button)?\[([a-z0-9-]+)="([^"]+)"\]$/i);
+    if (eq) {
+      if (sel.startsWith("button") && this.tagName !== "BUTTON") return false;
+      return this.getAttribute(eq[1]) === eq[2];
+    }
+    const sw = sel.match(/^(?:button)?\[([a-z0-9-]+)\^="([^"]+)"\]$/i);
+    if (sw) {
+      if (sel.startsWith("button") && this.tagName !== "BUTTON") return false;
+      return (this.getAttribute(sw[1]) || "").startsWith(sw[2]);
+    }
+    return false;
+  }
+  matches(sel) { return sel.split(",").some(s => this.matchesOne(s)); }
+  closest(sel) {
+    let cur = this;
+    while (cur) { if (cur.matches(sel)) return cur; cur = cur.parentElement; }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = n => {
+      for (const ch of n.children) {
+        if (ch.matches(sel)) out.push(ch);
+        walk(ch);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const body = new FakeEl("body");
+
+// Row 1: Antigravity 2.39 normal sidebar row where .agy-row-actions has .hidden on touch
+const rowNormal = new FakeEl("div", { "data-testid": "conversation-row-sidebar", "data-cascade-id": "c1", class: "agy-sidebar-row" });
+const trailing1 = new FakeEl("div");
+const inner1 = new FakeEl("div");
+const actions1 = new FakeEl("div", { class: "agy-row-actions hidden" });
+const kebab1 = new FakeEl("button", { "data-testid": "conversation-kebab", "aria-label": "More options" });
+actions1.appendChild(kebab1);
+const status1 = new FakeEl("div", { class: "agy-row-status" });
+inner1.appendChild(actions1);
+inner1.appendChild(status1);
+trailing1.appendChild(inner1);
+rowNormal.appendChild(trailing1);
+body.appendChild(rowNormal);
+
+// Row 2: Offline row (aria-disabled="true") -> must remain untouched
+const rowOffline = new FakeEl("div", { "data-testid": "conversation-row-sidebar", "data-cascade-id": "c2" });
+rowOffline.appendChild(new FakeEl("a", { "aria-disabled": "true" }));
+const actions2 = new FakeEl("div", { class: "agy-row-actions hidden" });
+actions2.appendChild(new FakeEl("button", { "data-testid": "conversation-kebab", "aria-label": "More options" }));
+rowOffline.appendChild(actions2);
+body.appendChild(rowOffline);
+
+// Row 3: Inline-rename editing row -> must remain untouched
+const rowEditing = new FakeEl("div", { "data-testid": "conversation-row-sidebar", "data-cascade-id": "c3" });
+rowEditing.appendChild(new FakeEl("input"));
+const actions3 = new FakeEl("div", { class: "agy-row-actions hidden" });
+actions3.appendChild(new FakeEl("button", { "data-testid": "conversation-kebab", "aria-label": "More options" }));
+rowEditing.appendChild(actions3);
+body.appendChild(rowEditing);
+
+// Row 4: Archived row (delete/restore buttons, no conversation-kebab) -> tagged without kebab-only
+const rowArchived = new FakeEl("div", { "data-testid": "conversation-row-history", "data-cascade-id": "c4" });
+const actions4 = new FakeEl("div", { class: "agy-row-actions hidden" });
+actions4.appendChild(new FakeEl("button", { "data-testid": "conversation-delete-button" }));
+rowArchived.appendChild(actions4);
+body.appendChild(rowArchived);
+
+// Row 5: Future release that stops rendering conversation-kebab on touch -> fallback button + contextmenu
+const rowFuture = new FakeEl("div", { "data-testid": "conversation-row-sidebar", "data-cascade-id": "c5" });
+let ctxEvents = [];
+rowFuture.addEventListener("contextmenu", ev => ctxEvents.push(ev));
+const trailing5 = new FakeEl("div");
+const inner5 = new FakeEl("div");
+inner5.appendChild(new FakeEl("div", { class: "agy-row-status" }));
+trailing5.appendChild(inner5);
+rowFuture.appendChild(trailing5);
+body.appendChild(rowFuture);
+
+let isTouch = true;
+globalThis.MouseEvent = class MouseEvent {
+  constructor(type, init) { this.type = type; Object.assign(this, init); }
+};
+globalThis.history = { pushState() {}, replaceState() {} };
+globalThis.requestAnimationFrame = fn => { fn(); return 0; };
+globalThis.window = {
+  innerWidth: 844, // iPhone landscape (>768px) with pointer:coarse
+  location: { pathname: "/", search: "" },
+  matchMedia: q => ({ matches: isTouch && (q.includes("coarse") || q.includes("hover: none")) }),
+  getComputedStyle: () => ({ display: "flex", visibility: "visible", opacity: "1" }),
+  addEventListener: () => {},
+};
+globalThis.document = {
+  readyState: "complete",
+  body,
+  getElementById: () => null,
+  createElement: tag => new FakeEl(tag),
+  addEventListener: () => {},
+  querySelector: sel => body.querySelector(sel),
+  querySelectorAll: sel => body.querySelectorAll(sel),
+};
+
+` + js + `
+
+// 1. Touch landscape mode (width 844, pointer: coarse):
+assert.strictEqual(actions1.getAttribute("data-agy-row-actions"), "1");
+assert.strictEqual(actions1.getAttribute("data-agy-kebab-only"), "1");
+assert.strictEqual(rowNormal.querySelector('[data-agy-runtime-kebab="1"]'), null);
+
+assert.strictEqual(actions2.getAttribute("data-agy-row-actions"), null);
+assert.strictEqual(actions3.getAttribute("data-agy-row-actions"), null);
+
+assert.strictEqual(actions4.getAttribute("data-agy-row-actions"), "1");
+assert.strictEqual(actions4.getAttribute("data-agy-kebab-only"), null);
+
+const fb = rowFuture.querySelector('[data-agy-runtime-kebab="1"]');
+assert.ok(fb, "expected fallback kebab button when native kebab is absent");
+fb.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} });
+assert.strictEqual(ctxEvents.length, 1);
+assert.strictEqual(ctxEvents[0].type, "contextmenu");
+assert.strictEqual(ctxEvents[0].clientX, 114);
+assert.strictEqual(ctxEvents[0].clientY, 54);
+
+// 2. Desktop mouse mode (width 1280, pointer: fine, hover: hover): cleans up marks & fallback
+isTouch = false;
+window.innerWidth = 1280;
+window.__agySyncConversationRowActions();
+assert.strictEqual(actions1.getAttribute("data-agy-row-actions"), null);
+assert.strictEqual(actions4.getAttribute("data-agy-row-actions"), null);
+assert.strictEqual(rowFuture.querySelector('[data-agy-runtime-kebab="1"]'), null);
+`
+	f := filepath.Join(t.TempDir(), "resilient_row_actions.cjs")
+	if err := os.WriteFile(f, []byte(harness), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, f).CombinedOutput(); err != nil {
+		t.Fatalf("resilient conversation row actions test failed: %v\n%s", err, out)
+	}
+}

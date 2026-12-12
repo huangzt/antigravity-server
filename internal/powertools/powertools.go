@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +78,18 @@ var ClientScriptURL = ClientScriptPath + "?v=" + clientVersion
 var validAccountIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var validConvIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
+var (
+	tierUltraRe         = regexp.MustCompile(`(?i)ultra`)
+	tierProRe           = regexp.MustCompile(`(?i)\bpro\b`)
+	tierPlusRe          = regexp.MustCompile(`(?i)plus`)
+	tierTeamRe          = regexp.MustCompile(`(?i)team|business|enterprise`)
+	tierFreeRe          = regexp.MustCompile(`(?i)free|standard|default`)
+	tierExplicitMultRe  = regexp.MustCompile(`(?i)(?:\bultra[\s_-]*|\b)(\d+)\s*[x×](?:$|[\W_])`)
+	tierBestPlanTextRe  = regexp.MustCompile(`(?i)\bsubscribed\s+to\s+the\s+best\s+google\s+ai\s+plan\b`)
+	tierUltraLiteRe     = regexp.MustCompile(`(?i)ultra[\s_-]*lite`)
+	tierUpgradeHigherRe = regexp.MustCompile(`(?is)\bupgrade\b.*\b(?:higher\s+google\s+ai\s+ultra|highest\s+rate\s+limits)\b`)
+)
+
 var supportedPackLangs = map[string]bool{
 	"fr":    true,
 	"ja":    true,
@@ -121,33 +134,177 @@ type QuotaGroup struct {
 	Buckets     []QuotaBucket `json:"buckets"`
 }
 
+type tierInfo struct {
+	ID                      string `json:"id,omitempty"`
+	Name                    string `json:"name,omitempty"`
+	Description             string `json:"description,omitempty"`
+	UpgradeSubscriptionText string `json:"upgradeSubscriptionText,omitempty"`
+	UpgradeSubscriptionURI  string `json:"upgradeSubscriptionUri,omitempty"`
+	Multiplier              int    `json:"multiplier,omitempty"`
+}
+
+type subscriptionIdentity struct {
+	Family     string
+	Multiplier int
+	Style      string
+	Label      string
+	ShortLabel string
+}
+
+func resolveSubscriptionIdentity(t tierInfo) subscriptionIdentity {
+	name := strings.TrimSpace(t.Name)
+	id := strings.TrimSpace(t.ID)
+	desc := strings.TrimSpace(t.Description)
+	values := strings.TrimSpace(strings.Join([]string{name, id, desc}, " "))
+
+	family := "unknown"
+	switch {
+	case tierUltraRe.MatchString(values):
+		family = "ultra"
+	case tierProRe.MatchString(values):
+		family = "pro"
+	case tierPlusRe.MatchString(values):
+		family = "plus"
+	case tierTeamRe.MatchString(values):
+		family = "team"
+	case tierFreeRe.MatchString(values):
+		family = "free"
+	}
+
+	multiplier := 0
+	if family == "ultra" {
+		if t.Multiplier > 1 && t.Multiplier <= 1000 {
+			multiplier = t.Multiplier
+		} else if m := tierExplicitMultRe.FindStringSubmatch(values); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 1 && n <= 1000 {
+				multiplier = n
+			}
+		}
+		if multiplier == 0 {
+			upgradeText := strings.TrimSpace(t.UpgradeSubscriptionText)
+			upgradeURI := strings.TrimSpace(t.UpgradeSubscriptionURI)
+			switch {
+			case tierBestPlanTextRe.MatchString(upgradeText):
+				multiplier = 20
+			case tierUltraLiteRe.MatchString(values) || tierUpgradeHigherRe.MatchString(upgradeText) || upgradeURI != "":
+				multiplier = 5
+			}
+		}
+	}
+
+	style := family
+	if family == "ultra" && multiplier > 0 {
+		style = fmt.Sprintf("ultra%d", multiplier)
+	}
+
+	label := name
+	if family == "ultra" && multiplier > 0 {
+		label = fmt.Sprintf("Google AI Ultra %dx", multiplier)
+	}
+
+	shortLabel := name
+	switch family {
+	case "ultra":
+		if multiplier > 0 {
+			shortLabel = fmt.Sprintf("Ultra %dx", multiplier)
+		} else {
+			shortLabel = "Ultra"
+		}
+	case "pro":
+		shortLabel = "Pro"
+	case "plus":
+		shortLabel = "Plus"
+	case "team":
+		shortLabel = "Team"
+	case "free":
+		shortLabel = "Free"
+	}
+
+	return subscriptionIdentity{
+		Family:     family,
+		Multiplier: multiplier,
+		Style:      style,
+		Label:      label,
+		ShortLabel: shortLabel,
+	}
+}
+
+func mergeTierInfo(existing, incoming tierInfo) tierInfo {
+	hasExisting := strings.TrimSpace(existing.ID) != "" || strings.TrimSpace(existing.Name) != ""
+	hasIncoming := strings.TrimSpace(incoming.ID) != "" || strings.TrimSpace(incoming.Name) != ""
+	if !hasIncoming {
+		return existing
+	}
+	if !hasExisting {
+		return incoming
+	}
+	sameIdentity := (existing.ID == "" || incoming.ID == "" || existing.ID == incoming.ID) &&
+		(existing.Name == "" || incoming.Name == "" || existing.Name == incoming.Name) &&
+		(existing.ID == incoming.ID || existing.Name == incoming.Name)
+	if !sameIdentity {
+		return incoming
+	}
+	merged := incoming
+	if merged.ID == "" {
+		merged.ID = existing.ID
+	}
+	if merged.Name == "" {
+		merged.Name = existing.Name
+	}
+	if merged.Description == "" {
+		merged.Description = existing.Description
+	}
+	hasIncomingEnrichment := strings.TrimSpace(incoming.UpgradeSubscriptionText) != "" ||
+		strings.TrimSpace(incoming.UpgradeSubscriptionURI) != "" ||
+		incoming.Multiplier > 1
+	if !hasIncomingEnrichment {
+		if existing.UpgradeSubscriptionText != "" {
+			merged.UpgradeSubscriptionText = existing.UpgradeSubscriptionText
+		}
+		if existing.UpgradeSubscriptionURI != "" {
+			merged.UpgradeSubscriptionURI = existing.UpgradeSubscriptionURI
+		}
+		if existing.Multiplier > 1 {
+			merged.Multiplier = existing.Multiplier
+		}
+	}
+	return merged
+}
+
 // AccountView is the sanitized public summary of one account (never contains secrets/hashes).
 type AccountView struct {
-	ID            string       `json:"id"`
-	Email         string       `json:"email"`
-	Name          string       `json:"name,omitempty"`
-	Alias         string       `json:"alias,omitempty"`
-	TierName      string       `json:"tierName,omitempty"`
-	Active        bool         `json:"active"`
-	Disabled      bool         `json:"disabled,omitempty"`
-	HasCredential bool         `json:"hasCredential"`
-	Quarantined   bool         `json:"quarantined,omitempty"`
-	LastUsedAtMs  int64        `json:"lastUsedAtMs,omitempty"`
-	Groups        []QuotaGroup `json:"groups"`
+	ID             string       `json:"id"`
+	Email          string       `json:"email"`
+	Name           string       `json:"name,omitempty"`
+	Alias          string       `json:"alias,omitempty"`
+	TierName       string       `json:"tierName,omitempty"`
+	TierShort      string       `json:"tierShort,omitempty"`
+	TierStyle      string       `json:"tierStyle,omitempty"`
+	TierMultiplier int          `json:"tierMultiplier,omitempty"`
+	Active         bool         `json:"active"`
+	Disabled       bool         `json:"disabled,omitempty"`
+	HasCredential  bool         `json:"hasCredential"`
+	Quarantined    bool         `json:"quarantined,omitempty"`
+	LastUsedAtMs   int64        `json:"lastUsedAtMs,omitempty"`
+	Groups         []QuotaGroup `json:"groups"`
+	rawTier        tierInfo
 }
 
 // OverviewResponse is returned by GET /__agy/api/powertools/overview.
 type OverviewResponse struct {
-	CurrentEmail        string        `json:"currentEmail,omitempty"`
-	CurrentName         string        `json:"currentName,omitempty"`
-	CurrentPlan         string        `json:"currentPlan,omitempty"`
-	LiveGroups          []QuotaGroup  `json:"liveGroups"`
-	Accounts            []AccountView `json:"accounts"`
-	CanSwitch           bool          `json:"canSwitch"`
-	HasI18n             bool          `json:"hasI18n"`
-	HideClaudeQuota     bool          `json:"hideClaudeQuota,omitempty"`
-	SidebarProjectLimit int           `json:"sidebarProjectLimit,omitempty"`
-	FetchedAtMs         int64         `json:"fetchedAtMs"`
+	CurrentEmail          string        `json:"currentEmail,omitempty"`
+	CurrentName           string        `json:"currentName,omitempty"`
+	CurrentPlan           string        `json:"currentPlan,omitempty"`
+	CurrentPlanShort      string        `json:"currentPlanShort,omitempty"`
+	CurrentPlanStyle      string        `json:"currentPlanStyle,omitempty"`
+	CurrentPlanMultiplier int           `json:"currentPlanMultiplier,omitempty"`
+	LiveGroups            []QuotaGroup  `json:"liveGroups"`
+	Accounts              []AccountView `json:"accounts"`
+	CanSwitch             bool          `json:"canSwitch"`
+	HasI18n               bool          `json:"hasI18n"`
+	HideClaudeQuota       bool          `json:"hideClaudeQuota,omitempty"`
+	SidebarProjectLimit   int           `json:"sidebarProjectLimit,omitempty"`
+	FetchedAtMs           int64         `json:"fetchedAtMs"`
 }
 
 // ProjectPathView is one Antigravity project with its decoded local folder path.
@@ -1049,7 +1206,8 @@ func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
 
 	var wg sync.WaitGroup
 	var liveGroups []QuotaGroup
-	var curEmail, curName, curPlan string
+	var curEmail, curName string
+	var curTier tierInfo
 
 	if h.instance != nil {
 		wg.Add(2)
@@ -1063,19 +1221,19 @@ func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			defer cancel()
-			curEmail, curName, curPlan = fetchLiveUserStatus(cctx, h.instance)
+			curEmail, curName, curTier = fetchLiveUserStatus(cctx, h.instance)
 		}()
 	}
 
 	accounts := h.readStoredAccounts()
 	wg.Wait()
 
+	resolvedCurrentTier := curTier
 	resp.CurrentEmail = curEmail
 	resp.CurrentName = curName
-	resp.CurrentPlan = curPlan
 	resp.LiveGroups = sortQuotaGroups(liveGroups)
 
-	// Overlay real-time quota onto the active account in the list.
+	// Overlay real-time quota and tier enrichment onto the active account in the list.
 	matchedActive := false
 	for i := range accounts {
 		isActive := accounts[i].Active
@@ -1090,22 +1248,32 @@ func (h *Handler) buildOverview(ctx context.Context) OverviewResponse {
 			if len(liveGroups) > 0 {
 				accounts[i].Groups = liveGroups
 			}
-			if accounts[i].TierName == "" && curPlan != "" {
-				accounts[i].TierName = curPlan
-			}
+			merged := mergeTierInfo(accounts[i].rawTier, curTier)
+			accounts[i].rawTier = merged
+			resolvedCurrentTier = mergeTierInfo(curTier, merged)
+			applyTierIdentity(&accounts[i], merged)
 		}
 		accounts[i].Groups = sortQuotaGroups(accounts[i].Groups)
 	}
+	curID := resolveSubscriptionIdentity(resolvedCurrentTier)
+	resp.CurrentPlan = curID.Label
+	resp.CurrentPlanShort = curID.ShortLabel
+	if curID.Label != "" || curID.ShortLabel != "" {
+		resp.CurrentPlanStyle = curID.Style
+		resp.CurrentPlanMultiplier = curID.Multiplier
+	}
 	if !matchedActive && curEmail != "" && len(liveGroups) > 0 {
-		accounts = append([]AccountView{{
+		av := AccountView{
 			ID:            "current",
 			Email:         curEmail,
 			Name:          curName,
-			TierName:      curPlan,
 			Active:        true,
 			HasCredential: true,
 			Groups:        sortQuotaGroups(liveGroups),
-		}}, accounts...)
+			rawTier:       resolvedCurrentTier,
+		}
+		applyTierIdentity(&av, resolvedCurrentTier)
+		accounts = append([]AccountView{av}, accounts...)
 	}
 	sort.SliceStable(accounts, func(i, j int) bool {
 		if accounts[i].Active != accounts[j].Active {
@@ -1225,10 +1393,23 @@ func fetchLiveQuota(ctx context.Context, inst *lsproc.Instance) []QuotaGroup {
 	return out
 }
 
-func fetchLiveUserStatus(ctx context.Context, inst *lsproc.Instance) (email, name, plan string) {
+func applyTierIdentity(av *AccountView, t tierInfo) {
+	id := resolveSubscriptionIdentity(t)
+	av.TierName = id.Label
+	av.TierShort = id.ShortLabel
+	if id.Label != "" || id.ShortLabel != "" {
+		av.TierStyle = id.Style
+		av.TierMultiplier = id.Multiplier
+	} else {
+		av.TierStyle = ""
+		av.TierMultiplier = 0
+	}
+}
+
+func fetchLiveUserStatus(ctx context.Context, inst *lsproc.Instance) (email, name string, tier tierInfo) {
 	raw, err := inst.Call(ctx, "GetUserStatus", nil)
 	if err != nil {
-		return "", "", ""
+		return "", "", tierInfo{}
 	}
 	var parsed struct {
 		UserStatus struct {
@@ -1239,19 +1420,17 @@ func fetchLiveUserStatus(ctx context.Context, inst *lsproc.Instance) (email, nam
 					PlanName string `json:"planName"`
 				} `json:"planInfo"`
 			} `json:"planStatus"`
-			UserTier struct {
-				Name string `json:"name"`
-			} `json:"userTier"`
+			UserTier tierInfo `json:"userTier"`
 		} `json:"userStatus"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return "", "", ""
+		return "", "", tierInfo{}
 	}
-	plan = parsed.UserStatus.UserTier.Name
-	if plan == "" {
-		plan = parsed.UserStatus.PlanStatus.PlanInfo.PlanName
+	tier = parsed.UserStatus.UserTier
+	if strings.TrimSpace(tier.Name) == "" {
+		tier.Name = strings.TrimSpace(parsed.UserStatus.PlanStatus.PlanInfo.PlanName)
 	}
-	return parsed.UserStatus.Email, parsed.UserStatus.Name, plan
+	return parsed.UserStatus.Email, parsed.UserStatus.Name, tier
 }
 
 func (h *Handler) readStoredAccounts() []AccountView {
@@ -1262,19 +1441,17 @@ func (h *Handler) readStoredAccounts() []AccountView {
 	var raw struct {
 		ActiveID string `json:"activeId"`
 		Accounts []struct {
-			ID            string `json:"id"`
-			Email         string `json:"email"`
-			Name          string `json:"name"`
-			Alias         string `json:"alias"`
-			Source        string `json:"source"`
-			Disabled      bool   `json:"disabled"`
-			HasCredential bool   `json:"hasCredential"`
-			Quarantined   bool   `json:"quarantined"`
-			LastUsedAtMs  int64  `json:"lastUsedAtMs"`
-			Tier          *struct {
-				Name string `json:"name"`
-			} `json:"tier"`
-			Groups []QuotaGroup `json:"groups"`
+			ID            string       `json:"id"`
+			Email         string       `json:"email"`
+			Name          string       `json:"name"`
+			Alias         string       `json:"alias"`
+			Source        string       `json:"source"`
+			Disabled      bool         `json:"disabled"`
+			HasCredential bool         `json:"hasCredential"`
+			Quarantined   bool         `json:"quarantined"`
+			LastUsedAtMs  int64        `json:"lastUsedAtMs"`
+			Tier          *tierInfo    `json:"tier"`
+			Groups        []QuotaGroup `json:"groups"`
 		} `json:"accounts"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -1285,23 +1462,25 @@ func (h *Handler) readStoredAccounts() []AccountView {
 		if a.Source == "preview" || strings.HasPrefix(a.ID, "preview-") || a.Email == "" {
 			continue
 		}
-		tierName := ""
+		var ti tierInfo
 		if a.Tier != nil {
-			tierName = a.Tier.Name
+			ti = *a.Tier
 		}
-		out = append(out, AccountView{
+		av := AccountView{
 			ID:            a.ID,
 			Email:         a.Email,
 			Name:          a.Name,
 			Alias:         a.Alias,
-			TierName:      tierName,
 			Active:        a.ID == raw.ActiveID,
 			Disabled:      a.Disabled,
 			HasCredential: a.HasCredential,
 			Quarantined:   a.Quarantined,
 			LastUsedAtMs:  a.LastUsedAtMs,
 			Groups:        a.Groups,
-		})
+			rawTier:       ti,
+		}
+		applyTierIdentity(&av, ti)
+		out = append(out, av)
 	}
 	return out
 }

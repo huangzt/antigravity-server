@@ -44,7 +44,7 @@ var promptWrapperRe = regexp.MustCompile(`relative w-full px-4 pb-[24](?:",\s*"|
 // homePromptWrapperRe matches the classes of the element around the home screen's prompt: one string up to 2.33, and
 // since 2.34 a template that has smaller padding while the keyboard is up, where there is no home indicator to keep
 // clear of.
-var homePromptWrapperRe = regexp.MustCompile(`"shrink-0 p-2"|` + "`shrink-0 \\$\\{[a-zA-Z0-9_$]+\\?\"px-2 py-1\":\"p-2\"\\}`")
+var homePromptWrapperRe = regexp.MustCompile(`"shrink-0 p-2"|` + "`shrink-0 \\$\\{[a-zA-Z0-9_$]+\\?\\s*\"px-2 py-1\"\\s*:\\s*\"p-2\"\\}`")
 
 // rowSizedInCqhRe matches the inline height scroll-input-tracker recognizes tall rows by. Since 2.30 the bundle builds
 // it in a helper that the rows' minHeight calls.
@@ -214,8 +214,10 @@ func TestAnchorsMatchLiveBundle(t *testing.T) {
 	if !regexpMatch(mobileProjectHeaderActionsRe, mainJS) && !bytes.Contains(mainJS, []byte(`"project-header-actions"`)) {
 		t.Error("mobile-project-header-actions: neither legacy class pattern nor project-header-actions testid found")
 	}
-	if !regexpMatch(mobileConversationRowActionsRe, mainJS) && !bytes.Contains(mainJS, []byte(`agy-row-actions`)) {
-		t.Error("mobile-conversation-row-actions: neither legacy class pattern nor agy-row-actions class found")
+	if !regexpMatch(mobileConversationRowActionsRe, mainJS) &&
+		!bytes.Contains(mainJS, []byte(`agy-row-actions`)) &&
+		!bytes.Contains(mainJS, []byte(`"conversation-kebab"`)) {
+		t.Error("mobile-conversation-row-actions: neither legacy class pattern nor agy-row-actions / conversation-kebab anchor found")
 	}
 	if !regexpMatch(questionModalWriteInFocusRe, mainJS) && !bytes.Contains(mainJS, []byte(`"ask-question-writein"`)) {
 		t.Error("question-modal-write-in-focus: neither legacy pattern nor ask-question-writein testid found")
@@ -223,7 +225,9 @@ func TestAnchorsMatchLiveBundle(t *testing.T) {
 	if !regexpMatch(questionModalWriteInRadioRe, mainJS) && !bytes.Contains(mainJS, []byte(`"__write_in__"`)) {
 		t.Error("question-modal-write-in-radio: neither legacy pattern nor __write_in__ value found")
 	}
-	if !regexpMatch(mobileSettingsProjectsRe, mainJS) && (!bytes.Contains(mainJS, []byte(`settings-nav-item-`)) || !regexpMatch(reactCreateRootBridgeRe, mainJS) || !regexpMatch(reactRuntimeBridgeRe, mainJS)) {
+	hasReactRuntime := bytes.Contains(mainJS, []byte(`globalThis.React`)) || regexpMatch(reactRuntimeBridgeRe, mainJS)
+	hasCreateRoot := bytes.Contains(mainJS, []byte(`globalThis.ReactDOM`)) || regexpMatch(reactCreateRootBridgeRe, mainJS)
+	if !regexpMatch(mobileSettingsProjectsRe, mainJS) && (!bytes.Contains(mainJS, []byte(`settings-nav-item-`)) || !hasCreateRoot || !hasReactRuntime) {
 		t.Error("mobile-settings-projects: neither legacy Gqc patch nor runtime settings-nav-item / React root bridges found")
 	}
 

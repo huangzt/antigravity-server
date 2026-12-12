@@ -1604,7 +1604,18 @@
     '.agy-pt-sec-icon.blue{background:rgba(59,130,246,0.16);color:#60a5fa}',
     '.agy-pt-sec-icon.green{background:rgba(34,197,94,0.16);color:#4ade80}',
     '.agy-pt-sec-icon.purple{background:rgba(168,85,247,0.16);color:#c084fc}',
+    '.agy-pt-email-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}',
     '.agy-pt-email{font-size:13.5px;font-weight:600;word-break:break-all;line-height:1.3}',
+    '.agy-pt-plan-mini{display:inline-flex;align-items:center;gap:3px;font-size:10px;line-height:16px;padding:0 6px;border-radius:9999px;font-weight:600;white-space:nowrap;flex-shrink:0;border:1px solid var(--border,rgba(128,128,128,0.28));background:var(--secondary,rgba(128,128,128,0.14));color:var(--secondary-foreground,inherit)}',
+    '.agy-pt-plan-mini[data-plan="pro"]{background:linear-gradient(115deg,#e0edff,#e0faf4);color:#155b69;border-color:#bbd9f3}',
+    '.agy-pt-plan-mini[data-plan="plus"]{background:linear-gradient(110deg,#fff0d7,#fff8ed);color:#815013;border-color:#ecd3a7}',
+    '.agy-pt-plan-mini[data-plan="team"]{background:linear-gradient(110deg,#efe3ff,#fae9f4);color:#643785;border-color:#dec7ee}',
+    '.agy-pt-plan-mini[data-plan^="ultra"]{color:#f3d28f;background:#202124;border-color:#ad905b}',
+    '.agy-pt-plan-mini[data-plan="ultra5"]{color:#f3d28f;background:#202124;border-color:#ad905b}',
+    '.agy-pt-plan-mini[data-plan="ultra20"]{color:#f9df9b;background:linear-gradient(110deg,#171819,#303033 60%,#24211a);border-color:#e7c37b;box-shadow:inset 0 1px 0 rgba(255,240,201,0.2)}',
+    '.dark .agy-pt-plan-mini[data-plan="pro"]{background:linear-gradient(110deg,#1c3b54,#204539);color:#d6f1ff;border-color:#426b79}',
+    '.dark .agy-pt-plan-mini[data-plan="plus"]{background:linear-gradient(110deg,#4a3521,#453d27);color:#ffedcf;border-color:#79633f}',
+    '.dark .agy-pt-plan-mini[data-plan="team"]{background:linear-gradient(110deg,#3c2854,#4d2c47);color:#f3e1ff;border-color:#795689}',
     '.agy-pt-sub{font-size:11.5px;color:var(--muted-foreground,#9ca3af);margin-top:2px;line-height:1.45}',
     '.agy-pt-pill-badge{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;white-space:nowrap;flex-shrink:0}',
     '.agy-pt-pill-badge.green{background:rgba(34,197,94,0.16);color:#4ade80}',
@@ -2320,10 +2331,44 @@
       );
     };
 
+    var resolvePlanBadgeInfo = function (shortLabel, fullLabel, style) {
+      var rawShort = String(shortLabel || "").trim();
+      var rawFull = String(fullLabel || "").trim();
+      var rawStyle = String(style || "").trim();
+      if (!rawShort && !rawFull) return null;
+      var combined = (rawShort + " " + rawFull).trim();
+      if (!rawStyle) {
+        if (/ultra/i.test(combined)) {
+          var m = combined.match(/(?:\bultra[\s_-]*|\b)(\d+)\s*[x×](?:$|[\W_])/i);
+          rawStyle = m ? ("ultra" + m[1]) : "ultra";
+        } else if (/\bpro\b/i.test(combined)) rawStyle = "pro";
+        else if (/plus/i.test(combined)) rawStyle = "plus";
+        else if (/team|business|enterprise/i.test(combined)) rawStyle = "team";
+        else if (/free|standard|default/i.test(combined)) rawStyle = "free";
+        else rawStyle = "unknown";
+      }
+      if (!rawShort) {
+        if (rawStyle.indexOf("ultra") === 0) {
+          var mult = rawStyle.slice(5);
+          rawShort = mult ? ("Ultra " + mult + "x") : "Ultra";
+        } else if (rawStyle === "pro") rawShort = "Pro";
+        else if (rawStyle === "plus") rawShort = "Plus";
+        else if (rawStyle === "team") rawShort = "Team";
+        else if (rawStyle === "free") rawShort = "Free";
+        else rawShort = rawFull;
+      }
+      return { label: rawShort, full: rawFull || rawShort, style: rawStyle };
+    };
+
     var renderQuotaPopover = function () {
       var groups = activeGroups();
       var curEmail = (overviewData && overviewData.currentEmail) || "";
       var curPlan = (overviewData && overviewData.currentPlan) || "";
+      var curPlanBadge = resolvePlanBadgeInfo(
+        overviewData && overviewData.currentPlanShort,
+        curPlan,
+        overviewData && overviewData.currentPlanStyle
+      );
       return h("div", {
         "data-testid": "agy-pt-quota-popover",
         role: "dialog",
@@ -2340,8 +2385,9 @@
             style: { fontSize: "11px", padding: "2px 7px", borderRadius: "6px", border: "1px solid rgba(128,128,128,0.28)", background: "transparent", color: "inherit", cursor: "pointer", opacity: loadingOverview ? 0.5 : 0.88 }
           }, loadingOverview ? t("refreshing") : t("refresh"))
         ),
-        (curEmail || curPlan) && h("div", { className: "text-muted-foreground", style: { fontSize: "11px", marginBottom: "8px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-          [curEmail, curPlan].filter(Boolean).join(" · ")
+        (curEmail || curPlanBadge) && h("div", { className: "text-muted-foreground", style: { display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", marginBottom: "8px", minWidth: 0 } },
+          curEmail ? h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 } }, curEmail) : null,
+          curPlanBadge ? h("span", { className: "agy-pt-plan-mini", "data-plan": curPlanBadge.style, "data-testid": "agy-pt-plan-badge", title: curPlanBadge.full }, curPlanBadge.label) : null
         ),
         groups.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: "10px", marginBottom: "10px" } },
           groups.map(function (g, gi) {
@@ -2656,7 +2702,10 @@
       }
     });
 
-    if (!window.__agyReact || !window.__agyCreateRoot) return;
+    var hostReact = window.__agyReact || window.React;
+    var hostCreateRoot = (typeof window.__agyCreateRoot === "function" && window.__agyCreateRoot) ||
+      (window.ReactDOM && typeof window.ReactDOM.createRoot === "function" && window.ReactDOM.createRoot) || null;
+    if (!hostReact || !hostCreateRoot) return;
     var boxes = document.querySelectorAll('[data-testid="agent-input-box"]');
     for (var i = 0; i < boxes.length; i++) {
       var box = boxes[i];
@@ -2707,10 +2756,10 @@
         anchor.parent.appendChild(host);
       }
       try {
-        var root = window.__agyCreateRoot(host);
+        var root = hostCreateRoot(host);
         host.__agyPtRoot = root;
         runtimeComposerHosts.add(host);
-        root.render(window.__agyReact.createElement(RuntimeComposerSlotBridge, { React: window.__agyReact, inputBox: box }));
+        root.render(hostReact.createElement(RuntimeComposerSlotBridge, { React: hostReact, inputBox: box }));
       } catch (err) {
         if (host.parentNode) host.parentNode.removeChild(host);
         console.error("[agy] runtime composer mount failed:", err);
@@ -2921,17 +2970,49 @@
       return String(a.email || "").toLowerCase().localeCompare(String(b.email || "").toLowerCase());
     });
 
+    function renderPlanBadgeHTML(shortLabel, fullLabel, style) {
+      var rawShort = String(shortLabel || "").trim();
+      var rawFull = String(fullLabel || "").trim();
+      var rawStyle = String(style || "").trim();
+      if (!rawShort && !rawFull) return "";
+      var combined = (rawShort + " " + rawFull).trim();
+      if (!rawStyle) {
+        if (/ultra/i.test(combined)) {
+          var m = combined.match(/(?:\bultra[\s_-]*|\b)(\d+)\s*[x×](?:$|[\W_])/i);
+          rawStyle = m ? ("ultra" + m[1]) : "ultra";
+        } else if (/\bpro\b/i.test(combined)) rawStyle = "pro";
+        else if (/plus/i.test(combined)) rawStyle = "plus";
+        else if (/team|business|enterprise/i.test(combined)) rawStyle = "team";
+        else if (/free|standard|default/i.test(combined)) rawStyle = "free";
+        else rawStyle = "unknown";
+      }
+      if (!rawShort) {
+        if (rawStyle.indexOf("ultra") === 0) {
+          var mult = rawStyle.slice(5);
+          rawShort = mult ? ("Ultra " + mult + "x") : "Ultra";
+        } else if (rawStyle === "pro") rawShort = "Pro";
+        else if (rawStyle === "plus") rawShort = "Plus";
+        else if (rawStyle === "team") rawShort = "Team";
+        else if (rawStyle === "free") rawShort = "Free";
+        else rawShort = rawFull;
+      }
+      return '<span class="agy-pt-plan-mini" data-plan="' + esc(rawStyle) + '" title="' + esc(rawFull || rawShort) + '">' + esc(rawShort) + "</span>";
+    }
+
     for (var i = 0; i < sorted.length; i++) {
       var a = sorted[i];
       var display = a.alias ? a.alias : a.email;
-      var subLine = a.alias ? [a.email, a.tierName].filter(Boolean).join(" · ") : [a.tierName, a.name].filter(Boolean).join(" · ");
+      var planBadgeHTML = renderPlanBadgeHTML(a.tierShort, a.tierName, a.tierStyle);
+      var subLine = a.alias
+        ? [a.email, !planBadgeHTML ? a.tierName : ""].filter(Boolean).join(" · ")
+        : [!planBadgeHTML ? a.tierName : "", a.name].filter(Boolean).join(" · ");
       var initial = (display || "A").trim().charAt(0).toUpperCase();
 
       html += '<div class="agy-pt-card' + (a.active ? " active" : "") + '">';
       html += '<div class="agy-pt-card-head">';
       html += '<div class="agy-pt-card-title-row">';
       html += '<div class="agy-pt-avatar">' + esc(initial) + "</div>";
-      html += '<div style="min-width:0"><div class="agy-pt-email">' + esc(display) + "</div>";
+      html += '<div style="min-width:0"><div class="agy-pt-email-row"><span class="agy-pt-email">' + esc(display) + "</span>" + planBadgeHTML + "</div>";
       if (subLine) html += '<div class="agy-pt-sub">' + esc(subLine) + "</div>";
       html += "</div></div>";
 

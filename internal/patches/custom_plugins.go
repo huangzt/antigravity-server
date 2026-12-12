@@ -34,7 +34,12 @@ var customPluginsSectionRe = regexp.MustCompile(`([^\w$.])(` +
 	`(?:` + customPluginsSpace +
 	customPluginsTokens(`,`, `sectionFilter`, `:`, `(`+customPluginsName+`)`, `=>`, `(`+customPluginsName+`)`, `===`, `"Chat"`) +
 	`)?` + customPluginsSpace +
-	customPluginsTokens(`\}`, `\)`, `,`, customPluginsName, `\?\.`, `\(`, `\)`, `,`) + `)`)
+	customPluginsTokens(`\}`, `\)`, `,`) + customPluginsSpace +
+	`(?:` +
+	customPluginsTokens(customPluginsName, `\?\.`, `\(`, `\)`, `,`) +
+	`|` +
+	customPluginsTokens(customPluginsName, `\?`, customPluginsName, `\(`, `\)`, `:`, customPluginsName, `\.`, `createElement`, `\(`, customPluginsName, `,`, `null`, `\)`, `,`) +
+	`))`)
 
 const customPluginsSection = `${1}${2}window.__agyCustomPluginsSection?${3}.createElement(window.__agyCustomPluginsSection,{React:${3}}):null,`
 

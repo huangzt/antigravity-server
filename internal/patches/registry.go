@@ -45,16 +45,16 @@ var (
 	mobileUserMessageActionsRe     = regexp.MustCompile(`(className:)"([^"]*?\buser-input-buttons-container\b[^"]*)"`)
 	mobileConversationRowActionsRe = regexp.MustCompile(`className:\s*([a-zA-Z0-9_$]+)\(\s*"((?:agy-row-actions )?absolute top-0 bottom-0 -right-1 pl-6 flex items-center justify-end gap-0\.5 z-10"\s*,(?:\s*!?[a-zA-Z0-9_$]+\s*&&\s*"[^"]*"\s*,)*)\s*([a-zA-Z0-9_$]+)\s*\?\s*"hidden"\s*:\s*([a-zA-Z0-9_$]+)\s*\?\s*"opacity-100"\s*:\s*"((?:[a-z-]+:)?opacity-0 group-hover:opacity-100 [^"]+)"\s*\)`)
 
-	mobileTitlebarDeleteHookRe  = regexp.MustCompile(`\{handleArchive:([a-zA-Z0-9_$]+),handleRestore:([a-zA-Z0-9_$]+),handlePin:([a-zA-Z0-9_$]+),handleUnpin:([a-zA-Z0-9_$]+),[\r\n\s]*isArchiveSupported:([a-zA-Z0-9_$]+),[\r\n\s]*handleShare:([a-zA-Z0-9_$]+),showShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*shareUrl:([a-zA-Z0-9_$]+),handleCloseShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*onShare:([a-zA-Z0-9_$]+)((?:,\s*handleRename:[a-zA-Z0-9_$]+)?)\}=([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\?\?""\)`)
+	mobileTitlebarDeleteHookRe  = regexp.MustCompile(`\{handleArchive:([a-zA-Z0-9_$]+),handleRestore:([a-zA-Z0-9_$]+(?:,[\r\n\s]*handleMarkAsRead:[a-zA-Z0-9_$]+,[\r\n\s]*handleMarkAsUnread:[a-zA-Z0-9_$]+)?),handlePin:([a-zA-Z0-9_$]+),handleUnpin:([a-zA-Z0-9_$]+),[\r\n\s]*isArchiveSupported:([a-zA-Z0-9_$]+),[\r\n\s]*handleShare:([a-zA-Z0-9_$]+),showShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*shareUrl:([a-zA-Z0-9_$]+),handleCloseShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*onShare:([a-zA-Z0-9_$]+)((?:,\s*handleRename:[a-zA-Z0-9_$]+)?)\}=([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\?\?""\)`)
 	mobileTitlebarDeleteMenuRe  = regexp.MustCompile(`([a-zA-Z0-9_$]+)\&\&\(([a-zA-Z0-9_$]+)\.push\(\{iconName:"edit",tooltip:"Rename",onClick:([a-zA-Z0-9_$]+)\}\)`)
-	mobileTitlebarDeleteModalRe = regexp.MustCompile(`([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\(\{cascadeId:([a-zA-Z0-9_$]+),paneId:([a-zA-Z0-9_$]+),includeRemoveFromSplit:!1\}\);[\r\n\s]*(?:(?:var\s+)?[a-zA-Z0-9_$]+=[^;{}]{1,200};[\r\n\s]*){0,4}return\s+[a-zA-Z0-9_$]+(?:\.length>0)?(?:\|\|[a-zA-Z0-9_$]+(?:\.length>0)?)+\?([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,null,)`)
+	mobileTitlebarDeleteModalRe = regexp.MustCompile(`([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\(\{cascadeId:([a-zA-Z0-9_$]+),paneId:([a-zA-Z0-9_$]+),includeRemoveFromSplit:!1\}\);[\r\n\s]*(?:(?:var\s+)?[a-zA-Z0-9_$]+=[^;{}]{1,200};[\r\n\s]*){0,4}return\s+[a-zA-Z0-9_$]+(?:\.length>0)?(?:\|\|[a-zA-Z0-9_$]+(?:\.length>0)?)+\?([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,[\r\n\s]*null,)`)
 	mobileDeleteModalExportRe   = regexp.MustCompile(`(?:var|const)\s+([a-zA-Z0-9_$]+)=(\(\{[^}]*isOpen:a,onClose:b,onDelete:c,showLoadingSpinner:[a-zA-Z0-9_$]+[^}]*\}\)=>)`)
 
 	mobileKebabMenuPinArchiveRe      = regexp.MustCompile(`(?:const|var)\s+([a-zA-Z0-9_$]+)=\(\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:([a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([a-zA-Z0-9_$]+),isUnread:([a-zA-Z0-9_$]+),onViewDebugClick:([a-zA-Z0-9_$]+)([^\}]*)\}\)=>([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{side:"bottom",align:"start",className:"min-w-\[180px\]",finalFocus:!1\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{onClick:([a-zA-Z0-9_$]+),"data-testid":"conversation-rename-menu-item"\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{name:"edit",size:16,className:"text-secondary-foreground shrink-0"\}\),([a-zA-Z0-9_$]+)\.createElement\("span",null,"Rename"\)\),`)
 	mobileKebabWrapperPinArchiveRe   = regexp.MustCompile(`(?:const|var)\s+([a-zA-Z0-9_$]+)=(?:(?:[a-zA-Z0-9_$]+)\.memo\()?[\r\n\s]*(?:function)?\(\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:([a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([a-zA-Z0-9_$]+),isUnread:([a-zA-Z0-9_$]+),onOpenChange:([a-zA-Z0-9_$]+),onViewDebugClick:([a-zA-Z0-9_$]+)[^\}]*\}\)(?:=>|\{return\s+)([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{onOpenChange:([a-zA-Z0-9_$]+)\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{asChild:!0\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{variant:"ghost",size:"icon","aria-label":"More options","data-testid":"conversation-kebab",onClick:([a-zA-Z0-9_$]+)=>void ([a-zA-Z0-9_$]+)\.stopPropagation\(\)\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{name:"more_vert",size:16\}\)\)\),([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:([a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([a-zA-Z0-9_$]+),isUnread:([a-zA-Z0-9_$]+),[\r\n\s]*onViewDebugClick:([a-zA-Z0-9_$]+)[^\}]*\}\)(?:\))?(?:\})?(?:\))?;`)
 	mobileKebabCallPinArchiveRe      = regexp.MustCompile(`([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),[\r\n\s]*\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:(\(\)=>\{?[a-zA-Z0-9_$]+\(!0\)\}?|[a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([^\}]+?),isUnread:([a-zA-Z0-9_$]+(?:\.[a-zA-Z0-9_$]+)?),onOpenChange:([a-zA-Z0-9_$]+)(?:,[\r\n\s]*onViewDebugClick:([a-zA-Z0-9_$]+))?(?:,[\r\n\s]*onShareClick:[^\}]+?)?\}\)`)
 	mobileHideAuxSidebarRe           = regexp.MustCompile(`([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{iconName:"dock_to_bottom",onClick:[a-zA-Z0-9_$]+,"aria-label":"Toggle Auxiliary Pane",dataTestId:"mobile-toggle-aux-sidebar"\}\)`)
-	settingsRulesEditorRe            = regexp.MustCompile(`((?:var|const)\s+([a-zA-Z0-9_$]+)=\(\{name:a,path:b,onCopyPath:c,description:([a-zA-Z0-9_$]+),badge:([a-zA-Z0-9_$]+)[^\}]*?(?:onEdit:([a-zA-Z0-9_$]+),editTitle:([a-zA-Z0-9_$]+)="Edit",)?onDelete:([a-zA-Z0-9_$]+),deleteTitle:([a-zA-Z0-9_$]+)="Delete",onToggle:([a-zA-Z0-9_$]+),toggleChecked:([a-zA-Z0-9_$]+),toggleDisabled:([a-zA-Z0-9_$]+)=!1,expandableContent:([a-zA-Z0-9_$]+)[^\}]*?\}\)=>\{)(var\s+[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+(?:\|\|[a-zA-Z0-9_$]+)+,\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]=\(0,([a-zA-Z0-9_$]+)\.useState\)\(!1\),)`)
+	settingsRulesEditorRe            = regexp.MustCompile(`((?:var|const)\s+([a-zA-Z0-9_$]+)=\(\{name:a,path:b,onCopyPath:c,description:([a-zA-Z0-9_$]+),badge:([a-zA-Z0-9_$]+)[^\}]*?(?:onEdit:([a-zA-Z0-9_$]+),editTitle:([a-zA-Z0-9_$]+)="Edit",)?onDelete:([a-zA-Z0-9_$]+),deleteTitle:([a-zA-Z0-9_$]+)(?:="Delete")?,onToggle:([a-zA-Z0-9_$]+),toggleChecked:([a-zA-Z0-9_$]+),toggleDisabled:([a-zA-Z0-9_$]+)=!1,expandableContent:([a-zA-Z0-9_$]+)[^\}]*?\}\)=>\{(?:var\s+[a-zA-Z0-9_$]+="Toggle "\+[a-zA-Z0-9_$]+;[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?\?"Delete";)?)(var\s+[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+(?:\|\|[a-zA-Z0-9_$]+)+,\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]=\(0,([a-zA-Z0-9_$]+)\.useState\)\(!1\),)`)
 	settingsCustomizationsShowEditRe = regexp.MustCompile(`("Copy [pP]ath"\)\),)!([a-zA-Z0-9_$]+)&&([a-zA-Z0-9_$]+)&&([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,null,([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{variant:"ghost",size:"icon-sm",onClick:([a-zA-Z0-9_$]+),"aria-label":(?:([a-zA-Z0-9_$]+,className:"[^"]+","data-tooltip-id":[a-zA-Z0-9_$]+\},[a-zA-Z0-9_$]+\.createElement\(([a-zA-Z0-9_$]+),\{name:"(edit_note|delete)"))?`)
 	settingsDocRowEditorRe           = docRow.re
 	// The statement is matched from where the one before it ends, so that what it is removed from still reads. Its
@@ -69,7 +69,7 @@ var (
 
 	mobileSkipNotificationRe = regexp.MustCompile(`var\s+([a-zA-Z0-9_$]+)\s*=\s*!!this\.storageService\.get\(\s*"didAskForNotificationPermission"\s*\)\s*;(\s*this\.notificationPermission\s*!==)`)
 
-	mobileNewConvoViewRe = regexp.MustCompile(`((?:var|const)\s+[a-zA-Z0-9_$]+=\(\)=>\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\(\);return\(0,[a-zA-Z0-9_$]+\.useCallback\)\(\(c,([a-zA-Z0-9_$]+)\)=>\{[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.map\(f=>\(\{trigger:f,ran:!1\}\)\)\);[a-zA-Z0-9_$]+\(c,\{(?:section|project):)[a-zA-Z0-9_$]+(\}\)\},\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]\)\};[\r\n\s]*(?:var|const)\s+[a-zA-Z0-9_$]+=\(\)=>\{var (?:[a-zA-Z0-9_$]+=[^,{};]{1,60},){1,8}\{q:[a-zA-Z0-9_$]+\}=([a-zA-Z0-9_$]+)\(\{strict:!1\}\)(?:,[\s\S]{1,1000}?)?;(?:[a-zA-Z0-9_$]+\("MOBILE_HOME_VIEW"\);)?)(return\s+([a-zA-Z0-9_$]+)\.createElement\("div",\{(?:"data-media-drop-scope":"",)?className:"w-full h-full flex flex-col min-h-0 animate-fade-in"\},[\r\n\s]*)([a-zA-Z0-9_$]+\.createElement\("div",\{className:"flex-1 min-h-0 overflow-y-auto flex flex-col gap-(?:6|3) pt-3"\},(?:[a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.createElement\("div",\{className:"shrink-0 px-2","data-testid":"mobile-home-concierge"\},[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,null\)\),)?[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{surface:"background"\}\)\)|[a-zA-Z0-9_$]+\.createElement\("div",[\r\n\s]*\{ref:[a-zA-Z0-9_$]+,\["data-sidebar-scroll-container"\]:"true",className:(?:"flex-1 min-h-0 overflow-y-auto flex flex-col (?:gap-3 pt-3 )?pb-2 relative"|` + "`flex-1 min-h-0 overflow-y-auto flex flex-col relative \\$\\{[a-zA-Z0-9_$]+\\?\"pb-1\":\"pb-2\"\\}`" + `)\},[\s\S]{1,900}?surface:"background",scrollElementRef:[a-zA-Z0-9_$]+,scrollMargin:[a-zA-Z0-9_$]+\}\)\)\)\)),`)
+	mobileNewConvoViewRe = regexp.MustCompile(`((?:var|const)\s+[a-zA-Z0-9_$]+=\(\)=>\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\(\);return\(0,[a-zA-Z0-9_$]+\.useCallback\)\(\(c,([a-zA-Z0-9_$]+)\)=>\{[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.map\(f=>\(\{trigger:f,ran:!1\}\)\)\);[a-zA-Z0-9_$]+\(c,\{(?:section|project):)[a-zA-Z0-9_$]+(\}\)\},\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]\)\}(?:;[\r\n\s]*(?:var|const)\s+|,\s*)[a-zA-Z0-9_$]+=\(\)=>\{var (?:[a-zA-Z0-9_$]+=[^,{};]{1,60},){1,8}\{q:[a-zA-Z0-9_$]+\}=([a-zA-Z0-9_$]+)\(\{strict:!1\}\)(?:,[\s\S]{1,1000}?[\s\S]{0,600}?)?;(?:[a-zA-Z0-9_$]+\("MOBILE_HOME_VIEW"\);)?)(return\s+([a-zA-Z0-9_$]+)\.createElement\("div",\{(?:"data-media-drop-scope":"",)?className:"w-full h-full flex flex-col min-h-0 animate-fade-in"\},[\r\n\s]*)([a-zA-Z0-9_$]+\.createElement\("div",\{className:"flex-1 min-h-0 overflow-y-auto flex flex-col gap-(?:6|3) pt-3"\},(?:[a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.createElement\("div",\{className:"shrink-0 px-2","data-testid":"mobile-home-concierge"\},[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,null\)\),)?[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{surface:"background"\}\)\)|[a-zA-Z0-9_$]+\.createElement\("div",[\r\n\s]*\{ref:[a-zA-Z0-9_$]+,\["data-sidebar-scroll-container"\]:"true",className:(?:"flex-1 min-h-0 overflow-y-auto flex flex-col (?:gap-3 pt-3 )?pb-2 relative"|` + "`flex-1 min-h-0 overflow-y-auto flex flex-col relative \\$\\{[a-zA-Z0-9_$]+\\?\"pb-1\":\"pb-2\"\\}`" + `)\},[\s\S]{1,900}?surface:"background",scrollElementRef:[a-zA-Z0-9_$]+,scrollMargin:[a-zA-Z0-9_$]+\}\)\)\)\)),`)
 
 	// The input hands the picker to the model selector, which draws it at the end of its menu, where the toolbar is on
 	// top and the model selector is shown, and to its own toolbar otherwise. Group 1 is the name that decision goes by,
@@ -89,10 +89,10 @@ var (
 	mobileBackClearsSectionRe = regexp.MustCompile(`(?:((?:function [a-zA-Z0-9_$]+\(\)|[a-zA-Z0-9_$]+\.memo\(function\(\))\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\()(\),c=[a-zA-Z0-9_$]+\(\),[\s\S]{1,1000}?[\s\S]{0,800}?))?([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{iconName:"arrow_back",onClick:\(\)=>\{?(?:if\([a-zA-Z0-9_$]+!=null\)[a-zA-Z0-9_$]+\.onClick\(\);else\s+)?)([a-zA-Z0-9_$]+)\(\)\}?(,"aria-label":(?:[a-zA-Z0-9_$]+\?\.label\?\?)?"Back to home",dataTestId:(?:[a-zA-Z0-9_$]+!=null\?[a-zA-Z0-9_$]+\.testId\?\?"titlebar-custom-back-button":)?"mobile-back-to-home"(?:,size:"[^"]+")?\}\))`)
 	// Since 2.34 the row's icon comes first, its variant and whether it is selected depend on the layout, and it has a
 	// badge for its shortcut: groups 9 to 14 are that form's.
-	mobileHomeNewConvoRowRe = regexp.MustCompile(`(\{showNewConversation:a=!0,\s*(?:compact:[a-zA-Z0-9_$]+=!1,\s*)?className:[a-zA-Z0-9_$]+,\s*conciergeTestId:([a-zA-Z0-9_$]+)(?:,\s*[a-zA-Z0-9_$]+:[a-zA-Z0-9_$]+="[a-z]+")*\}\)\{[\s\S]{1,1000}?[\s\S]{0,1000}?;\s*)(?:return\s+|([a-zA-Z0-9_$]+)=)a\|\|((?:![a-zA-Z0-9_$]+\?\.hideConversationHistory\|\|)?[^?]{1,80}\?\s*[a-zA-Z0-9_$]+\.createElement\("div",\s*\{(?:ref:[a-zA-Z0-9_$]+,\s*)?className:[a-zA-Z0-9_$]+\((?:"flex flex-col gap-1\.5",\s*[a-zA-Z0-9_$]+|"flex flex-col",\s*[a-zA-Z0-9_$]+\?"gap-0\.5":(?:[a-zA-Z0-9_$]+\?"gap-1":)?"gap-1\.5",\s*[a-zA-Z0-9_$]+)\),\s*"data-testid":"sidebar-navigation-items"\},\s*)a&&(?:` +
+	mobileHomeNewConvoRowRe = regexp.MustCompile(`(\{showNewConversation:a=!0,\s*(?:compact:[a-zA-Z0-9_$]+=!1,\s*)?className:[a-zA-Z0-9_$]+,\s*conciergeTestId:([a-zA-Z0-9_$]+)(?:,\s*[a-zA-Z0-9_$]+:[a-zA-Z0-9_$]+="[a-z]+")*\}\)\{[\s\S]{1,1000}?[\s\S]{0,1000}?[;,]\s*)(?:return\s+|([a-zA-Z0-9_$]+)=)a\|\|((?:![a-zA-Z0-9_$]+\?\.hideConversationHistory\|\|)?[^?]{1,120}\?\s*[a-zA-Z0-9_$]+\.createElement\("div",\s*\{(?:ref:[a-zA-Z0-9_$]+,\s*)?className:[a-zA-Z0-9_$]+\((?:"flex flex-col gap-1\.5",\s*[a-zA-Z0-9_$]+|"flex flex-col",\s*[a-zA-Z0-9_$]+\?"gap-0\.5":(?:[a-zA-Z0-9_$]+\?"gap-1":)?"gap-1\.5",\s*[a-zA-Z0-9_$]+)\),\s*"data-testid":"sidebar-navigation-items"\},\s*)a&&(?:` +
 		`([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{)variant:"secondary",\s*(icon:[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{name:"add"\}\),\s*text:"New Conversation",\s*)href:([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\)),\s*("data-testid":"new-conversation-button",\s*onActivate:\(\)=>\{[^}]{1,40}\},\s*)selected:([a-zA-Z0-9_$]+),` +
 		`|([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{icon:[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{name:"add"\}\),\s*)variant:([^,{}]{1,40}),\s*((?:className:[^,{}]{1,40},\s*)?text:"New Conversation",\s*(?:badge:[a-zA-Z0-9_$]+\([^(){}]{0,80}\),\s*)?)href:([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\)),\s*("data-testid":"new-conversation-button",\s*onActivate:\(\)=>\{[^}]{1,40}\},\s*)selected:([^,{}]{1,40}),)`)
-	mobileNewConvoButtonRe            = regexp.MustCompile(`("New Conversation in Workspace":\s*"New Conversation in Project"[\s\S]{1,600}?[:;][\r\n\s]*)([a-zA-Z0-9_$]+)(\([a-zA-Z0-9_$]+\)\}[\s\S]{1,900}?[\s\S]{0,900}?([a-zA-Z0-9_$]+)\.createElement\([a-zA-Z0-9_$]+,\{items:)([a-zA-Z0-9_$]+(?:\.displayedFlatItems)?)(,\s*(?:variant:"sidebar",\s*)?surface:)([a-zA-Z0-9_$]+)((?:,\s*emptyMessage:[^,{}]{1,80})?(?:,\s*scrollElementRef:[a-zA-Z0-9_$]+,\s*scrollMargin:[a-zA-Z0-9_$]+)?,\s*subtitleContext:[a-zA-Z0-9_$]+,\s*onToggleCollapseSection:[a-zA-Z0-9_$]+,\s*onToggleSectionHeader:[a-zA-Z0-9_$]+,\s*onTogglePagination:[a-zA-Z0-9_$]+,\s*customHeaderRenderer:)([a-zA-Z0-9_$]+)`)
+	mobileNewConvoButtonRe            = regexp.MustCompile(`("New Conversation in Workspace":\s*"New Conversation in Project"[\s\S]{1,1000}?[\s\S]{0,1000}?[\s\S]{0,1000}?(?:onAddClick:[a-zA-Z0-9_$]+=>\{[a-zA-Z0-9_$]+\.stopPropagation\(\);|[:;][\r\n\s]*))([a-zA-Z0-9_$]+)(\([a-zA-Z0-9_$]+\)\}[\s\S]{1,1000}?[\s\S]{0,1000}?[\s\S]{0,500}?([a-zA-Z0-9_$]+)\.createElement\([a-zA-Z0-9_$]+,\{items:)([a-zA-Z0-9_$]+(?:\.displayedFlatItems)?)(,\s*(?:variant:"sidebar",\s*)?surface:)([a-zA-Z0-9_$]+)((?:,\s*emptyMessage:[^,{}]{1,80})?(?:,\s*scrollElementRef:[a-zA-Z0-9_$]+,\s*scrollMargin:[a-zA-Z0-9_$]+)?,\s*subtitleContext:[a-zA-Z0-9_$]+,\s*onToggleCollapseSection:[a-zA-Z0-9_$]+,\s*onToggleSectionHeader:[a-zA-Z0-9_$]+,\s*onTogglePagination:[a-zA-Z0-9_$]+,\s*customHeaderRenderer:)([a-zA-Z0-9_$]+)`)
 	suppressConversationUnavailableRe = regexp.MustCompile(`[a-zA-Z0-9_$]+\(\{tag:"trajectory-not-found",title:"Conversation unavailable",message:"The conversation could not be loaded because its data was not found\."\}\)`)
 	disableTelemetryRe                = regexp.MustCompile(`return\{telemetryEnabled:[a-zA-Z0-9_$]+(?:&&![a-zA-Z0-9_$]+)?,marketingEmailsEnabled:`)
 
@@ -145,7 +145,7 @@ var (
 	questionModalWriteInFocusRe           = regexp.MustCompile(`(?:(onClick:\(\)=>\{([a-zA-Z0-9_$]+)\|\|[\r\n\s]*\(([a-zA-Z0-9_$]+)\(!0\),([a-zA-Z0-9_$]+)\.isMultiSelect\|\|([a-zA-Z0-9_$]+)\(\)\)\})(,onChange:))|("data-testid"\s*:\s*"ask-question-writein"\s*,\s*value\s*:\s*[a-zA-Z0-9_$]+\s*,\s*onClick\s*:\s*([a-zA-Z0-9_$]+|\(\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\(\)\s*\}))(\s*,\s*onChange\s*:)`)
 	questionModalPreventRadioFocusStealRe = regexp.MustCompile(`(if\((?:document\.hasFocus\(\)&&)?![a-zA-Z0-9_$]+\.isMultiSelect&&![a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.length>0)(\)\{(?:var|let|const)\s+[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\.current\.get\([a-zA-Z0-9_$]+\[0\]\);[a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.focus\(\)\})|([a-zA-Z0-9_$]+\s*\|\|\s*[a-zA-Z0-9_$]+\s*===\s*void 0\s*\|\|\s*[a-zA-Z0-9_$]+\.isMultiSelect\s*\|\|\s*!document\.hasFocus\(\)\s*\|\|\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*&&\s*[a-zA-Z0-9_$]+\s*!==\s*[a-zA-Z0-9_$]+\.current)(\s*\|\|\s*[a-zA-Z0-9_$]+\.current\.get\(\s*[a-zA-Z0-9_$]+\s*\)\?\.focus\(\))`)
 	autoscrollDistanceFixRe               = regexp.MustCompile(`return\s+([a-zA-Z0-9_$]+)\?\(([a-zA-Z0-9_$]+)\.current\?[a-zA-Z0-9_$]+\.current\([a-zA-Z0-9_$]+\):[a-zA-Z0-9_$]+\.scrollHeight-[a-zA-Z0-9_$]+\.clientHeight-[a-zA-Z0-9_$]+\.scrollTop\)<=([a-zA-Z0-9_$]+):!1`)
-	autoscrollUnpinInputRe                = regexp.MustCompile(`(var ([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+\.current;\s*if\(\s*[a-zA-Z0-9_$]+\)\s*\{\s*var [a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\.scrollTop,[\s\S]{1,200}?[a-zA-Z0-9_$]+<\s*(?:[a-zA-Z0-9_$]+\.current|0)\s*&&\s*!\s*[a-zA-Z0-9_$]+(?:\s*&&\s*!\s*[a-zA-Z0-9_$]+)?\s*\?\s*)(?:\(\s*([a-zA-Z0-9_$]+)\.current=\s*!1,\s*([a-zA-Z0-9_$]+\.delete\(\s*[a-zA-Z0-9_$]+\s*\))\s*\)|([a-zA-Z0-9_$]+)\.current=\s*!1)\s*:\s*((?:[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*|!\s*[a-zA-Z0-9_$]+\s*\|\|\s*([a-zA-Z0-9_$]+)\.current\s*\|\|\s*|[a-zA-Z0-9_$]+\s*>\s*0\s*&&\s*[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*)?)`)
+	autoscrollUnpinInputRe                = regexp.MustCompile(`(var ([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+\.current;\s*if\(\s*[a-zA-Z0-9_$]+\)\s*\{\s*var [a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\.scrollTop,[\s\S]{1,600}?[a-zA-Z0-9_$]+<\s*(?:[a-zA-Z0-9_$]+\.current|0)\s*&&\s*!\s*[a-zA-Z0-9_$]+(?:\s*&&\s*!\s*[a-zA-Z0-9_$]+){0,3}\s*\?\s*)(?:\(\s*([a-zA-Z0-9_$]+)\.current=\s*!1,\s*([a-zA-Z0-9_$]+\.delete\(\s*[a-zA-Z0-9_$]+\s*\))\s*\)|([a-zA-Z0-9_$]+)\.current=\s*!1)\s*:\s*((?:[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*|!\s*[a-zA-Z0-9_$]+\s*\|\|\s*([a-zA-Z0-9_$]+)\.current\s*\|\|\s*|[a-zA-Z0-9_$]+\s*>\s*0\s*&&\s*[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*)?)`)
 	pagingTrimWaitsRe                     = regexp.MustCompile(`(([a-zA-Z0-9_$]+)\s*=\s*([a-zA-Z0-9_$]+)\.startIndex\s*<\s*([a-zA-Z0-9_$]+)\.startIndex\s*\|\|\s*[a-zA-Z0-9_$]+\.endIndexExclusive\s*>\s*[a-zA-Z0-9_$]+\.endIndexExclusive\s*;\s*if\(\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*\)\s*\)\s*[a-zA-Z0-9_$]+\s*&&\s*([a-zA-Z0-9_$]+)\(\s*[a-zA-Z0-9_$]+\.timing\.oppositeDirectionCooldownMs\s*\|\|\s*[a-zA-Z0-9_$]+\.timing\.retryDelayMs\s*\)\s*;\s*)else\s*\{|` + pagingTrimWaits234.pattern)
 	pagingGrowRadiusRe                    = regexp.MustCompile(`(trigger\s*:\s*\{\s*innerRadiusPx\s*:\s*)([0-9][0-9.eE]*)(\s*,\s*contractionSafetyPx\s*:)`)
 	pagingRowsKeptRe                      = regexp.MustCompile(`(componentDidUpdate\([a-zA-Z0-9_$]+,\s*[a-zA-Z0-9_$]+,\s*[a-zA-Z0-9_$]+\)\{([a-zA-Z0-9_$]+)=\s*this\.props\.viewportRef\.current;\s*([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+\?\.find\(\(\{element:\s*[a-zA-Z0-9_$]+\}\s*\)=>\s*[a-zA-Z0-9_$]+\.isConnected\);\s*)([a-zA-Z0-9_$]+&&\s*[a-zA-Z0-9_$]+&&\s*\([a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\.element\.getBoundingClientRect\(\)\.top-\s*[a-zA-Z0-9_$]+\.getBoundingClientRect\(\)\.top-\s*[a-zA-Z0-9_$]+\.offset,\s*Math\.abs\([a-zA-Z0-9_$]+\)>=\s*\.5&&\s*\([a-zA-Z0-9_$]+\.scrollTop\+=\s*[a-zA-Z0-9_$]+\)\))\}|` + pagingRowsKept234.pattern)
@@ -158,9 +158,9 @@ var (
 	bootstrapLocalUserInfoRetryRe         = regexp.MustCompile(`async\s+function\s+([a-zA-Z0-9_$]+)\(a\)\{var\s+b=([de]),c=[de];try\{let\s+([de])=c\(await\s+b\(a\.lsClient\.getLocalUserInfo\(([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,\{\}\))\)\)\),f=[de]\.username;return\{homeDirUri:([a-zA-Z0-9_$]+)\([de]\.homeDirUri\),username:f\}\}finally\{b\(\)\}\}`)
 	authStartupRetryRe                    = regexp.MustCompile(
 		`(_authState\.state\s*===\s*"uninitialized"\s*\)\s*\{\s*(?:[a-zA-Z0-9_$]+(?:\.[a-zA-Z0-9_$]+)*\s*=\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*;\s*)?` +
-			`let\s+[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)(?:\s*,[^;{}]{1,400}?)?\s*;\s*if\s*\(\s*([a-zA-Z0-9_$]+)\s*>\s*0\s*&&\s*[a-zA-Z0-9_$]+(?:\s*&&\s*![a-zA-Z0-9_$]+)?\s*\)\s*\{\s*let\s+[a-zA-Z0-9_$]+\s*=\s*4\s*-\s*[a-zA-Z0-9_$]+\s*;\s*` +
+			`let\s+[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)(?:\s*,[^;{}]{1,400}?)?\s*;\s*if\s*\(\s*([a-zA-Z0-9_$]+)\s*>\s*0\s*&&\s*[a-zA-Z0-9_$]+(?:\s*&&\s*![a-zA-Z0-9_$]+)?\s*\)\s*\{\s*(?:[a-zA-Z0-9_$]+\s*=\s*!1\s*;\s*[a-zA-Z0-9_$]+\.activeValidations--\s*;\s*)?let\s+[a-zA-Z0-9_$]+\s*=\s*4\s*-\s*[a-zA-Z0-9_$]+\s*;\s*` +
 			`[a-zA-Z0-9_$]+\(\s*await\s+[a-zA-Z0-9_$]+\(\s*new Promise\(\s*[a-zA-Z0-9_$]+\s*=>\s*\{\s*` + authStartupBackoffExpr + `\s*\}\s*\)\s*\)\s*\)\s*;\s*` +
-			`return\s+([a-zA-Z0-9_$]+)\.isLoggingOut\s*\|\|\s*[a-zA-Z0-9_$]+(?:\._currentSessionId|\.sessionTracker\.id)\s*!==\s*[a-zA-Z0-9_$]+\s*\?\s*void 0\s*:\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*,\s*)` +
+			`return\s+(?:[a-zA-Z0-9_$]+\.isLoggingOut\s*\|\|\s*[a-zA-Z0-9_$]+(?:\._currentSessionId|\.sessionTracker\.id)\s*!==\s*[a-zA-Z0-9_$]+|[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*\))\s*\?\s*void 0\s*:\s*[a-zA-Z0-9_$]+\(\s*([a-zA-Z0-9_$]+)\s*,\s*)` +
 			`[a-zA-Z0-9_$]+\s*-\s*1(\s*\)\s*\})`,
 	)
 	// userStatusNoResetOnErrorRe matches builds where UserStatusSync logs a
@@ -182,7 +182,7 @@ var (
 			`(!\s*[a-zA-Z0-9_$]+\(\))\s*\)\s*\{\s*` +
 			`((?:var|let)\s+[a-zA-Z0-9_$]+\s*=[^;{}]{1,200};)\s*((?:[a-zA-Z0-9_$]+|\(\s*[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\s*\))\s*\?\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*\)\s*:\s*)` +
 			`\(\s*(?:[a-zA-Z0-9_$]+\s*!==\s*"clearStatus"\s*\|\|\s*[a-zA-Z0-9_$]+\?\.\(\)\s*\|\||[a-zA-Z0-9_$]+\s*===\s*"clearStatus"\s*&&)\s*` + userStatusSchemaDispatchExpr + `\s*,\s*([a-zA-Z0-9_$]+(?:\?\.)?\(\))\s*\)\s*\}\s*\})` +
-			`(\s*\}\s*finally\s*\{\s*[a-zA-Z0-9_$]+\(\)\s*\}\s*\}[\s\S]{1,1000}?[\s\S]{0,1000}?state\s*===\s*"signedOut"\s*\)\s*(?:[a-zA-Z0-9_$.,=\s]{1,120},\s*)?` + userStatusSchemaDispatchExpr + `(?:\s*,\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\.util\.resetApiState\(\)\s*\))*\s*;\s*else\s*\{\s*(?:[\s\S]{0,400}?;\s*)?(?:var|let)\s+([a-zA-Z0-9_$]+)\s*=\s*!1\s*,[\s\S]{1,300}?;\s*)` +
+			`(\s*\}\s*finally\s*\{\s*[a-zA-Z0-9_$]+\(\)\s*\}\s*\}[\s\S]{1,1000}?[\s\S]{0,1000}?state\s*===\s*"signedOut"(?:\s*\|\|\s*[a-zA-Z0-9_$]+)?\s*\)\s*(?:\{\s*if\s*\(\s*)?(?:[a-zA-Z0-9_$.,?=\s]{1,120},\s*)?` + userStatusSchemaDispatchExpr + `(?:\s*,\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\.util\.resetApiState\(\)\s*\)|\s*,\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*\))*(?:,\s*[\s\S]{1,120}?return\s*\}\s*else\s+if\s*\([\s\S]{1,80}?return\s*;|\s*;\s*else\s*\{)\s*(?:[\s\S]{0,400}?;\s*)?(?:var|let)\s+([a-zA-Z0-9_$]+)\s*=\s*!1\s*,[\s\S]{1,300}?;\s*)` +
 			`(` + userStatusSyncCallExpr + `)\s*;\s*(?:var|let)\s+([a-zA-Z0-9_$]+)\s*=\s*setInterval\(\s*\(\s*\)\s*=>\s*(?:\{\s*(` + userStatusSyncCallExpr + `)\s*\}|(?:void\s+)?(` + userStatusSyncCallExpr + `))\s*,\s*6E5\s*\)\s*;\s*` +
 			`return\s*\(\s*\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\s*=\s*!0\s*[;,]\s*clearInterval\(\s*[a-zA-Z0-9_$]+\s*\)\s*\}`,
 	)
@@ -199,14 +199,18 @@ var (
 	)
 	// sidecarCommentOriginRe finds the sidecar panel's check that an
 	// add-artifact-comment message comes from the iframe's origin.
-	// Groups 1-7: <=2.36 inline URL parse; groups 8-18: 2.38+ helper call (g=Y1c(g)).
+	// Groups 1-7: <=2.36 inline URL parse; groups 8-18: 2.38 helper call (g=Y1c(g));
+	// groups 19-27: 2.39+ separate origin var (var v=med(t);if(v&&r.origin===v)).
 	sidecarCommentOriginRe = regexp.MustCompile(
 		`(?:(new URL\(\s*([a-zA-Z0-9_$]+)\.src\s*\)[^{}]{0,120}\}\s*catch(?:\s*\([a-zA-Z0-9_$]+\))?\s*\{\s*\}\s*[a-zA-Z0-9_$]+\s*=\s*void 0\s*\}\s*)` +
 			`([a-zA-Z0-9_$]+)\s*=\s*([a-zA-Z0-9_$]+)\s*===\s*([a-zA-Z0-9_$]+)` +
 			`(\s*\}\s*if\s*\(\s*[a-zA-Z0-9_$]+\s*&&\s*([a-zA-Z0-9_$]+)\.data\?\.type\s*===\s*"add-artifact-comment")|` +
 			`(([a-zA-Z0-9_$]+)\?\.contentWindow\s*!=\s*null\s*&&\s*([a-zA-Z0-9_$]+)\.source\s*===\s*([a-zA-Z0-9_$]+)\.contentWindow\s*&&\s*)` +
 			`\(\s*([a-zA-Z0-9_$]+)\s*=\s*([a-zA-Z0-9_$]+)\(\s*([a-zA-Z0-9_$]+)\s*\)\s*\)\s*&&\s*([a-zA-Z0-9_$]+)\.origin\s*===\s*([a-zA-Z0-9_$]+)` +
-			`(\s*&&\s*([a-zA-Z0-9_$]+)\.data\?\.type\s*===\s*"add-artifact-comment"))`,
+			`(\s*&&\s*([a-zA-Z0-9_$]+)\.data\?\.type\s*===\s*"add-artifact-comment")|` +
+			`(([a-zA-Z0-9_$]+)\?\.contentWindow\s*!=\s*null\s*&&\s*([a-zA-Z0-9_$]+)\.source\s*===\s*([a-zA-Z0-9_$]+)\.contentWindow\s*\)\s*\{\s*(?:var|let|const)\s+([a-zA-Z0-9_$]+)\s*=\s*[a-zA-Z0-9_$]+\(\s*([a-zA-Z0-9_$]+)\s*\)\s*;\s*if\s*\(\s*)` +
+			`([a-zA-Z0-9_$]+\s*&&\s*([a-zA-Z0-9_$]+)\.origin\s*===\s*[a-zA-Z0-9_$]+)` +
+			`(\s*\)\s*\{(?:[\s\S]{0,120}?"add-artifact-comment"|\s*(?:var|let|const)\s+[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\.data\s*\)\s*;\s*if\s*\(\s*[a-zA-Z0-9_$]+\s*\)\s*\{[\s\S]{0,200}?\.kind\s*!==\s*"add")))`,
 	)
 	// sidecarIframeSandboxRe finds where the sidecar panel creates or configures its iframe
 	// before it is appended to the DOM. Groups 1-3: <=2.36 inline createElement; groups 4-6: 2.38+ R2c helper.
@@ -218,7 +222,9 @@ var (
 	// reactCreateRootBridgeRe exposes the host ReactDOM.createRoot on window.__agyCreateRoot for runtime UI mounts.
 	reactCreateRootBridgeRe = regexp.MustCompile(`(\(0,\s*([a-zA-Z0-9_$]+)\.createRoot\))(\()`)
 	// reactRuntimeBridgeRe exposes the host React instance on window.__agyReact at root render.
-	reactRuntimeBridgeRe = regexp.MustCompile(`("render"\);\s*\(\([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\)=>\{[a-zA-Z0-9_$]+\.render\()([a-zA-Z0-9_$]+)(\.createElement\()`)
+	// Groups 1-3: 2.38-2.39 ("render");((z=k)=>{p.render(F.createElement(...))});
+	// Groups 4-6: 2.40+ a=(C=k)=>{q.render(F.createElement(Provider,{value:g},F.createElement(App,{...A,featureManagerV2:C,...})))};L4("render");
+	reactRuntimeBridgeRe = regexp.MustCompile(`(?:("render"\);\s*\(\([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\)=>\{[a-zA-Z0-9_$]+\.render\()([a-zA-Z0-9_$]+)(\.createElement\()|([a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\)=>\{[a-zA-Z0-9_$]+\.render\()([a-zA-Z0-9_$]+)(\.createElement\([a-zA-Z0-9_$]+\.Provider,\{value:[a-zA-Z0-9_$]+\},[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{\.\.\.[a-zA-Z0-9_$]+,featureManagerV2:))`)
 	// sidebarItemsBridgeRe hooks the flat sidebar/home conversation list builder so powertools can customize per-project visible counts.
 	sidebarItemsBridgeRe   = regexp.MustCompile(`(function\s+([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\)\{)(var\s+\{groups:[a-zA-Z0-9_$]+,groupBy:[a-zA-Z0-9_$]+,[^{}]{0,450}?onlyShowFirstFewConvos:)`)
 	sidecarModalEndpointRe = regexp.MustCompile(
@@ -231,7 +237,7 @@ var (
 		`(browserAuxPane:\s*\{\s*feature:\s*!1\s*,\s*apply(?:First|All):\s*\[\s*\{\s*runtimeGating:\s*\{\s*host:\s*\[[^\]]+\])` +
 			`\s*,\s*userCohort:\s*\[\s*"google"\s*\]` +
 			`(\s*\}\s*,\s*feature:\s*)[a-zA-Z0-9_$]+` +
-			`(\s*\}[\s\S]{1,900}?\}\s*,\s*remoteConversationBrowserPane:\s*\{\s*feature:\s*!1\s*,\s*applyAll:\s*\[\s*\{\s*runtimeGating:\s*\{[^}]+\}\s*,\s*feature:\s*([a-zA-Z0-9_$]+))`,
+			`(\s*\}[\s\S]{1,1000}?[\s\S]{0,1000}?\}\s*,\s*remoteConversationBrowserPane:\s*\{\s*feature:\s*!1\s*,\s*applyAll:\s*\[\s*\{\s*runtimeGating:\s*\{[^}]+\}\s*,\s*feature:\s*([a-zA-Z0-9_$]+))`,
 	)
 	loopbackPreviewFetchFallbackRe = regexp.MustCompile(
 		`(,\s*fetchSandboxPort:\s*\(\s*\.\.\.([a-zA-Z0-9_$]+)\s*\)\s*=>\s*([a-zA-Z0-9_$]+)\(\s*async\s+([a-zA-Z0-9_$]+)\s*=>\s*)` +
@@ -264,14 +270,19 @@ var (
 			`(\s*\)\s*\)\s*\))`,
 	)
 
-	// sidePanelBodyRe finds where the side panel renders its active tab, or an
-	// empty pane when it has none.
+	// sidePanelBodyRe finds where the side panel renders its active tab(s), or an
+	// empty pane when it has none. Groups 1-9: <=2.38 single active tab;
+	// groups 10-18: 2.39+ multi-tab retained map (Ya.map(bb=>...)).
 	sidePanelBodyRe = regexp.MustCompile(
-		`("data-side-panel-body"\s*:\s*!0\s*\}\s*,\s*)([a-zA-Z0-9_$]+)\s*\?\s*` +
+		`(?:("data-side-panel-body"\s*:\s*!0\s*\}\s*,\s*)([a-zA-Z0-9_$]+)\s*\?\s*` +
 			`(([a-zA-Z0-9_$]+)\.createElement\(\s*"div"\s*,\s*\{\s*className\s*:\s*"h-full w-full"\s*\}\s*,\s*` +
 			`[a-zA-Z0-9_$]+\.createElement\(\s*[a-zA-Z0-9_$]+\s*,\s*\{\s*key\s*:\s*[a-zA-Z0-9_$]+\.id\s*,\s*(?:treeId|panelScope)\s*:\s*([a-zA-Z0-9_$]+)\s*,\s*` +
 			`tabId\s*:\s*[a-zA-Z0-9_$]+\.id\s*,\s*tab\s*:\s*[a-zA-Z0-9_$]+\s*\}\s*\)\s*\))\s*:\s*` +
-			`([a-zA-Z0-9_$]+\.createElement\(\s*([a-zA-Z0-9_$]+)\s*,\s*\{\s*(treeId|panelScope)\s*:\s*[a-zA-Z0-9_$]+\s*,\s*isPaneOpen\s*:\s*([a-zA-Z0-9_$]+)\s*\}\s*\))`,
+			`([a-zA-Z0-9_$]+\.createElement\(\s*([a-zA-Z0-9_$]+)\s*,\s*\{\s*(treeId|panelScope)\s*:\s*[a-zA-Z0-9_$]+\s*,\s*isPaneOpen\s*:\s*([a-zA-Z0-9_$]+)\s*\}\s*\))` +
+			`|("data-side-panel-body"\s*:\s*!0\s*\}\s*,\s*[a-zA-Z0-9_$]+\.map\(\s*([a-zA-Z0-9_$]+)\s*=>\s*)` +
+			`(([a-zA-Z0-9_$]+)\.createElement\(\s*"div"\s*,\s*\{\s*key\s*:\s*[a-zA-Z0-9_$]+\.mountKey\s*,\s*hidden\s*:\s*![a-zA-Z0-9_$]+\.isSelected\s*,\s*className\s*:\s*[a-zA-Z0-9_$]+\.isSelected\s*\?\s*"h-full w-full"\s*:\s*"hidden h-full w-full"\s*\}\s*,\s*` +
+			`[a-zA-Z0-9_$]+\.createElement\(\s*[a-zA-Z0-9_$]+\s*,\s*\{\s*(treeId|panelScope)\s*:\s*([a-zA-Z0-9_$]+)\s*,\s*tabId\s*:\s*[a-zA-Z0-9_$]+\.id\s*,\s*tab\s*:\s*[a-zA-Z0-9_$]+\.tab\s*,\s*isActive\s*:\s*[a-zA-Z0-9_$]+\.isSelected\s*\}\s*\)\s*\))` +
+			`(\s*\)\s*,\s*![a-zA-Z0-9_$]+\s*&&\s*[a-zA-Z0-9_$]+\.length\s*===\s*0\s*&&\s*[a-zA-Z0-9_$]+\.createElement\(\s*([a-zA-Z0-9_$]+)\s*,\s*\{\s*(?:treeId|panelScope)\s*:\s*[a-zA-Z0-9_$]+\s*,\s*isPaneOpen\s*:\s*([a-zA-Z0-9_$]+)\s*\}\s*\)))`,
 	)
 	// sidePanelBodyLegacyRe is the same place in the side panel used when
 	// auxPaneComponent.redesignEnabled is off. The terminal hint before it
@@ -290,9 +301,9 @@ var (
 	// asks whether that panel is open.
 	conversationNavTabRe = regexp.MustCompile(
 		`([a-zA-Z0-9_$]+\s*=\s*)![a-zA-Z0-9_$]+\s*\|\|\s*` +
-			`([a-zA-Z0-9_$]+\.sidePanel\s*&&\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*\)\s*\?\s*[a-zA-Z0-9_$]+\s*\?\s*` +
-			`[a-zA-Z0-9_$]+\.sidePanelV2\.conversationPanes\[\s*[a-zA-Z0-9_$]+\s*\]\?\.activeTabId\s*:\s*` +
-			`[a-zA-Z0-9_$]+\.sidePanel\.conversationPanes\[\s*[a-zA-Z0-9_$]+\s*\]\?\.activeTabId\s*:\s*void 0)`,
+			`([a-zA-Z0-9_$]+\.sidePanel\s*&&\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*\)\s*\?\s*(?:[a-zA-Z0-9_$]+\s*\?\s*)?` +
+			`[a-zA-Z0-9_$]+\.sidePanelV2\.conversationPanes\[\s*[a-zA-Z0-9_$]+\s*\]\?\.activeTabId` +
+			`(?:\s*:\s*[a-zA-Z0-9_$]+\.sidePanel\.conversationPanes\[\s*[a-zA-Z0-9_$]+\s*\]\?\.activeTabId)?\s*:\s*void 0)`,
 	)
 	// conversationNavOpenCheckSkippedRe finds the open check that the desktop
 	// layout skips. Bundles before it, such as 2.29, never check the panel,
@@ -795,11 +806,18 @@ func All() []Patch {
 			Accept:  mobileHomeRowsReadTheirName,
 			Replace: `${1}var _agyHome=${2}==="mobile-home-concierge";_agyHome&&(window.__agyNewRowOnTop=!0);${3}=a||_agyHome||${4}(a||_agyHome)&&${10}variant:_agyHome?"ghost":(${11}),${12}href:_agyHome?void 0:${13},onClick:_agyHome?()=>{window.__agyStartNewConversation?window.__agyStartNewConversation():window.location.assign("/?project=outside-of-project")}:void 0,${14}selected:!_agyHome&&(${15}),`,
 			ReplaceMatch: func(g [][]byte, _ Options) string {
+				g1 := string(g[1])
 				head := "return "
 				if g[3] != nil {
-					head = string(g[3]) + "="
+					trimmed := strings.TrimSpace(g1)
+					if strings.HasSuffix(trimmed, ",") {
+						g1 = strings.TrimSuffix(trimmed, ",") + ";"
+						head = "var " + string(g[3]) + "="
+					} else {
+						head = string(g[3]) + "="
+					}
 				}
-				start := string(g[1]) + `var _agyHome=` + string(g[2]) + `==="mobile-home-concierge";_agyHome&&(window.__agyNewRowOnTop=!0);` + head + `a||_agyHome||` + string(g[4]) + `(a||_agyHome)&&`
+				start := g1 + `var _agyHome=` + string(g[2]) + `==="mobile-home-concierge";_agyHome&&(window.__agyNewRowOnTop=!0);` + head + `a||_agyHome||` + string(g[4]) + `(a||_agyHome)&&`
 				onClick := `onClick:_agyHome?()=>{window.__agyStartNewConversation?window.__agyStartNewConversation():window.location.assign("/?project=outside-of-project")}:void 0,`
 				if g[5] != nil {
 					return start + string(g[5]) + `variant:_agyHome?"ghost":"secondary",` + string(g[6]) + `href:_agyHome?void 0:` + string(g[7]) + `,` + onClick + string(g[8]) + `selected:!_agyHome&&` + string(g[9]) + `,`
@@ -1706,6 +1724,12 @@ func All() []Patch {
 				if g[1] != nil {
 					return true
 				}
+				if g[19] != nil {
+					return g[20] != nil &&
+						bytes.Equal(g[20], g[22]) &&
+						bytes.Equal(g[20], g[24]) &&
+						bytes.Equal(g[21], g[26])
+				}
 				return g[9] != nil &&
 					bytes.Equal(g[9], g[11]) &&
 					bytes.Equal(g[9], g[12]) &&
@@ -1718,6 +1742,11 @@ func All() []Patch {
 			ReplaceMatch: func(g [][]byte, _ Options) string {
 				if g[1] != nil {
 					return string(g[1]) + string(g[3]) + `=` + string(g[4]) + `===` + string(g[5]) + `||` + string(g[4]) + `==="null"&&!!window.__agySidecarMessageOK&&window.__agySidecarMessageOK(` + string(g[2]) + `.src,` + string(g[7]) + `.data)` + string(g[6])
+				}
+				if g[19] != nil {
+					iframeVar := string(g[20])
+					evVar := string(g[21])
+					return string(g[19]) + string(g[25]) + `||` + evVar + `.origin==="null"&&!!window.__agySidecarMessageOK&&window.__agySidecarMessageOK(` + iframeVar + `.src,` + evVar + `.data)` + string(g[27])
 				}
 				iframeVar := string(g[9])
 				evVar := string(g[10])
@@ -1742,6 +1771,12 @@ func All() []Patch {
 			Optional: true,
 			FindRe:   reactRuntimeBridgeRe,
 			Replace:  `${1}(window.__agyReact=${2})${3}`,
+			ReplaceMatch: func(g [][]byte, _ Options) string {
+				if g[1] != nil {
+					return string(g[1]) + `(window.__agyReact=` + string(g[2]) + `)` + string(g[3])
+				}
+				return string(g[4]) + `(window.__agyReact=` + string(g[5]) + `)` + string(g[6])
+			},
 		},
 		{
 			ID:       "sidebar-items-bridge",
@@ -1851,6 +1886,19 @@ func All() []Patch {
 			Precondition: func(b []byte) bool { return bytes.Contains(b, []byte(`"data-side-panel-body"`)) },
 			FindRe:       sidePanelBodyRe,
 			Replace:      `${1}${2}?(window.__agyPaneTab?${4}.createElement(window.__agyPaneTab,{key:${2}.id,R:${4},treeId:${5},tab:${2},open:${9},idle:${4}.createElement(${7},{${8}:${5},isPaneOpen:!1})},${3}):${3}):${6}`,
+			ReplaceMatch: func(g [][]byte, _ Options) string {
+				if g[1] != nil {
+					return string(g[1]) + string(g[2]) + `?(window.__agyPaneTab?` + string(g[4]) + `.createElement(window.__agyPaneTab,{key:` + string(g[2]) + `.id,R:` + string(g[4]) + `,treeId:` + string(g[5]) + `,tab:` + string(g[2]) + `,open:` + string(g[9]) + `,idle:` + string(g[4]) + `.createElement(` + string(g[7]) + `,{` + string(g[8]) + `:` + string(g[5]) + `,isPaneOpen:!1})},` + string(g[3]) + `):` + string(g[3]) + `):` + string(g[6])
+				}
+				item := string(g[11])
+				itemEl := string(g[12])
+				react := string(g[13])
+				scopeKey := string(g[14])
+				scopeVar := string(g[15])
+				emptyComp := string(g[17])
+				openVar := string(g[18])
+				return string(g[10]) + `(window.__agyPaneTab?` + react + `.createElement(window.__agyPaneTab,{key:` + item + `.mountKey,R:` + react + `,treeId:` + scopeVar + `,tab:` + item + `.tab,open:` + openVar + `&&` + item + `.isSelected,idle:` + item + `.isSelected?` + react + `.createElement(` + emptyComp + `,{` + scopeKey + `:` + scopeVar + `,isPaneOpen:!1}):null},` + itemEl + `):` + itemEl + `)` + string(g[16])
+			},
 		},
 		{
 			ID:       "side-panel-closed-file-viewer-legacy",
@@ -2061,14 +2109,80 @@ div.user-input-buttons-container > * {
   }
 }
 
-/* Always reveal project header actions and conversation row actions on touch screens and narrow mobile viewports */
-@media (max-width: 768px), (pointer: coarse) {
-  [data-testid="project-header-actions"] {
+/* Always reveal project header actions, plugin row actions, and conversation row "..." kebab on touch screens and narrow mobile viewports.
+   Works even when upstream applies Tailwind .hidden on touch devices (Antigravity 2.39+), without relying on fragile JS bundle regexes. */
+@media (max-width: 768px), (pointer: coarse), (hover: none) {
+  [data-testid="project-header-actions"],
+  [data-testid="plugin-sidebar-more-button"] {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  /* Keep timestamp / running status visible first, then place row actions in-flow to the right (never overlapping status or title). */
+  [data-testid^="conversation-row-"]:not(:has([aria-disabled="true"])) .agy-row-status {
+    order: 1 !important;
     opacity: 1 !important;
   }
-  .agy-row-actions:not(.hidden) {
+  [data-testid^="conversation-row-"]:not(:has([aria-disabled="true"])) .agy-row-actions,
+  [data-agy-row-actions="1"] {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    position: relative !important;
+    top: auto !important;
+    right: auto !important;
+    bottom: auto !important;
+    left: auto !important;
+    order: 2 !important;
     opacity: 1 !important;
+    visibility: visible !important;
+    padding-left: 0 !important;
+    margin-left: 0.125rem !important;
+    margin-right: -0.25rem !important;
+    background: none !important;
+    pointer-events: auto !important;
+    flex-shrink: 0 !important;
+    z-index: 10 !important;
   }
+  [data-agy-row-reveal="1"] {
+    display: flex !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+  [data-testid^="conversation-row-"]:not(:has([aria-disabled="true"])) .agy-row-actions > *,
+  [data-agy-row-actions="1"] > * {
+    pointer-events: auto !important;
+  }
+  /* On touch/narrow rows that already have the unified "..." menu (Rename, Pin, Archive, Delete, Share, etc.),
+     hide redundant inline hover buttons so only "..." sits cleanly beside the status/timestamp. */
+  [data-testid^="conversation-row-"]:not(:has([aria-disabled="true"])) .agy-row-actions:has([data-testid="conversation-kebab"]) > :not([data-testid="conversation-kebab"]),
+  [data-agy-row-actions="1"][data-agy-kebab-only="1"] > :not([data-testid="conversation-kebab"]):not([data-agy-runtime-kebab="1"]) {
+    display: none !important;
+  }
+  [data-testid="conversation-kebab"],
+  [data-agy-runtime-kebab="1"] {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    flex-shrink: 0 !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
+    position: relative !important;
+    z-index: 10 !important;
+  }
+}
+
+/* Prevent iOS/mobile browser bounce or scroll from hijacking pinch-to-zoom and drag-to-pan in image previews */
+[data-testid="media-modal-stage"],
+[data-testid="media-modal-image"],
+[data-testid="media-viewport-stage"] {
+  touch-action: none !important;
+  overscroll-behavior: contain !important;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Tablet (iPad) and desktop (screens > 768px): Ensure sidebar padding to prevent truncation */
@@ -2149,15 +2263,18 @@ div.user-input-buttons-container > * {
      and the live bundle test says when none is there. */
   /* Smooth padding-bottom transition to prevent 34px snap/jerk when keyboard dismisses */
   div.relative.w-full.px-4.flex-shrink-0:is(.pb-1, .pb-2, .pb-4),
-  div.shrink-0.p-2 {
+  div.shrink-0.p-2,
+  div.shrink-0.px-2.py-1:has([data-testid="agent-input-box"]) {
     transition: padding-bottom 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   /* Collapse composer wrapper padding when keyboard is open */
   body.agy-kb-open div.relative.w-full.px-4.flex-shrink-0:is(.pb-1, .pb-2, .pb-4),
   body.agy-kb-open div.shrink-0.p-2,
+  body.agy-kb-open div.shrink-0.px-2.py-1:has([data-testid="agent-input-box"]),
   html[style*="--agy-bottom"] div.relative.w-full.px-4.flex-shrink-0:is(.pb-1, .pb-2, .pb-4),
-  html[style*="--agy-bottom"] div.shrink-0.p-2 {
+  html[style*="--agy-bottom"] div.shrink-0.p-2,
+  html[style*="--agy-bottom"] div.shrink-0.px-2.py-1:has([data-testid="agent-input-box"]) {
     padding-bottom: 0px !important;
   }
 
@@ -2353,7 +2470,8 @@ div.user-input-buttons-container > * {
 /* Tablet (iPad) touch devices (> 768px): Ensure composer wrappers have proper safe-area padding above home indicator */
 @media (pointer: coarse) and (min-width: 769px) {
   div.relative.w-full.px-4.flex-shrink-0:is(.pb-1, .pb-2, .pb-4),
-  div.shrink-0.p-2 {
+  div.shrink-0.p-2,
+  div.shrink-0.px-2.py-1:has([data-testid="agent-input-box"]) {
     padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 16px)) !important;
   }
 }
@@ -2363,7 +2481,8 @@ div.user-input-buttons-container > * {
 @media (pointer: coarse) and (max-width: 768px) {
   /* Compact padding for mobile composer wrapper (prevents floating gap on mobile phones) */
   div.relative.w-full.px-4.flex-shrink-0:is(.pb-1, .pb-2, .pb-4),
-  div.shrink-0.p-2 {
+  div.shrink-0.p-2,
+  div.shrink-0.px-2.py-1:has([data-testid="agent-input-box"]) {
     padding: 0.25rem 0.5rem 0 0.5rem !important;
     padding-bottom: max(0.25rem, env(safe-area-inset-bottom, 6px)) !important;
   }

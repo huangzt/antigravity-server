@@ -196,6 +196,7 @@ func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
 		"agy-pt-lang-select",
 		"agy-pt-quota-trigger",
 		"agy-dual-quota-ring",
+		"agy-pt-plan-mini",
 		"agy-pt-sidebar-limit-select",
 		"__agySidebarItemsWrap",
 		"context-usage-indicator",
@@ -421,5 +422,161 @@ func TestNetworkPingAndSingleUseHandoff(t *testing.T) {
 	mux.ServeHTTP(recRedeem2, httptest.NewRequest(http.MethodGet, HandoffRedeemPath+"?t="+created.Token+"&next=/c/abc-123", nil))
 	if sessionsIssued != 1 {
 		t.Fatalf("expected single-use handoff token to block replay, sessions=%d", sessionsIssued)
+	}
+}
+
+func TestResolveSubscriptionIdentityAndOverviewTierMultiplier(t *testing.T) {
+	cases := []struct {
+		name           string
+		tier           tierInfo
+		wantShort      string
+		wantLabel      string
+		wantStyle      string
+		wantMultiplier int
+	}{
+		{
+			name: "ultra 20x from upgradeSubscriptionText",
+			tier: tierInfo{
+				ID:                      "g1-ultra-tier",
+				Name:                    "Google AI Ultra",
+				Description:             "Google AI Ultra",
+				UpgradeSubscriptionText: "You are subscribed to the best Google AI plan.",
+			},
+			wantShort:      "Ultra 20x",
+			wantLabel:      "Google AI Ultra 20x",
+			wantStyle:      "ultra20",
+			wantMultiplier: 20,
+		},
+		{
+			name: "ultra 5x from upgradeSubscriptionUri",
+			tier: tierInfo{
+				ID:                     "g1-ultra-tier",
+				Name:                   "Google AI Ultra",
+				UpgradeSubscriptionURI: "https://one.google.com/ai-ultra",
+			},
+			wantShort:      "Ultra 5x",
+			wantLabel:      "Google AI Ultra 5x",
+			wantStyle:      "ultra5",
+			wantMultiplier: 5,
+		},
+		{
+			name: "ultra 5x from explicit multiplier",
+			tier: tierInfo{
+				ID:         "g1-ultra-tier",
+				Name:       "Google AI Ultra",
+				Multiplier: 5,
+			},
+			wantShort:      "Ultra 5x",
+			wantLabel:      "Google AI Ultra 5x",
+			wantStyle:      "ultra5",
+			wantMultiplier: 5,
+		},
+		{
+			name: "ultra unknown multiplier",
+			tier: tierInfo{
+				ID:   "g1-ultra-tier",
+				Name: "Google AI Ultra",
+			},
+			wantShort:      "Ultra",
+			wantLabel:      "Google AI Ultra",
+			wantStyle:      "ultra",
+			wantMultiplier: 0,
+		},
+		{
+			name: "pro plan",
+			tier: tierInfo{
+				ID:   "g1-pro-tier",
+				Name: "Google AI Pro",
+			},
+			wantShort:      "Pro",
+			wantLabel:      "Google AI Pro",
+			wantStyle:      "pro",
+			wantMultiplier: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolveSubscriptionIdentity(tc.tier)
+			if got.ShortLabel != tc.wantShort || got.Label != tc.wantLabel || got.Style != tc.wantStyle || got.Multiplier != tc.wantMultiplier {
+				t.Fatalf("resolveSubscriptionIdentity(%+v) = %+v, want short=%q label=%q style=%q mult=%d",
+					tc.tier, got, tc.wantShort, tc.wantLabel, tc.wantStyle, tc.wantMultiplier)
+			}
+		})
+	}
+
+	// Verify buildOverview preserves stored enrichment when live GetUserStatus omits upgradeSubscriptionText.
+	lsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary"):
+			_, _ = w.Write([]byte(`{"response":{"groups":[{"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-5h","window":"5h","remainingFraction":0.88}]}]}}`))
+		case strings.HasSuffix(r.URL.Path, "/GetUserStatus"):
+			_, _ = w.Write([]byte(`{"userStatus":{"email":"u20@example.com","name":"Ultra User","userTier":{"id":"g1-ultra-tier","name":"Google AI Ultra"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(lsSrv.Close)
+
+	dataDir := t.TempDir()
+	accountsJSON := `{
+		"activeId": "acct-u20",
+		"accounts": [
+			{
+				"id": "acct-u20",
+				"email": "u20@example.com",
+				"hasCredential": true,
+				"tier": {
+					"id": "g1-ultra-tier",
+					"name": "Google AI Ultra",
+					"upgradeSubscriptionText": "You are subscribed to the best Google AI plan."
+				},
+				"groups": []
+			},
+			{
+				"id": "acct-u5",
+				"email": "u5@example.com",
+				"hasCredential": true,
+				"tier": {
+					"id": "g1-ultra-tier",
+					"name": "Google AI Ultra",
+					"upgradeSubscriptionUri": "https://one.google.com/upgrade"
+				},
+				"groups": []
+			}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(dataDir, "accounts.json"), []byte(accountsJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	port := lsSrv.Listener.Addr().(*net.TCPAddr).Port
+	h := &Handler{
+		instance: &lsproc.Instance{Port: port, CSRFToken: "tok"},
+		dataDir:  dataDir,
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, OverviewAPIPath, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("overview status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ov OverviewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
+		t.Fatal(err)
+	}
+	if ov.CurrentPlan != "Google AI Ultra 20x" || ov.CurrentPlanShort != "Ultra 20x" || ov.CurrentPlanStyle != "ultra20" || ov.CurrentPlanMultiplier != 20 {
+		t.Fatalf("unexpected current plan fields: %+v", ov)
+	}
+	if len(ov.Accounts) != 2 {
+		t.Fatalf("expected 2 accounts, got %d", len(ov.Accounts))
+	}
+	if ov.Accounts[0].TierShort != "Ultra 20x" || ov.Accounts[0].TierStyle != "ultra20" || ov.Accounts[0].TierMultiplier != 20 {
+		t.Fatalf("unexpected active account tier: %+v", ov.Accounts[0])
+	}
+	if ov.Accounts[1].TierShort != "Ultra 5x" || ov.Accounts[1].TierStyle != "ultra5" || ov.Accounts[1].TierMultiplier != 5 {
+		t.Fatalf("unexpected backup account tier: %+v", ov.Accounts[1])
 	}
 }
