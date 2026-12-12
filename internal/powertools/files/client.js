@@ -2885,7 +2885,31 @@
                   if (s.cacheHitPercent != null) metaParts.push(t("statsSubCacheShort") + " " + s.cacheHitPercent + "%");
                   if (s.tps != null && s.tps > 0) metaParts.push(fmtSpeedVal(s.tps) + " tok/s");
                   if (s.costUsd != null) metaParts.push(fmtMoney(s.costUsd));
-                  return h("div", { key: s.id || ("sub-" + si), style: { display: "flex", flexDirection: "column", gap: "3px" } },
+                  return h("div", {
+                    key: s.id || ("sub-" + si),
+                    role: s.id ? "button" : undefined,
+                    tabIndex: s.id ? 0 : undefined,
+                    onClick: s.id ? function (ev) {
+                      ev.stopPropagation();
+                      setPopover(null);
+                      try {
+                        var nodes = document.querySelectorAll('[data-testid="subagent-node"][data-cascade-id]');
+                        for (var ni = 0; ni < nodes.length; ni++) {
+                          if (nodes[ni].getAttribute("data-cascade-id") === s.id) {
+                            nodes[ni].click();
+                            return;
+                          }
+                        }
+                        var rtr = window.__agyFiber && typeof window.__agyFiber.router === "function" ? window.__agyFiber.router() : window.__agyRouter;
+                        if (rtr && typeof rtr.navigate === "function") {
+                          rtr.navigate({ to: "/c/" + s.id });
+                          return;
+                        }
+                      } catch (_) {}
+                      window.location.href = "/c/" + encodeURIComponent(s.id);
+                    } : undefined,
+                    style: { display: "flex", flexDirection: "column", gap: "3px", cursor: s.id ? "pointer" : "default", padding: "3px 4px", margin: "0 -4px", borderRadius: "6px" }
+                  },
                     h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } },
                       h("span", { style: { display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0 } },
                         h("span", { style: { width: "6px", height: "6px", borderRadius: "50%", background: s.status === "running" ? "#3b82f6" : "#22c55e", flexShrink: 0 } }),

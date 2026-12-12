@@ -356,7 +356,7 @@
       paletteRules,
       quotaRules,
       '@keyframes agy-sb-sweep{0%{transform:translate3d(-56%,0,0);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translate3d(104%,0,0);opacity:0}}',
-      '[data-agy-sb-running="true"]{position:relative;isolation:isolate;border-radius:8px}',
+      '[data-agy-sb-running="true"]:not(a.absolute){position:relative;isolation:isolate;border-radius:8px}',
       '[data-agy-sb-state="waiting"]{--agy-stop-0:#D97706;--agy-stop-1:#F59E0B;--agy-stop-2:#FCD34D;--agy-stop-3:#FCD34D;--agy-stop-4:#F59E0B;--agy-stop-5:#D97706}',
       '.agy-sb-beam-layer{position:absolute;inset:0;border-radius:inherit;pointer-events:none;overflow:hidden;z-index:20}',
       '.agy-sb-beam-glow{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}',
@@ -1024,13 +1024,33 @@
   function findSidebarRows() {
     var seen = new Set();
     var out = [];
-    var selectors = ['.agy-sidebar-row', 'nav a[href^="/c/"]', 'aside a[href^="/c/"]', '[data-testid*="conversation-list"] a[href^="/c/"]'];
-    for (var s = 0; s < selectors.length; s++) {
-      var nodes = document.querySelectorAll(selectors[s]);
+    var rowSelectors = ['.agy-sidebar-row', '[data-testid^="conversation-row-"]'];
+    for (var s = 0; s < rowSelectors.length; s++) {
+      var nodes = document.querySelectorAll(rowSelectors[s]);
       for (var i = 0; i < nodes.length; i++) {
         var el = nodes[i];
-        if (el.closest("#agy-pt-backdrop")) continue;
+        if (el.closest && el.closest("#agy-pt-backdrop")) continue;
         if (!seen.has(el)) { seen.add(el); out.push(el); }
+      }
+    }
+    // Fallback for older/alternate DOMs where the row itself is an <a href="/c/..."> (not an absolute overlay inside a row)
+    var linkSelectors = ['nav a[href^="/c/"]', 'aside a[href^="/c/"]', '[data-testid*="conversation-list"] a[href^="/c/"]'];
+    for (var ls = 0; ls < linkSelectors.length; ls++) {
+      var links = document.querySelectorAll(linkSelectors[ls]);
+      for (var li = 0; li < links.length; li++) {
+        var a = links[li];
+        if (a.closest && a.closest("#agy-pt-backdrop")) continue;
+        var hostRow = a.closest && a.closest('.agy-sidebar-row, [data-testid^="conversation-row-"]');
+        if (hostRow) {
+          // Never apply sidebar beam to the inner overlay <a class="absolute inset-0"> — clean it if stale.
+          if (a.getAttribute && a.getAttribute("data-agy-sb-running")) clearSidebarRow(a);
+          if (!seen.has(hostRow)) { seen.add(hostRow); out.push(hostRow); }
+          continue;
+        }
+        try {
+          if (getComputedStyle(a).position === "absolute") continue;
+        } catch (e) {}
+        if (!seen.has(a)) { seen.add(a); out.push(a); }
       }
     }
     return out;
@@ -1038,6 +1058,8 @@
 
   function extractSidebarRowConvId(row) {
     if (!row) return "";
+    var cid = (row.getAttribute && row.getAttribute("data-cascade-id")) || "";
+    if (cid) return String(cid).trim();
     var href = (row.getAttribute && row.getAttribute("href")) || "";
     if (!href && row.querySelector) {
       var a = row.querySelector('a[href^="/c/"]');

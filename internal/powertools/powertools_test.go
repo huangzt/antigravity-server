@@ -712,6 +712,56 @@ summaries = {
 liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 4 } };
 assert.strictEqual(api.evalComposerRunning("main-1"), false, "finished subagent must turn beam off");
 
+// 9. Sidebar beam must ONLY apply to outer .agy-sidebar-row, NEVER to inner overlay <a href="/c/...">
+summaries = {
+  "main-1": { status: 1, terminationReason: 4 },
+  "sub-1": { parentConversationId: "main-1", nestingDepth: 1, status: 2 }
+};
+const innerAnchor = {
+  tagName: "A",
+  attrs: { href: "/c/main-1", class: "absolute inset-0" },
+  children: [],
+  getAttribute(k) { return this.attrs[k] ?? null; },
+  setAttribute(k, v) { this.attrs[k] = String(v); },
+  removeAttribute(k) { delete this.attrs[k]; },
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  closest(sel) {
+    if (sel.includes(".agy-sidebar-row")) return outerRow;
+    return null;
+  }
+};
+const outerRow = {
+  tagName: "DIV",
+  attrs: { "data-testid": "conversation-row-sidebar", "data-cascade-id": "main-1", class: "relative agy-sidebar-row" },
+  children: [innerAnchor],
+  firstChild: innerAnchor,
+  getAttribute(k) { return this.attrs[k] ?? null; },
+  setAttribute(k, v) { this.attrs[k] = String(v); },
+  removeAttribute(k) { delete this.attrs[k]; },
+  querySelector(sel) {
+    if (sel === 'a[href^="/c/"]') return innerAnchor;
+    if (sel === '[data-agy-powertools-root="sidebar-beam"]') return this.children.find(c => c._beam) || null;
+    return null;
+  },
+  querySelectorAll: () => [],
+  insertBefore(el) { el._beam = true; this.children.unshift(el); this.firstChild = el; },
+  closest: () => null
+};
+ctx.document.querySelectorAll = (sel) => {
+  if (sel === ".agy-sidebar-row" || sel === '[data-testid^="conversation-row-"]') return [outerRow];
+  if (sel.includes('a[href^="/c/"]')) return [innerAnchor];
+  return [];
+};
+ctx.document.createElement = () => {
+  const el = { style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, appendChild() {}, getContext: () => null };
+  Object.defineProperty(el, "innerHTML", { set() { this.firstChild = { _beam: true, remove() {} }; } });
+  return el;
+};
+ctx.__agyPowertoolsEffects.sync();
+assert.strictEqual(outerRow.getAttribute("data-agy-sb-running"), "true", "outer .agy-sidebar-row must receive sidebar beam");
+assert.strictEqual(innerAnchor.getAttribute("data-agy-sb-running"), null, "inner absolute <a href='/c/...'> overlay MUST NOT receive data-agy-sb-running");
+
 console.log("OK");
 `
 	cmd := exec.Command("node", "-e", script)
