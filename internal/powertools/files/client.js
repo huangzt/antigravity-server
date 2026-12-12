@@ -103,15 +103,45 @@
       bannerSwitchWaiting: "正在等待电脑端恢复，请稍后刷新页面。",
       bannerSwitchFailed: "切换账号失败，请稍后重试",
       ctxTitle: "上下文窗口",
-      ctxTip: "上下文窗口（点击查看详情）",
+      ctxTip: "上下文与会话统计（点击查看详情）",
+      ctxTabContext: "上下文",
+      ctxTabStats: "会话统计",
       ctxUsed: "已使用 {p}%",
       ctxUsedEst: "约已使用 {p}%",
       ctxCompactedEst: "刚完成压缩（估）",
       ctxCompactedCount: "已压缩 {n} 次",
       ctxCacheLine: "最近请求缓存命中 {p}%（缓存 {c} · 新输入 {i}）",
+      ctxCacheReuse: "缓存复用上下文",
+      ctxStepNewInput: "本步新增输入",
+      ctxSubagentsTitle: "子智能体上下文",
       ctxNoteCompacted: "刚完成上下文压缩{delta}，下次发消息后将自动更新为精确值。",
       ctxNoteExact: "总用量来自最近一次模型真实请求，各分类占比按估算折算。",
       ctxNoteEstimate: "当前为客户端估算值，对话生成后将自动同步精确值。",
+      statsTurnsSteps: "轮次 / 步数",
+      statsActualModel: "实际模型",
+      statsTotalTokens: "累计 Token",
+      statsApiCost: "API 参考费用",
+      statsSpeedTriple: "速度 (均/峰/近)",
+      statsCacheHit: "缓存命中",
+      statsModelToolTime: "模型 / 工具用时",
+      statsTtft: "首 Token 延迟",
+      statsSubSummary: "子智能体汇总",
+      statsSubTokens: "子智能体 / 含子总计",
+      statsSubReqTools: "请求 / 工具调用",
+      statsSubCacheHit: "子智能体缓存命中",
+      statsSubCost: "子智能体 / 总费用",
+      statsEmpty: "暂无当前会话统计数据",
+      statsSubTotalShort: "总",
+      statsSubCacheShort: "缓存",
+      paceDayOf: "第 {d} / {t} 天",
+      paceStarted: "周期刚开始",
+      paceSurplus: "结余 +{p}%",
+      paceAhead: "超前 {p}%",
+      paceSteady: "节奏平稳",
+      paceFinalDay: "最后一天剩余 {p}%",
+      paceDailyAvg: "后续日均 {p}%/天",
+      paceLastsReset: "预计可撑至重置",
+      paceEstDays: "预计可撑 {d} 天",
       quotaTip: "{g} 5 小时剩余额度（点击查看详情）",
       quotaPopTitle: "当前账号额度",
       quotaPopLoading: "正在获取额度…",
@@ -196,15 +226,45 @@
       bannerSwitchWaiting: "正在等待電腦端恢復，請稍後重新整理頁面。",
       bannerSwitchFailed: "切換帳號失敗，請稍後再試",
       ctxTitle: "上下文視窗",
-      ctxTip: "上下文視窗（點擊查看詳情）",
+      ctxTip: "上下文與會話統計（點擊查看詳情）",
+      ctxTabContext: "上下文",
+      ctxTabStats: "會話統計",
       ctxUsed: "已使用 {p}%",
       ctxUsedEst: "約已使用 {p}%",
       ctxCompactedEst: "剛完成壓縮（估）",
       ctxCompactedCount: "已壓縮 {n} 次",
       ctxCacheLine: "最近請求快取命中 {p}%（快取 {c} · 新輸入 {i}）",
+      ctxCacheReuse: "快取複用上下文",
+      ctxStepNewInput: "本步新增輸入",
+      ctxSubagentsTitle: "子智慧體上下文",
       ctxNoteCompacted: "剛完成上下文壓縮{delta}，下次傳訊後將自動更新為精確值。",
       ctxNoteExact: "總用量來自最近一次模型真實請求，各分類佔比按估算折算。",
       ctxNoteEstimate: "目前為用戶端估算值，對話生成後將自動同步精確值。",
+      statsTurnsSteps: "輪次 / 步數",
+      statsActualModel: "實際模型",
+      statsTotalTokens: "累計 Token",
+      statsApiCost: "API 參考費用",
+      statsSpeedTriple: "速度 (均/峰/近)",
+      statsCacheHit: "快取命中",
+      statsModelToolTime: "模型 / 工具用時",
+      statsTtft: "首 Token 延遲",
+      statsSubSummary: "子智慧體彙總",
+      statsSubTokens: "子智慧體 / 含子總計",
+      statsSubReqTools: "請求 / 工具呼叫",
+      statsSubCacheHit: "子智慧體快取命中",
+      statsSubCost: "子智慧體 / 總費用",
+      statsEmpty: "暫無目前會話統計資料",
+      statsSubTotalShort: "總",
+      statsSubCacheShort: "快取",
+      paceDayOf: "第 {d} / {t} 天",
+      paceStarted: "週期剛開始",
+      paceSurplus: "結餘 +{p}%",
+      paceAhead: "超前 {p}%",
+      paceSteady: "節奏平穩",
+      paceFinalDay: "最後一天剩餘 {p}%",
+      paceDailyAvg: "後續日均 {p}%/天",
+      paceLastsReset: "預計可撐至重置",
+      paceEstDays: "預計可撐 {d} 天",
       quotaTip: "{g} 5 小時剩餘額度（點擊查看詳情）",
       quotaPopTitle: "目前帳號額度",
       quotaPopLoading: "正在取得額度…",
@@ -289,15 +349,45 @@
       bannerSwitchWaiting: "Waiting for desktop to come back online…",
       bannerSwitchFailed: "Could not switch account. Please try again.",
       ctxTitle: "Context Window",
-      ctxTip: "Context window (tap for breakdown)",
+      ctxTip: "Context & session stats (tap for details)",
+      ctxTabContext: "Context",
+      ctxTabStats: "Session Stats",
       ctxUsed: "{p}% used",
       ctxUsedEst: "~{p}% used",
       ctxCompactedEst: "Compacted (est.)",
       ctxCompactedCount: "Compacted {n}x",
       ctxCacheLine: "Latest cache hit {p}% (cached {c} · new {i})",
+      ctxCacheReuse: "Cached context",
+      ctxStepNewInput: "New input this step",
+      ctxSubagentsTitle: "Subagent Contexts",
       ctxNoteCompacted: "Context just compacted{delta}; exact usage updates on your next message.",
       ctxNoteExact: "Total comes from the latest model request; category shares are apportioned.",
       ctxNoteEstimate: "Client estimate; exact provider usage syncs after the next turn.",
+      statsTurnsSteps: "Turns / Steps",
+      statsActualModel: "Actual model",
+      statsTotalTokens: "Total tokens",
+      statsApiCost: "Est. API cost",
+      statsSpeedTriple: "Speed (avg/peak/last)",
+      statsCacheHit: "Cache hit",
+      statsModelToolTime: "Model / Tool time",
+      statsTtft: "Avg TTFT",
+      statsSubSummary: "Subagents summary",
+      statsSubTokens: "Subagents / Combined",
+      statsSubReqTools: "Requests / Tools",
+      statsSubCacheHit: "Subagent cache hit",
+      statsSubCost: "Subagent / Total cost",
+      statsEmpty: "No session telemetry yet.",
+      statsSubTotalShort: "Tot",
+      statsSubCacheShort: "Cache",
+      paceDayOf: "Day {d} / {t}",
+      paceStarted: "Cycle started",
+      paceSurplus: "+{p}% surplus",
+      paceAhead: "{p}% ahead",
+      paceSteady: "Steady pace",
+      paceFinalDay: "Final day: {p}% left",
+      paceDailyAvg: "Avg {p}%/day left",
+      paceLastsReset: "Lasts until reset",
+      paceEstDays: "Est. {d}d left",
       quotaTip: "{g} 5-hour quota remaining (tap for details)",
       quotaPopTitle: "Current Quota",
       quotaPopLoading: "Fetching quota…",
@@ -1545,7 +1635,15 @@
     '.agy-pt-icon-btn:hover,.agy-pt-icon-btn[aria-expanded="true"]{background:rgba(128,128,128,0.16)}',
     '.agy-pt-icon-btn.icon-only{width:28px;padding:0}',
     '@media(max-width:365px){.agy-pt-icon-btn{padding:0 4px;font-size:11px;gap:2px}.agy-pt-icon-btn.icon-only{width:26px}}',
-    '.agy-pt-popover{position:absolute;bottom:100%;margin-bottom:8px;z-index:80;border-radius:14px;padding:13px;box-shadow:0 12px 32px rgba(0,0,0,0.36);max-height:72vh;overflow-y:auto;-webkit-overflow-scrolling:touch}',
+    '.agy-pt-popover{position:absolute;bottom:100%;margin-bottom:8px;z-index:80;border-radius:14px;padding:13px;box-shadow:0 12px 32px rgba(0,0,0,0.36);max-height:72vh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}',
+    '.agy-pt-seg-tabs{display:inline-flex;align-items:center;padding:2px;border-radius:9px;background:rgba(128,128,128,0.14);gap:2px}',
+    '.agy-pt-seg-tab{border:none;background:transparent;color:var(--muted-foreground,#9ca3af);font-size:11.5px;font-weight:500;padding:3px 9px;border-radius:7px;cursor:pointer;line-height:1.35;transition:background-color .15s,color .15s}',
+    '.agy-pt-seg-tab.active{background:var(--background,#18181b);color:var(--foreground,#f4f4f5);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,0.18)}',
+    '.agy-pt-stat-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:2.5px 0;font-variant-numeric:tabular-nums}',
+    '.agy-pt-stat-k{color:var(--muted-foreground,#9ca3af);font-size:11.5px;flex-shrink:0}',
+    '.agy-pt-stat-v{font-size:12px;font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.agy-pt-sub-badge{display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;padding:0 5px;min-width:16px;height:16px;border-radius:999px;background:rgba(128,128,128,0.18);color:var(--foreground,inherit)}',
+    '.agy-pt-model-chip{font-size:10px;font-weight:500;padding:1px 5px;border-radius:5px;background:rgba(128,128,128,0.14);color:var(--muted-foreground,#9ca3af);flex-shrink:0}',
 
     /* Native-matching top-right header entry button */
     '#agy-pt-header-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;border:none;background:transparent;color:var(--muted-foreground,#a1a1aa);cursor:pointer;flex-shrink:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .15s,color .15s}',
@@ -1800,17 +1898,180 @@
     });
   }
 
+  function discoverConversationSubagents(convId) {
+    var out = { ids: [], metaById: {} };
+    if (!convId) return out;
+    try {
+      var st = window.__agyFiber && typeof window.__agyFiber.store === "function" ? window.__agyFiber.store() : null;
+      var summaries = st && typeof st.getState === "function" && st.getState() && st.getState().trajectorySummaries && st.getState().trajectorySummaries.summaries;
+      if (!summaries || typeof summaries !== "object") return out;
+
+      function parentOf(item) {
+        if (!item || typeof item !== "object") return "";
+        var meta = item.trajectoryMetadata || {};
+        return item.parentCascadeId || meta.parentCascadeId || item.parentConversationId || meta.parentConversationId || "";
+      }
+      function belongs(id) {
+        var cur = id;
+        for (var depth = 0; depth < 8 && cur; depth++) {
+          var entry = summaries[cur];
+          if (!entry) break;
+          var meta = entry.trajectoryMetadata || {};
+          var parent = parentOf(entry);
+          var root = meta.rootConversationId || entry.rootConversationId || "";
+          if (parent === convId || root === convId) return true;
+          if (!parent || parent === cur) break;
+          cur = parent;
+        }
+        return false;
+      }
+
+      var matched = [];
+      var keys = Object.keys(summaries);
+      for (var i = 0; i < keys.length; i++) {
+        var id = keys[i];
+        if (!id || id === convId) continue;
+        var entry = summaries[id];
+        if (!entry || !belongs(id)) continue;
+        var meta = entry.trajectoryMetadata || {};
+        var spec = meta.subagentSpec || {};
+        var modified = Number((entry.lastModifiedTime && entry.lastModifiedTime.seconds) || (meta.createdAt && meta.createdAt.seconds) || 0);
+        var title = String(spec.role || entry.summary || spec.typeName || id.slice(0, 8)).trim();
+        var status = entry.killed ? "killed" : (entry.status === "CASCADE_RUN_STATUS_RUNNING" ? "running" : "done");
+        matched.push({ id: id, title: title, status: status, modified: modified });
+      }
+      matched.sort(function (a, b) { return b.modified - a.modified; });
+      for (var j = 0; j < matched.length && j < 16; j++) {
+        out.ids.push(matched[j].id);
+        out.metaById[matched[j].id] = matched[j];
+      }
+    } catch (_) {}
+    return out;
+  }
+
   function fetchContext(convId, fresh) {
     if (!convId) return Promise.resolve(null);
+    var subs = discoverConversationSubagents(convId);
     var url = "/__agy/api/powertools/context?conversationId=" + encodeURIComponent(convId) + (fresh ? "&fresh=1" : "");
+    if (subs.ids.length > 0) {
+      url += "&subagentIds=" + encodeURIComponent(subs.ids.join(","));
+    }
     return api(url).then(function (d) {
       if (d && d.available) {
+        if (Array.isArray(d.subagents)) {
+          for (var i = 0; i < d.subagents.length; i++) {
+            var meta = subs.metaById[d.subagents[i].id];
+            if (meta) {
+              d.subagents[i].title = meta.title;
+              d.subagents[i].status = meta.status;
+            }
+          }
+        }
         contextCache[convId] = { data: d, fetchedAt: Date.now() };
       }
       return d;
     }).catch(function () {
       return null;
     });
+  }
+
+  // Exact port of agy-powertools/lib/account-helpers.mjs weeklyPaceSummary
+  function computeWeeklyPace(bucket, now) {
+    if (!bucket || typeof bucket !== "object") return null;
+    if (bucket.window !== "weekly" && !/weekly/i.test(String(bucket.bucketId || ""))) return null;
+    var rawFraction = typeof bucket.remainingFraction === "number" ? bucket.remainingFraction : NaN;
+    if (!isFinite(rawFraction) || rawFraction < 0 || rawFraction > 1) return null;
+    var resetTimeMs = typeof bucket.resetTimeMs === "number" ? bucket.resetTimeMs : NaN;
+    if (!isFinite(resetTimeMs) || resetTimeMs <= now) return null;
+    if (rawFraction >= 1 && !bucket.description) return null;
+
+    var DAY_MS = 86400000;
+    var SEVEN_DAYS_MS = 7 * DAY_MS;
+    var EARLY_MS = 6 * 3600000;
+    var EPS = 1e-9;
+
+    var cycleStartMs = resetTimeMs - SEVEN_DAYS_MS;
+    var cycleDurationMs = Math.max(DAY_MS, resetTimeMs - cycleStartMs);
+    var elapsedMs = Math.max(0, Math.min(cycleDurationMs, now - cycleStartMs));
+    var remainingMs = Math.max(0, resetTimeMs - now);
+    var elapsedDays = elapsedMs / DAY_MS;
+    var totalDays = cycleDurationMs / DAY_MS;
+    var remainingDays = remainingMs / DAY_MS;
+    var totalCycleDays = Math.max(1, Math.round(totalDays));
+    var dayIndex = Math.min(totalCycleDays, Math.max(1, Math.floor(elapsedDays) + 1));
+    var expectedRemainingFraction = Math.max(0, Math.min(1, remainingMs / cycleDurationMs));
+    var usedFraction = Math.max(0, Math.min(1, 1 - rawFraction));
+    var deltaFraction = rawFraction - expectedRemainingFraction;
+
+    var status = "steady";
+    if (rawFraction >= 0.999) status = "untouched";
+    else if (elapsedMs < EARLY_MS) status = "early";
+    else if (deltaFraction <= -0.10 + EPS) status = "fast";
+    else if (deltaFraction >= 0.05 - EPS) status = "surplus";
+
+    var isFinalDay = remainingDays > 0 && remainingDays < 1;
+    var dailyBudgetFraction = remainingDays >= 1
+      ? rawFraction / remainingDays
+      : (remainingDays > 0 ? rawFraction : 0);
+
+    var projectedDaysLeft = null;
+    if (elapsedMs >= EARLY_MS && usedFraction >= 0.02 - EPS && elapsedDays > 0) {
+      var usedRatePerDay = usedFraction / elapsedDays;
+      if (usedRatePerDay > 0) {
+        projectedDaysLeft = Math.min(99, rawFraction / usedRatePerDay);
+      }
+    }
+    var willLastUntilReset = projectedDaysLeft != null && projectedDaysLeft >= remainingDays - EPS;
+
+    return {
+      dayIndex: dayIndex,
+      totalCycleDays: totalCycleDays,
+      remainingFraction: rawFraction,
+      expectedRemainingFraction: expectedRemainingFraction,
+      deltaFraction: deltaFraction,
+      status: status,
+      dailyBudgetFraction: dailyBudgetFraction,
+      isFinalDay: isFinalDay,
+      projectedDaysLeft: projectedDaysLeft,
+      willLastUntilReset: willLastUntilReset
+    };
+  }
+
+  function fmtDailyPct(frac) {
+    var pct = Math.max(0, Math.min(100, Number(frac || 0) * 100));
+    return pct >= 10 ? String(Math.round(pct)) : pct.toFixed(1).replace(/\.0$/, "");
+  }
+
+  function fmtMoney(usd) {
+    if (usd == null || !isFinite(Number(usd))) return "";
+    var v = Number(usd);
+    if (v > 0 && v < 0.01) return "<$0.01";
+    return "$" + v.toFixed(2);
+  }
+
+  function fmtDurationMs(ms) {
+    if (ms == null || !isFinite(Number(ms)) || Number(ms) <= 0) return "-";
+    var sec = Number(ms) / 1000;
+    var isZh = currentLang === "zh-CN" || currentLang === "zh-TW";
+    if (sec < 60) {
+      var s1 = sec < 10 ? sec.toFixed(1) : String(Math.round(sec));
+      return isZh ? (s1 + "秒") : (s1 + "s");
+    }
+    var totalMin = Math.floor(sec / 60);
+    var remSec = Math.round(sec % 60);
+    if (totalMin < 60) {
+      if (isZh) return totalMin + "分" + (remSec > 0 ? remSec + "秒" : "");
+      return totalMin + "m" + (remSec > 0 ? " " + remSec + "s" : "");
+    }
+    var hrs = Math.floor(totalMin / 60);
+    var remMin = totalMin % 60;
+    if (isZh) return hrs + (currentLang === "zh-TW" ? "小時" : "小时") + (remMin > 0 ? remMin + "分" : "");
+    return hrs + "h" + (remMin > 0 ? " " + remMin + "m" : "");
+  }
+
+  function fmtSpeedVal(v) {
+    if (v == null || !isFinite(Number(v)) || Number(v) <= 0) return "-";
+    return Number(v).toFixed(1);
   }
 
   function refreshAllQuotas() {
@@ -2162,6 +2423,10 @@
       return (convId && contextCache[convId]) ? contextCache[convId].data : null;
     });
     var ptCtx = ctxSt[0], setPtCtx = ctxSt[1];
+    var ctxTabSt = R.useState("context");
+    var ctxTab = ctxTabSt[0], setCtxTab = ctxTabSt[1];
+    var ctxLoadingSt = R.useState(false);
+    var ctxLoading = ctxLoadingSt[0], setCtxLoading = ctxLoadingSt[1];
     var popSt = R.useState(null);
     var popover = popSt[0], setPopover = popSt[1];
     var wrapRef = R.useRef(null);
@@ -2236,7 +2501,11 @@
       var clampedAbsLeft = Math.min(Math.max(12, rect.right - width), window.innerWidth - 12 - width);
       setPopover({ kind: kind, left: clampedAbsLeft - rect.left, width: width });
       if (kind === "context" && convId) {
-        fetchContext(convId, true).then(function (d) { if (d && d.available) setPtCtx(d); });
+        setCtxLoading(true);
+        fetchContext(convId, true).then(function (d) {
+          if (d && d.available) setPtCtx(d);
+          setCtxLoading(false);
+        });
       }
       if (kind === "quota" && !overviewData) {
         fetchOverview();
@@ -2275,7 +2544,9 @@
         ? (cwPrefix + fmtTokens(cw.usedTokens))
         : (cwPrefix + fmtTokens(cw.usedTokens) + " / " + fmtTokens(cw.maxTokens));
       var stepIn = Number(cw.inputTokens || 0) + Number(cw.cacheReadTokens || 0);
-      var cachePct = stepIn > 0 ? ((Number(cw.cacheReadTokens || 0) / stepIn) * 100).toFixed(1) : null;
+      var cachePctNum = stepIn > 0 ? (Number(cw.cacheReadTokens || 0) / stepIn) * 100 : null;
+      var cachePct = cachePctNum != null ? cachePctNum.toFixed(1) : null;
+      var newInPct = cachePctNum != null ? Math.max(0, 100 - cachePctNum).toFixed(1) : null;
       var deltaStr = (cw.preCompactPercent != null && cwPct != null)
         ? (" (" + cw.preCompactPercent + "% → ~" + cwPct + "%)")
         : "";
@@ -2283,51 +2554,196 @@
         ? t("ctxNoteCompacted", { delta: deltaStr })
         : (cw.source === "provider-usage" ? t("ctxNoteExact") : t("ctxNoteEstimate"));
 
+      var tel = (ptCtx && ptCtx.telemetry) || null;
+      var subs = (ptCtx && Array.isArray(ptCtx.subagents)) ? ptCtx.subagents : [];
+      var subTot = (ptCtx && ptCtx.subagentTotals) || null;
+
+      var statRow = function (label, val, key) {
+        if (val == null || val === "" || val === "-") return null;
+        return h("div", { key: key, className: "agy-pt-stat-row" },
+          h("span", { className: "agy-pt-stat-k" }, label),
+          h("span", { className: "agy-pt-stat-v" }, val)
+        );
+      };
+
+      var speedTriple = tel && (tel.tps || tel.peakTps || tel.latestTps)
+        ? [fmtSpeedVal(tel.tps), fmtSpeedVal(tel.peakTps), fmtSpeedVal(tel.latestTps)].join(" / ") + " tok/s"
+        : "";
+      var modelToolTime = tel && (tel.modelTimeMs > 0 || tel.toolTimeMs > 0)
+        ? fmtDurationMs(tel.modelTimeMs) + " / " + fmtDurationMs(tel.toolTimeMs)
+        : "";
+
       return h("div", {
         "data-testid": "agy-pt-context-popover",
         role: "dialog",
-        "aria-label": t("ctxTitle"),
+        "aria-label": ctxTab === "stats" ? t("ctxTabStats") : t("ctxTitle"),
         className: "agy-pt-popover agy-overlay surface-glass bg-card text-foreground border border-border text-xs",
         style: { left: popover.left + "px", width: popover.width + "px" }
       },
-        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "6px" } },
-          h("span", { className: "text-muted-foreground", style: { fontWeight: 500 } }, t("ctxTitle")),
-          cw.compactedPending
-            ? h("span", { style: { fontSize: "11px", padding: "1px 6px", borderRadius: "9999px", background: "rgba(59,130,246,0.16)", color: "#60a5fa" } }, t("ctxCompactedEst"))
-            : (cw.compactions > 0
-                ? h("span", { style: { fontSize: "11px", padding: "1px 6px", borderRadius: "9999px", background: "rgba(128,128,128,0.18)", opacity: 0.85 } }, t("ctxCompactedCount", { n: cw.compactions }))
-                : (ptCtx && ptCtx.modelName ? h("span", { className: "text-muted-foreground", style: { fontSize: "11px", maxWidth: "155px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, ptCtx.modelName) : null))
+        // Header with Context / Session Stats segmented tabs + Refresh button
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "9px" } },
+          h("div", { className: "agy-pt-seg-tabs", role: "tablist", "data-testid": "agy-pt-ctx-tabs" },
+            h("button", {
+              type: "button",
+              role: "tab",
+              "aria-selected": ctxTab === "context" ? "true" : "false",
+              "data-testid": "agy-pt-tab-context",
+              className: "agy-pt-seg-tab" + (ctxTab === "context" ? " active" : ""),
+              onClick: function () { setCtxTab("context"); }
+            }, t("ctxTabContext")),
+            h("button", {
+              type: "button",
+              role: "tab",
+              "aria-selected": ctxTab === "stats" ? "true" : "false",
+              "data-testid": "agy-pt-tab-stats",
+              className: "agy-pt-seg-tab" + (ctxTab === "stats" ? " active" : ""),
+              onClick: function () { setCtxTab("stats"); }
+            }, t("ctxTabStats"))
+          ),
+          h("button", {
+            type: "button",
+            disabled: ctxLoading || !convId,
+            onClick: function () {
+              if (!convId) return;
+              setCtxLoading(true);
+              fetchContext(convId, true).then(function (d) {
+                if (d && d.available) setPtCtx(d);
+                setCtxLoading(false);
+              });
+            },
+            style: { fontSize: "11px", padding: "2px 7px", borderRadius: "6px", border: "1px solid rgba(128,128,128,0.28)", background: "transparent", color: "inherit", cursor: "pointer", opacity: ctxLoading ? 0.5 : 0.88 }
+          }, ctxLoading ? t("refreshing") : t("refresh"))
         ),
-        h("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px", marginBottom: "8px", fontVariantNumeric: "tabular-nums" } },
-          h("span", { style: { fontSize: "14px", fontWeight: 600 } }, headline),
-          h("span", { className: "text-muted-foreground", style: { whiteSpace: "nowrap" } }, capacity)
-        ),
-        h("div", {
-          style: { display: "flex", height: "7px", gap: "1px", borderRadius: "9999px", overflow: "hidden", background: "rgba(128,128,128,0.18)", marginBottom: "10px" }
-        }, cats.filter(function (c) { return c.key !== "free" && c.tone !== "free" && (c.percent || 0) > 0; }).map(function (c, i) {
-          return h("span", {
-            key: c.key || ("seg-" + i),
-            style: { width: Math.max(0.5, Number(c.percent || 0)) + "%", background: categoryColor(c, i), height: "100%" }
-          });
-        })),
-        h("div", { style: { display: "flex", flexDirection: "column", gap: "4px", marginBottom: "8px", fontVariantNumeric: "tabular-nums" } },
-          cats.map(function (c, i) {
-            return h("div", { key: c.key || ("row-" + i), style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
-              h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 } },
-                h("span", { style: { width: "7px", height: "7px", borderRadius: "50%", background: categoryColor(c, i), flexShrink: 0 } }),
-                h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, categoryLabel(c.label))
+
+        ctxTab === "context"
+          ? h(R.Fragment, null,
+              h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "8px", fontVariantNumeric: "tabular-nums" } },
+                h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 } },
+                  h("span", { style: { fontSize: "14px", fontWeight: 600 } }, headline),
+                  cw.compactedPending
+                    ? h("span", { style: { fontSize: "10.5px", padding: "1px 6px", borderRadius: "9999px", background: "rgba(59,130,246,0.16)", color: "#60a5fa", whiteSpace: "nowrap" } }, t("ctxCompactedEst"))
+                    : (cw.compactions > 0
+                        ? h("span", { style: { fontSize: "10.5px", padding: "1px 6px", borderRadius: "9999px", background: "rgba(128,128,128,0.18)", opacity: 0.88, whiteSpace: "nowrap" } }, t("ctxCompactedCount", { n: cw.compactions }))
+                        : null)
+                ),
+                h("span", { className: "text-muted-foreground", style: { whiteSpace: "nowrap", fontSize: "11.5px" } }, capacity)
               ),
-              h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 } },
-                h("span", { className: "text-muted-foreground" }, fmtTokens(c.tokens)),
-                c.percent != null ? h("span", { style: { minWidth: "36px", textAlign: "right", opacity: 0.78 } }, c.percent + "%") : null
-              )
-            );
-          })
-        ),
-        cachePct != null && h("div", {
-          style: { paddingTop: "6px", borderTop: "1px solid rgba(128,128,128,0.18)", marginBottom: "6px", fontSize: "11px", opacity: 0.82, fontVariantNumeric: "tabular-nums" }
-        }, t("ctxCacheLine", { p: cachePct, c: fmtTokens(cw.cacheReadTokens), i: fmtTokens(cw.inputTokens) })),
-        h("div", { className: "text-muted-foreground", style: { fontSize: "11px", lineHeight: 1.45 } }, footerNote)
+              h("div", {
+                style: { display: "flex", height: "7px", gap: "1px", borderRadius: "9999px", overflow: "hidden", background: "rgba(128,128,128,0.18)", marginBottom: "9px" }
+              }, cats.filter(function (c) { return c.key !== "free" && c.tone !== "free" && (c.percent || 0) > 0; }).map(function (c, i) {
+                return h("span", {
+                  key: c.key || ("seg-" + i),
+                  style: { width: Math.max(0.5, Number(c.percent || 0)) + "%", background: categoryColor(c, i), height: "100%" }
+                });
+              })),
+              h("div", { style: { display: "flex", flexDirection: "column", gap: "4px", marginBottom: "8px", fontVariantNumeric: "tabular-nums" } },
+                cats.map(function (c, i) {
+                  return h("div", { key: c.key || ("row-" + i), style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
+                    h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 } },
+                      h("span", { style: { width: "7px", height: "7px", borderRadius: "50%", background: categoryColor(c, i), flexShrink: 0 } }),
+                      h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, categoryLabel(c.label))
+                    ),
+                    h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 } },
+                      h("span", { className: "text-muted-foreground" }, fmtTokens(c.tokens)),
+                      c.percent != null ? h("span", { style: { minWidth: "36px", textAlign: "right", opacity: 0.78 } }, c.percent + "%") : null
+                    )
+                  );
+                })
+              ),
+              cachePct != null && h("div", {
+                style: { paddingTop: "8px", borderTop: "1px solid rgba(128,128,128,0.18)", marginBottom: "7px", fontVariantNumeric: "tabular-nums" }
+              },
+                h("div", { style: { display: "flex", height: "5px", borderRadius: "9999px", overflow: "hidden", background: "rgba(128,128,128,0.18)", marginBottom: "6px" } },
+                  h("span", { style: { width: Math.max(0, Math.min(100, cachePctNum)) + "%", background: "#2563eb", height: "100%" } }),
+                  h("span", { style: { width: Math.max(0, Math.min(100, 100 - cachePctNum)) + "%", background: "#ea580c", height: "100%" } })
+                ),
+                h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", fontSize: "11px", marginBottom: "2px" } },
+                  h("span", { style: { display: "inline-flex", alignItems: "center", gap: "5px" } },
+                    h("span", { style: { width: "6px", height: "6px", borderRadius: "50%", background: "#2563eb" } }),
+                    t("ctxCacheReuse")
+                  ),
+                  h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
+                    h("span", { className: "text-muted-foreground" }, fmtTokens(cw.cacheReadTokens)),
+                    h("span", { style: { fontWeight: 600, minWidth: "36px", textAlign: "right" } }, cachePct + "%")
+                  )
+                ),
+                h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", fontSize: "11px" } },
+                  h("span", { style: { display: "inline-flex", alignItems: "center", gap: "5px" } },
+                    h("span", { style: { width: "6px", height: "6px", borderRadius: "50%", background: "#ea580c" } }),
+                    t("ctxStepNewInput")
+                  ),
+                  h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
+                    h("span", { className: "text-muted-foreground" }, fmtTokens(cw.inputTokens)),
+                    h("span", { style: { fontWeight: 600, minWidth: "36px", textAlign: "right" } }, newInPct + "%")
+                  )
+                )
+              ),
+              subs.length > 0 && h("div", {
+                "data-testid": "agy-pt-ctx-subagents",
+                style: { paddingTop: "8px", borderTop: "1px solid rgba(128,128,128,0.18)", marginBottom: "7px", display: "flex", flexDirection: "column", gap: "7px", fontVariantNumeric: "tabular-nums" }
+              },
+                h("div", { style: { display: "flex", alignItems: "center", gap: "6px", fontSize: "11.5px", fontWeight: 600 } },
+                  h("span", null, t("ctxSubagentsTitle")),
+                  h("span", { className: "agy-pt-sub-badge" }, String(subs.length))
+                ),
+                subs.slice(0, 6).map(function (s, si) {
+                  var sPct = s.usedPercent != null ? Math.round(Math.max(0, Math.min(100, Number(s.usedPercent)))) : 0;
+                  var metaParts = [];
+                  if (s.totalTokens > 0) metaParts.push(t("statsSubTotalShort") + " " + fmtTokens(s.totalTokens));
+                  if (s.cacheHitPercent != null) metaParts.push(t("statsSubCacheShort") + " " + s.cacheHitPercent + "%");
+                  if (s.tps != null && s.tps > 0) metaParts.push(fmtSpeedVal(s.tps) + " tok/s");
+                  if (s.costUsd != null) metaParts.push(fmtMoney(s.costUsd));
+                  return h("div", { key: s.id || ("sub-" + si), style: { display: "flex", flexDirection: "column", gap: "3px" } },
+                    h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } },
+                      h("span", { style: { display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0 } },
+                        h("span", { style: { width: "6px", height: "6px", borderRadius: "50%", background: s.status === "running" ? "#3b82f6" : "#22c55e", flexShrink: 0 } }),
+                        h("span", { style: { fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, s.title || s.id.slice(0, 8))
+                      ),
+                      h("span", { style: { display: "inline-flex", alignItems: "center", gap: "5px", flexShrink: 0 } },
+                        s.shortModel ? h("span", { className: "agy-pt-model-chip" }, s.shortModel) : null,
+                        s.usedPercent != null ? h("span", { style: { fontWeight: 600, minWidth: "36px", textAlign: "right" } }, Number(s.usedPercent).toFixed(1) + "%") : null
+                      )
+                    ),
+                    s.usedPercent != null && h("div", { style: { height: "3.5px", borderRadius: "9999px", background: "rgba(128,128,128,0.18)", overflow: "hidden" } },
+                      h("div", { style: { width: sPct + "%", height: "100%", borderRadius: "9999px", background: "#2563eb" } })
+                    ),
+                    metaParts.length > 0 && h("div", { className: "text-muted-foreground", style: { fontSize: "10.5px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, metaParts.join(" · "))
+                  );
+                })
+              ),
+              h("div", { className: "text-muted-foreground", style: { fontSize: "10.5px", lineHeight: 1.45 } }, footerNote)
+            )
+          : h("div", { "data-testid": "agy-pt-session-stats", style: { display: "flex", flexDirection: "column", gap: "2px" } },
+              tel && (tel.turnCount > 0 || tel.stepCount > 0 || tel.totalTokens > 0)
+                ? h(R.Fragment, null,
+                    statRow(t("statsTurnsSteps"), String(tel.turnCount || 0) + " / " + String(tel.stepCount || 0), "st-turns"),
+                    statRow(t("statsActualModel"), tel.actualModel || (ptCtx && ptCtx.modelName) || "", "st-model"),
+                    statRow(t("statsTotalTokens"), fmtTokens(tel.totalTokens), "st-tokens"),
+                    tel.costUsd != null && statRow(t("statsApiCost"), fmtMoney(tel.costUsd), "st-cost"),
+                    speedTriple && statRow(t("statsSpeedTriple"), speedTriple, "st-speed"),
+                    tel.cacheHitPercent != null && statRow(t("statsCacheHit"), Number(tel.cacheHitPercent).toFixed(1) + "%", "st-cache"),
+                    modelToolTime && statRow(t("statsModelToolTime"), modelToolTime, "st-time"),
+                    tel.avgTtftMs != null && tel.avgTtftMs > 0 && statRow(t("statsTtft"), fmtDurationMs(tel.avgTtftMs), "st-ttft"),
+                    subTot && subTot.count > 0 && h("div", {
+                      "data-testid": "agy-pt-stats-subagents",
+                      style: { marginTop: "7px", paddingTop: "7px", borderTop: "1px solid rgba(128,128,128,0.18)", display: "flex", flexDirection: "column", gap: "2px" }
+                    },
+                      h("div", { style: { display: "flex", alignItems: "center", gap: "6px", fontSize: "11.5px", fontWeight: 600, marginBottom: "2px" } },
+                        h("span", null, t("statsSubSummary")),
+                        h("span", { className: "agy-pt-sub-badge" }, String(subTot.count))
+                      ),
+                      statRow(t("statsSubTokens"), fmtTokens(subTot.totalTokens) + " / " + fmtTokens((tel.totalTokens || 0) + (subTot.totalTokens || 0)), "st-sub-tok"),
+                      statRow(t("statsSubReqTools"), String(subTot.requestCount || 0) + " / " + String(subTot.toolCount || 0), "st-sub-req"),
+                      subTot.cacheHitPercent != null && statRow(t("statsSubCacheHit"), Number(subTot.cacheHitPercent).toFixed(1) + "%", "st-sub-cache"),
+                      subTot.costUsd != null && statRow(
+                        t("statsSubCost"),
+                        tel.costUsd != null ? (fmtMoney(subTot.costUsd) + " / " + fmtMoney(Number(tel.costUsd) + Number(subTot.costUsd))) : fmtMoney(subTot.costUsd),
+                        "st-sub-cost"
+                      )
+                    )
+                  )
+                : h("div", { className: "text-muted-foreground", style: { padding: "12px 0", textAlign: "center" } }, ctxLoading ? t("refreshing") : t("statsEmpty"))
+            )
       );
     };
 
@@ -2400,7 +2816,38 @@
                 var pct = b.remainingFraction != null ? Math.round(Math.max(0, Math.min(1, b.remainingFraction)) * 100) : 0;
                 var col = pctColor(b.remainingFraction);
                 var resetTxt = fmtReset(b.resetTimeMs);
-                return h("div", { key: "qb-" + gi + "-" + bi, style: { display: "flex", flexDirection: "column", gap: "2px", fontVariantNumeric: "tabular-nums" } },
+                var pace = b.window === "weekly" ? computeWeeklyPace(b, Date.now()) : null;
+                var activePace = pace && pace.status !== "untouched" ? pace : null;
+                var expectedLeftPct = activePace ? Math.max(0, Math.min(100, activePace.expectedRemainingFraction * 100)) : null;
+                var deltaPct = activePace ? Math.round(Math.abs(activePace.deltaFraction) * 100) : 0;
+                var paceStatusTxt = !activePace
+                  ? ""
+                  : activePace.status === "early"
+                    ? t("paceStarted")
+                    : activePace.status === "surplus"
+                      ? t("paceSurplus", { p: deltaPct })
+                      : activePace.status === "fast"
+                        ? t("paceAhead", { p: deltaPct })
+                        : t("paceSteady");
+                var paceStatusCol = !activePace
+                  ? "inherit"
+                  : activePace.status === "surplus"
+                    ? "#22c55e"
+                    : activePace.status === "fast"
+                      ? "#f59e0b"
+                      : "var(--muted-foreground,#9ca3af)";
+                var showPaceRow2 = Boolean(activePace && activePace.status !== "early");
+                var budgetTxt = showPaceRow2
+                  ? (activePace.isFinalDay
+                      ? t("paceFinalDay", { p: pct })
+                      : t("paceDailyAvg", { p: fmtDailyPct(activePace.dailyBudgetFraction) }))
+                  : "";
+                var projTxt = showPaceRow2 && activePace.projectedDaysLeft != null
+                  ? (activePace.willLastUntilReset
+                      ? t("paceLastsReset")
+                      : t("paceEstDays", { d: activePace.projectedDaysLeft.toFixed(1) }))
+                  : "";
+                return h("div", { key: "qb-" + gi + "-" + bi, style: { display: "flex", flexDirection: "column", gap: "3px", fontVariantNumeric: "tabular-nums" } },
                   h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } },
                     h("span", { className: "text-muted-foreground" }, b.window === "weekly" ? t("winWeekly") : t("win5h")),
                     h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
@@ -2408,8 +2855,36 @@
                       h("span", { style: { fontWeight: 600, color: col, minWidth: "32px", textAlign: "right" } }, fmtPct(b.remainingFraction))
                     )
                   ),
-                  h("div", { style: { height: "5px", borderRadius: "9999px", background: "rgba(128,128,128,0.18)", overflow: "hidden" } },
-                    h("div", { style: { width: pct + "%", height: "100%", borderRadius: "9999px", background: col } })
+                  h("div", { style: { position: "relative", height: "5px", borderRadius: "9999px", background: "rgba(128,128,128,0.18)" } },
+                    h("div", { style: { width: pct + "%", height: "100%", borderRadius: "9999px", background: col } }),
+                    expectedLeftPct != null && h("div", {
+                      "aria-hidden": "true",
+                      style: {
+                        position: "absolute",
+                        top: "-2px",
+                        bottom: "-2px",
+                        left: expectedLeftPct.toFixed(1) + "%",
+                        width: "1.5px",
+                        borderRadius: "1px",
+                        background: "var(--foreground,#e4e4e7)",
+                        opacity: 0.55,
+                        transform: "translateX(-50%)",
+                        pointerEvents: "none"
+                      }
+                    })
+                  ),
+                  activePace && h("div", {
+                    "data-testid": "agy-pt-quota-pace",
+                    style: { display: "flex", flexDirection: "column", gap: "1.5px", paddingTop: "2px", fontSize: "10.5px", lineHeight: 1.35 }
+                  },
+                    h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } },
+                      h("span", { className: "text-muted-foreground" }, t("paceDayOf", { d: activePace.dayIndex, t: activePace.totalCycleDays })),
+                      h("span", { style: { color: paceStatusCol, fontWeight: 600, whiteSpace: "nowrap" } }, paceStatusTxt)
+                    ),
+                    showPaceRow2 && h("div", { className: "text-muted-foreground", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } },
+                      h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, budgetTxt),
+                      projTxt ? h("span", { style: { whiteSpace: "nowrap", flexShrink: 0 } }, projTxt) : null
+                    )
                   )
                 );
               })

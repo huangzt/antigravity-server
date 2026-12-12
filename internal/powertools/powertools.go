@@ -1047,6 +1047,23 @@ func (h *Handler) handleContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var subagentIDs []string
+	if rawSubs := strings.TrimSpace(r.URL.Query().Get("subagentIds")); rawSubs != "" {
+		seen := make(map[string]bool)
+		for _, part := range strings.Split(rawSubs, ",") {
+			sid := strings.TrimSpace(part)
+			if sid == "" || sid == convID || seen[sid] || !validConvIDRe.MatchString(sid) {
+				continue
+			}
+			seen[sid] = true
+			subagentIDs = append(subagentIDs, sid)
+			if len(subagentIDs) >= 16 {
+				break
+			}
+		}
+		sort.Strings(subagentIDs)
+	}
+
 	appDir := h.appDataDir
 	if appDir == "" {
 		appDir = filepath.Join(config.GeminiDir(), "antigravity")
@@ -1055,11 +1072,23 @@ func (h *Handler) handleContext(w http.ResponseWriter, r *http.Request) {
 	if st, err := os.Stat(filepath.Join(appDir, "brain", convID, ".system_generated", "logs", "transcript.jsonl")); err == nil {
 		transcriptMtime = st.ModTime().UnixNano()
 	}
+	for _, sid := range subagentIDs {
+		if st, err := os.Stat(filepath.Join(appDir, "brain", sid, ".system_generated", "logs", "transcript.jsonl")); err == nil {
+			if m := st.ModTime().UnixNano(); m > transcriptMtime {
+				transcriptMtime = m
+			}
+		}
+	}
+
+	cacheKey := convID
+	if len(subagentIDs) > 0 {
+		cacheKey = convID + "|" + strings.Join(subagentIDs, ",")
+	}
 
 	forceFresh := r.URL.Query().Get("fresh") == "1"
 	if !forceFresh {
 		h.ctxMu.Lock()
-		if cached, ok := h.ctxCache[convID]; ok && time.Since(cached.fetchedAt) < contextCacheTTL && cached.transcript == transcriptMtime {
+		if cached, ok := h.ctxCache[cacheKey]; ok && time.Since(cached.fetchedAt) < contextCacheTTL && cached.transcript == transcriptMtime {
 			payload := cached.payload
 			h.ctxMu.Unlock()
 			writeJSON(w, http.StatusOK, payload)
@@ -1068,7 +1097,7 @@ func (h *Handler) handleContext(w http.ResponseWriter, r *http.Request) {
 		h.ctxMu.Unlock()
 	}
 
-	payload, err := h.runContextParser(r.Context(), convID, appDir)
+	payload, err := h.runContextParser(r.Context(), convID, appDir, subagentIDs)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"available": false, "conversationId": convID})
 		return
@@ -1090,27 +1119,60 @@ func (h *Handler) handleContext(w http.ResponseWriter, r *http.Request) {
 			h.ctxCache = make(map[string]cachedContext)
 		}
 	}
-	h.ctxCache[convID] = cachedContext{fetchedAt: time.Now(), transcript: transcriptMtime, payload: payload}
+	h.ctxCache[cacheKey] = cachedContext{fetchedAt: time.Now(), transcript: transcriptMtime, payload: payload}
 	h.ctxMu.Unlock()
 
 	writeJSON(w, http.StatusOK, payload)
 }
 
-func (h *Handler) runContextParser(ctx context.Context, convID, appDir string) (map[string]any, error) {
+func (h *Handler) runContextParser(ctx context.Context, convID, appDir string, subagentIDs []string) (map[string]any, error) {
 	cctx, cancel := context.WithTimeout(ctx, contextBridgeLimit)
 	defer cancel()
 
 	const script = `
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const pluginDir = process.env.AGY_PT_PLUGIN_DIR;
+const dataDir = process.env.AGY_PT_DATA_DIR || '';
 const appDataDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
 const convId = process.argv[1];
+const subIds = (process.argv[2] || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 16);
 
 const { parseSessionData } = await import(pathToFileURL(join(pluginDir, 'lib', 'session-parser.mjs')).href);
-const data = parseSessionData(convId, { includeSessions: false, strict: true, appDataDir });
+
+let pricingMod = null;
+let subagentsMod = null;
+try { pricingMod = await import(pathToFileURL(join(pluginDir, 'lib', 'pricing.mjs')).href); } catch {}
+try { subagentsMod = await import(pathToFileURL(join(pluginDir, 'lib', 'subagents.mjs')).href); } catch {}
+
+let rates = [];
+let pricingMode = 'standard';
+if (dataDir) {
+  try {
+    const s = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
+    if (s && typeof s.pricingMode === 'string' && s.pricingMode) pricingMode = s.pricingMode;
+  } catch {}
+}
+if (pricingMod && typeof pricingMod.createPricingStore === 'function' && dataDir) {
+  try {
+    const store = pricingMod.createPricingStore(dataDir, { home: process.env.HOME || '', env: process.env });
+    rates = store.get()?.rates || [];
+  } catch {}
+}
+const pricingOptions = { pricingMode, date: new Date().toISOString().slice(0, 10) };
+const calcCost = reqs => {
+  if (!Array.isArray(reqs)) return null;
+  if (subagentsMod && typeof subagentsMod.estimateRequestsCost === 'function') {
+    try { return subagentsMod.estimateRequestsCost(reqs, rates, pricingOptions); } catch {}
+  }
+  return null;
+};
+
+const data = parseSessionData(convId, { includeSessions: false, strict: true, includeToolDetails: false, appDataDir });
 const cw = data?.contextWindow || {};
+const tel = data?.telemetry || {};
 const categories = Array.isArray(cw.categories)
   ? cw.categories.map(c => ({
       key: c.key,
@@ -1121,10 +1183,100 @@ const categories = Array.isArray(cw.categories)
     }))
   : [];
 
+const mainCostUsd = calcCost(data?.requests);
+const telemetry = {
+  turnCount: tel.turnCount ?? 0,
+  stepCount: tel.stepCount ?? 0,
+  actualModel: data?.latestResponseModel || data?.modelName || '',
+  totalTokens: tel.totalTokens ?? 0,
+  inputTokens: tel.inputTokens ?? 0,
+  cacheReadTokens: tel.cacheReadTokens ?? 0,
+  outputTokens: tel.outputTokens ?? 0,
+  cacheHitPercent: tel.cacheHitPercent ?? null,
+  tps: tel.tps ?? null,
+  peakTps: tel.peakTps ?? null,
+  latestTps: tel.latestTps ?? null,
+  modelTimeMs: tel.modelTimeMs ?? 0,
+  toolTimeMs: tel.toolTimeMs ?? 0,
+  avgTtftMs: tel.avgTtftMs ?? null,
+  requestCount: tel.requestCount ?? 0,
+  toolCount: tel.toolCount ?? 0,
+  errorCount: tel.errorCount ?? 0,
+  costUsd: mainCostUsd
+};
+
+const summarizedSubs = [];
+for (const sid of subIds) {
+  try {
+    const sp = parseSessionData(sid, { includeSessions: false, strict: true, includeToolDetails: false, appDataDir });
+    if (!sp || !sp.conversationId) continue;
+    if (subagentsMod && typeof subagentsMod.summarizeSubagentSession === 'function') {
+      const sum = subagentsMod.summarizeSubagentSession(sp, rates, pricingOptions);
+      if (sum) summarizedSubs.push(sum);
+    } else {
+      summarizedSubs.push({
+        conversationId: sp.conversationId,
+        modelName: sp.modelName || '',
+        shortModel: '',
+        contextWindow: sp.contextWindow || {},
+        telemetry: sp.telemetry || {},
+        costUsd: calcCost(sp.requests)
+      });
+    }
+  } catch {}
+}
+
+let subagentTotals = null;
+if (summarizedSubs.length > 0) {
+  if (subagentsMod && typeof subagentsMod.aggregateSubagentTotals === 'function') {
+    const agg = subagentsMod.aggregateSubagentTotals(summarizedSubs);
+    subagentTotals = {
+      count: agg.count,
+      totalTokens: agg.totalTokens,
+      requestCount: agg.requestCount,
+      toolCount: agg.toolCount,
+      cacheHitPercent: agg.cacheHitPercent,
+      costUsd: agg.costUsd
+    };
+  } else {
+    let totalTokens = 0, requestCount = 0, toolCount = 0, inputTokens = 0, cacheReadTokens = 0;
+    for (const s of summarizedSubs) {
+      totalTokens += Number(s.telemetry?.totalTokens) || 0;
+      requestCount += Number(s.telemetry?.requestCount) || 0;
+      toolCount += Number(s.telemetry?.toolCount) || 0;
+      inputTokens += Number(s.telemetry?.inputTokens) || 0;
+      cacheReadTokens += Number(s.telemetry?.cacheReadTokens) || 0;
+    }
+    const totalIn = inputTokens + cacheReadTokens;
+    subagentTotals = {
+      count: summarizedSubs.length,
+      totalTokens,
+      requestCount,
+      toolCount,
+      cacheHitPercent: totalIn > 0 ? Number((cacheReadTokens / totalIn * 100).toFixed(1)) : null,
+      costUsd: null
+    };
+  }
+}
+
+const subagents = summarizedSubs.map(s => ({
+  id: s.conversationId,
+  modelName: s.modelName || '',
+  shortModel: s.shortModel || '',
+  usedTokens: s.contextWindow?.usedTokens ?? 0,
+  maxTokens: s.contextWindow?.maxTokens ?? null,
+  usedPercent: s.contextWindow?.usedPercent ?? null,
+  totalTokens: s.telemetry?.totalTokens ?? 0,
+  cacheHitPercent: s.telemetry?.cacheHitPercent ?? null,
+  tps: s.telemetry?.tps ?? null,
+  costUsd: s.costUsd ?? null
+}));
+
 console.log(JSON.stringify({
   available: true,
   conversationId: data?.conversationId || convId,
   modelName: data?.modelName || '',
+  latestResponseModel: data?.latestResponseModel || '',
   contextWindow: {
     usedTokens: cw.usedTokens ?? 0,
     maxTokens: cw.maxTokens ?? null,
@@ -1139,12 +1291,16 @@ console.log(JSON.stringify({
     cacheReadTokens: cw.cacheReadTokens ?? 0,
     outputTokens: cw.outputTokens ?? 0,
     categories
-  }
+  },
+  telemetry,
+  subagents,
+  subagentTotals
 }));
 `
-	cmd := exec.CommandContext(cctx, "node", "--input-type=module", "-e", script, convID)
+	cmd := exec.CommandContext(cctx, "node", "--input-type=module", "-e", script, convID, strings.Join(subagentIDs, ","))
 	cmd.Env = append(os.Environ(),
 		"AGY_PT_PLUGIN_DIR="+h.pluginDir,
+		"AGY_PT_DATA_DIR="+h.dataDir,
 		"ANTIGRAVITY_APP_DATA_DIR="+appDir,
 	)
 	out, err := cmd.CombinedOutput()

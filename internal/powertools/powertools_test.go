@@ -176,6 +176,9 @@ func TestContextEndpointValidatesAndParsesPowertoolsData(t *testing.T) {
 	if strings.Contains(body, `"children"`) {
 		t.Fatalf("expected children stripped from context payload: %s", body)
 	}
+	if !strings.Contains(body, `"telemetry"`) || !strings.Contains(body, `"subagents"`) {
+		t.Fatalf("expected telemetry and subagents fields in context payload: %s", body)
+	}
 }
 
 func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
@@ -197,6 +200,9 @@ func TestClientScriptUsesStandaloneMultilingualHub(t *testing.T) {
 		"agy-pt-quota-trigger",
 		"agy-dual-quota-ring",
 		"agy-pt-plan-mini",
+		"agy-pt-quota-pace",
+		"agy-pt-ctx-tabs",
+		"agy-pt-session-stats",
 		"agy-pt-sidebar-limit-select",
 		"__agySidebarItemsWrap",
 		"context-usage-indicator",
