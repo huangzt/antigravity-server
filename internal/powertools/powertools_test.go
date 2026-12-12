@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -584,5 +585,141 @@ func TestResolveSubscriptionIdentityAndOverviewTierMultiplier(t *testing.T) {
 	}
 	if ov.Accounts[1].TierShort != "Ultra 5x" || ov.Accounts[1].TierStyle != "ultra5" || ov.Accounts[1].TierMultiplier != 5 {
 		t.Fatalf("unexpected backup account tier: %+v", ov.Accounts[1])
+	}
+}
+
+func TestComposerWorkingBeamSubagentDetection(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const vm = require("vm");
+const assert = require("assert");
+const fs = require("fs");
+
+const effectsSrc = fs.readFileSync("files/effects.js", "utf8");
+const clientSrc = fs.readFileSync("files/client.js", "utf8");
+
+let summaries = {};
+let liveSnap = null;
+const reduxStore = {
+  getState: () => ({ trajectorySummaries: { summaries } }),
+  subscribe: () => () => {}
+};
+
+const ctx = vm.createContext({
+  console,
+  setTimeout,
+  clearTimeout,
+  setInterval: () => 0,
+  clearInterval: () => {},
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => {},
+  URL,
+  URLSearchParams,
+  localStorage: { getItem: () => null, setItem: () => {} },
+  location: { pathname: "/c/main-1", href: "https://example.test/c/main-1", origin: "https://example.test" },
+  navigator: { userAgent: "Mozilla/5.0" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  getComputedStyle: () => ({ position: "relative", borderRadius: "16px", backgroundColor: "rgb(20,20,20)", color: "rgb(66,133,244)" }),
+  fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve({}) }),
+  document: {
+    readyState: "loading",
+    documentElement: { classList: { contains: () => true }, setAttribute() {}, removeAttribute() {}, style: { setProperty() {} } },
+    body: { classList: { contains: () => true }, appendChild() {}, removeChild() {} },
+    head: { appendChild() {} },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, getContext: () => null }),
+    addEventListener() {}
+  },
+  addEventListener() {}
+});
+ctx.window = ctx;
+ctx.globalThis = ctx;
+ctx.__agyFiber = {
+  store: () => reduxStore,
+  agentState: (_el, cid) => liveSnap ? { provider: { getState: () => liveSnap, subscribe: () => () => {} }, state: liveSnap } : null
+};
+
+vm.runInContext(effectsSrc, ctx);
+vm.runInContext(clientSrc, ctx);
+
+const api = ctx.__agyPowertoolsExec;
+assert.ok(api && typeof api.evalComposerRunning === "function", "__agyPowertoolsExec must be exposed");
+
+// 1. Main running (status: 2) -> true
+summaries = { "main-1": { status: 2, notFullyIdle: false } };
+liveSnap = { conversationId: "main-1", status: 2, executorMetadata: { terminationReason: 0 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), true, "main status=2 must be running");
+
+// 2. Main idle (status: 1, tr=4) + notFullyIdle ONLY on Redux summary + real subagent running -> true
+summaries = {
+  "main-1": { status: 1, notFullyIdle: true, terminationReason: 4 },
+  "sub-1": { parentConversationId: "main-1", nestingDepth: 1, status: 2, trajectoryMetadata: { subagentSpec: { role: "Researcher" } } }
+};
+liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 4 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), true, "active real subagent must light beam");
+const discovered = api.discoverSubagents("main-1");
+assert.strictEqual(discovered.metaById["sub-1"].status, "running", "numeric status=2 subagent must report running");
+
+// 3. Main idle with terminal terminationReason=2 + active background real subagent -> true
+summaries = {
+  "main-1": { status: 1, notFullyIdle: false, terminationReason: 2 },
+  "sub-bg": { parentConversationId: "main-1", nestingDepth: 1, status: 2 }
+};
+liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 2 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), true, "active background subagent must light beam even when main has terminal reason");
+assert.strictEqual(api.runningSidebarStatus("main-1"), "running", "sidebar status must reflect active subagent");
+
+// 4. Nested grandchild subagent (grandchild -> sub-done -> main-1) -> true
+summaries = {
+  "main-1": { status: 1, terminationReason: 4 },
+  "sub-mid": { parentConversationId: "main-1", nestingDepth: 1, status: 1 },
+  "sub-grand": { parentConversationId: "sub-mid", nestingDepth: 2, status: 4 }
+};
+liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 4 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), true, "nested grandchild subagent must light beam");
+assert.strictEqual(api.runningSidebarStatus("main-1"), "waiting", "waiting grandchild must surface waiting status on sidebar");
+
+// 5. Main idle + ONLY /btw side question running (both notFullyIdle=false and true) -> main composer beam false, sidebar true
+summaries = {
+  "main-1": { status: 1, notFullyIdle: false, terminationReason: 4 },
+  "sq-1": { trajectoryType: 22, baseTrajectoryIdentifier: { identifier: { value: "main-1" } }, status: 2 }
+};
+liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 4 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), false, "/btw side question alone must NOT light main composer beam");
+assert.strictEqual(api.runningSidebarStatus("main-1"), "running", "sidebar still tracks active /btw");
+summaries["main-1"].notFullyIdle = true;
+assert.strictEqual(api.evalComposerRunning("main-1"), false, "/btw side question alone must NOT light main composer beam even with notFullyIdle=true");
+
+// 6. Main idle + stale notFullyIdle=true + terminal reason=2 (no active subagents) -> false
+summaries = { "main-1": { status: 1, notFullyIdle: true, terminationReason: 2 } };
+liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 2 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), false, "stale notFullyIdle with terminal reason must NOT light beam");
+
+// 7. Main idle + real background task (notFullyIdle=true, non-terminal reason=4, no /btw) -> true
+summaries = { "main-1": { status: 1, notFullyIdle: true, terminationReason: 4 } };
+liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 4 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), true, "notFullyIdle on Redux summary with non-terminal reason must light beam");
+
+// 8. Subagent finished -> false
+summaries = {
+  "main-1": { status: 1, notFullyIdle: false, terminationReason: 4 },
+  "sub-1": { parentConversationId: "main-1", nestingDepth: 1, status: 1 }
+};
+liveSnap = { conversationId: "main-1", status: 1, executorMetadata: { terminationReason: 4 } };
+assert.strictEqual(api.evalComposerRunning("main-1"), false, "finished subagent must turn beam off");
+
+console.log("OK");
+`
+	cmd := exec.Command("node", "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node subagent beam test failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "OK") {
+		t.Fatalf("unexpected output: %s", string(out))
 	}
 }

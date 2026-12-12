@@ -471,21 +471,9 @@
     return false;
   }
 
-  function isComposerWorking(card) {
+  function hasComposerCancelButton(card) {
     if (!card) return false;
-    var pathId = currentPathConversationId();
-    // 1. Primary source: live Redux agent state (exact same signal as agy-powertools!)
-    if (activeComposerState.running && (!pathId || !activeComposerState.conversationId || activeComposerState.conversationId === pathId)) {
-      if (!activeComposerState.anchorEl || card.contains(activeComposerState.anchorEl) || !activeComposerState.anchorEl.isConnected) {
-        return true;
-      }
-    }
-    // 2. Secondary source: active conversation is running in the sidebar monitor
-    if (pathId && isSidebarShowingCurrentRunning(pathId)) {
-      return true;
-    }
-    // 3. Tertiary source: DOM stop/cancel button inside composer
-    var stopSel = 'button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="取消生成"], [data-testid*="stop-button"], [data-testid="stop-generating-button"], [data-testid="cancel-button"]';
+    var stopSel = '[data-testid="input-cancel-button"], button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="取消生成"], [data-testid*="stop-button"], [data-testid="stop-generating-button"], [data-testid="cancel-button"]';
     if (card.querySelector(stopSel)) return true;
     var btns = card.querySelectorAll("button");
     for (var i = 0; i < btns.length; i++) {
@@ -496,6 +484,39 @@
       }
     }
     return false;
+  }
+
+  function isComposerWorking(card) {
+    if (!card) return false;
+    // Side-question panel composer only reflects its own cancel button, never main's running state
+    if (card.closest && card.closest('[data-testid="side-question-tab-conversation"]')) {
+      return hasComposerCancelButton(card);
+    }
+    var pathId = currentPathConversationId();
+    // 1. Primary source: live Redux + Fiber execution state (exact agy-powertools parity including active subagents)
+    var execVerdict = null;
+    if (window.__agyPowertoolsExec && typeof window.__agyPowertoolsExec.evalComposerRunning === "function") {
+      try {
+        execVerdict = window.__agyPowertoolsExec.evalComposerRunning(pathId, card);
+      } catch (e) {}
+    }
+    if (execVerdict === true) return true;
+    if (execVerdict === false) {
+      // Authoritative idle/side-question-only verdict: still allow immediate DOM cancel button right after clicking Send
+      return hasComposerCancelButton(card);
+    }
+    // 2. Fallback when Redux/Fiber isn't mounted yet: bridged composer state
+    if (activeComposerState.running && (!pathId || !activeComposerState.conversationId || activeComposerState.conversationId === pathId)) {
+      if (!activeComposerState.anchorEl || card.contains(activeComposerState.anchorEl) || !activeComposerState.anchorEl.isConnected) {
+        return true;
+      }
+    }
+    // 3. Fallback: active conversation is running in the sidebar monitor
+    if (pathId && isSidebarShowingCurrentRunning(pathId)) {
+      return true;
+    }
+    // 4. Tertiary source: DOM stop/cancel button inside composer
+    return hasComposerCancelButton(card);
   }
 
   function initBeamGl(canvas) {
@@ -1015,6 +1036,17 @@
     return out;
   }
 
+  function extractSidebarRowConvId(row) {
+    if (!row) return "";
+    var href = (row.getAttribute && row.getAttribute("href")) || "";
+    if (!href && row.querySelector) {
+      var a = row.querySelector('a[href^="/c/"]');
+      if (a) href = a.getAttribute("href") || "";
+    }
+    var m = String(href).match(/^\/c\/([A-Za-z0-9_-]+)/);
+    return m ? m[1] : "";
+  }
+
   function syncSidebarEffects() {
     syncSidebarDocAttributes();
     var rows = findSidebarRows();
@@ -1024,12 +1056,22 @@
     }
     var hideSp = Boolean(opts.sidebarHideNativeSpinner);
     var litCount = 0;
+    var execSidebarFn = (window.__agyPowertoolsExec && typeof window.__agyPowertoolsExec.runningSidebarStatus === "function")
+      ? window.__agyPowertoolsExec.runningSidebarStatus
+      : null;
     for (var j = 0; j < rows.length; j++) {
       var row = rows[j];
       var isWait = detectWaitingState(row);
       var hasSp = Boolean(findNativeSpinner(row));
-      if (isWait || hasSp) {
-        applySidebarRow(row, isWait ? "waiting" : "running", hideSp);
+      var reduxSt = "";
+      if (execSidebarFn) {
+        var cid = extractSidebarRowConvId(row);
+        if (cid) {
+          try { reduxSt = execSidebarFn(cid) || ""; } catch (e) {}
+        }
+      }
+      if (isWait || reduxSt === "waiting" || hasSp || reduxSt === "running") {
+        applySidebarRow(row, (isWait || reduxSt === "waiting") ? "waiting" : "running", hideSp);
         litCount++;
       } else if (!sidebarPreview) {
         clearSidebarRow(row);

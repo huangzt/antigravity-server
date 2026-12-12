@@ -1898,33 +1898,129 @@
     });
   }
 
+  function normalizeRunStatus(v) {
+    if (typeof v === "number") return v;
+    if (typeof v === "string") {
+      if (v === "CASCADE_RUN_STATUS_IDLE" || v === "1") return 1;
+      if (v === "CASCADE_RUN_STATUS_RUNNING" || v === "2") return 2;
+      if (v === "CASCADE_RUN_STATUS_CANCELING" || v === "CASCADE_RUN_STATUS_STOPPING" || v === "3") return 3;
+      if (v === "CASCADE_RUN_STATUS_WAITING_FOR_USER" || v === "4") return 4;
+      var n = Number(v);
+      if (isFinite(n)) return n;
+    }
+    return 0;
+  }
+
+  function isTerminalExecReason(reason) {
+    var r = Number(reason);
+    return r === 1 || r === 2 || r === 3 || r === 6 || r === 11;
+  }
+
+  function isAutoCommitTrajectory(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    return entry.trajectoryType === 23
+      || (entry.trajectoryMetadata && entry.trajectoryMetadata.trajectoryType === 23)
+      || (entry.metadata && entry.metadata.trajectoryType === 23);
+  }
+
+  function isSideQuestionSummary(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    var meta = entry.trajectoryMetadata || {};
+    return entry.trajectoryType === 22
+      || meta.trajectoryType === 22
+      || Boolean(entry.isSideQuestion || meta.isSideQuestion)
+      || Boolean(
+        (entry.baseTrajectoryIdentifier && entry.baseTrajectoryIdentifier.identifier && entry.baseTrajectoryIdentifier.identifier.value)
+        || (meta.baseTrajectoryIdentifier && meta.baseTrajectoryIdentifier.identifier && meta.baseTrajectoryIdentifier.identifier.value)
+        || entry.parentCascadeId
+        || meta.parentCascadeId
+      );
+  }
+
+  function parentIdOfSummary(entry) {
+    if (!entry || typeof entry !== "object") return "";
+    var meta = entry.trajectoryMetadata || {};
+    return String(
+      meta.parentConversationId
+      || entry.parentConversationId
+      || meta.parentCascadeId
+      || entry.parentCascadeId
+      || (entry.baseTrajectoryIdentifier && entry.baseTrajectoryIdentifier.identifier && entry.baseTrajectoryIdentifier.identifier.value)
+      || (meta.baseTrajectoryIdentifier && meta.baseTrajectoryIdentifier.identifier && meta.baseTrajectoryIdentifier.identifier.value)
+      || ""
+    ).trim();
+  }
+
+  function rootIdOfSummary(summaries, id) {
+    var cur = id;
+    for (var depth = 0; depth < 8 && cur; depth++) {
+      var item = summaries[cur];
+      if (!item) return cur;
+      var meta = item.trajectoryMetadata || {};
+      var root = meta.rootConversationId || item.rootConversationId || "";
+      if (root && root !== cur) return root;
+      var parent = parentIdOfSummary(item);
+      if (!parent || parent === cur) return cur;
+      cur = parent;
+    }
+    return cur;
+  }
+
+  function terminationReasonOf(entry) {
+    if (!entry || typeof entry !== "object") return undefined;
+    if (entry.executorMetadata && entry.executorMetadata.terminationReason != null) return entry.executorMetadata.terminationReason;
+    if (entry.latestExecutorTerminationReason != null) return entry.latestExecutorTerminationReason;
+    return entry.terminationReason;
+  }
+
+  function inspectTrajectorySummary(entry, waitingOverride) {
+    if (!entry || typeof entry !== "object") return null;
+    if (entry.killed) return { active: false, waiting: false, stopping: false };
+    var st = normalizeRunStatus(entry.status);
+    var reason = terminationReasonOf(entry);
+    var waiting = waitingOverride != null
+      ? Boolean(waitingOverride)
+      : (Array.isArray(entry.waitingSteps) && entry.waitingSteps.length > 0);
+    var active = st === 2 || st === 3 || st === 4 || waiting
+      || (st === 1 && !isTerminalExecReason(reason) && Boolean(entry.notFullyIdle));
+    if (active || st === 1 || isTerminalExecReason(reason)) {
+      return { active: active, waiting: waiting || st === 4, stopping: st === 3 };
+    }
+    return null;
+  }
+
+  function getReduxSummaries() {
+    try {
+      var st = window.__agyFiber && typeof window.__agyFiber.store === "function" ? window.__agyFiber.store() : null;
+      var state = st && typeof st.getState === "function" ? st.getState() : null;
+      var summaries = state && state.trajectorySummaries && state.trajectorySummaries.summaries;
+      return (summaries && typeof summaries === "object") ? summaries : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function belongsToConversation(summaries, id, targetConvId) {
+    var cur = id;
+    for (var depth = 0; depth < 8 && cur; depth++) {
+      var entry = summaries[cur];
+      if (!entry) break;
+      var meta = entry.trajectoryMetadata || {};
+      var parent = parentIdOfSummary(entry);
+      var root = meta.rootConversationId || entry.rootConversationId || "";
+      if (parent === targetConvId || root === targetConvId) return true;
+      if (!parent || parent === cur) break;
+      cur = parent;
+    }
+    return false;
+  }
+
   function discoverConversationSubagents(convId) {
     var out = { ids: [], metaById: {} };
     if (!convId) return out;
     try {
-      var st = window.__agyFiber && typeof window.__agyFiber.store === "function" ? window.__agyFiber.store() : null;
-      var summaries = st && typeof st.getState === "function" && st.getState() && st.getState().trajectorySummaries && st.getState().trajectorySummaries.summaries;
-      if (!summaries || typeof summaries !== "object") return out;
-
-      function parentOf(item) {
-        if (!item || typeof item !== "object") return "";
-        var meta = item.trajectoryMetadata || {};
-        return item.parentCascadeId || meta.parentCascadeId || item.parentConversationId || meta.parentConversationId || "";
-      }
-      function belongs(id) {
-        var cur = id;
-        for (var depth = 0; depth < 8 && cur; depth++) {
-          var entry = summaries[cur];
-          if (!entry) break;
-          var meta = entry.trajectoryMetadata || {};
-          var parent = parentOf(entry);
-          var root = meta.rootConversationId || entry.rootConversationId || "";
-          if (parent === convId || root === convId) return true;
-          if (!parent || parent === cur) break;
-          cur = parent;
-        }
-        return false;
-      }
+      var summaries = getReduxSummaries();
+      if (!summaries) return out;
 
       var matched = [];
       var keys = Object.keys(summaries);
@@ -1932,13 +2028,17 @@
         var id = keys[i];
         if (!id || id === convId) continue;
         var entry = summaries[id];
-        if (!entry || !belongs(id)) continue;
+        if (!entry || isAutoCommitTrajectory(entry) || !belongsToConversation(summaries, id, convId)) continue;
         var meta = entry.trajectoryMetadata || {};
         var spec = meta.subagentSpec || {};
         var modified = Number((entry.lastModifiedTime && entry.lastModifiedTime.seconds) || (meta.createdAt && meta.createdAt.seconds) || 0);
-        var title = String(spec.role || entry.summary || spec.typeName || id.slice(0, 8)).trim();
-        var status = entry.killed ? "killed" : (entry.status === "CASCADE_RUN_STATUS_RUNNING" ? "running" : "done");
-        matched.push({ id: id, title: title, status: status, modified: modified });
+        var isSq = isSideQuestionSummary(entry);
+        var title = String(spec.role || entry.summary || spec.typeName || (isSq ? "Side question" : id.slice(0, 8))).trim();
+        var inspected = inspectTrajectorySummary(entry);
+        var status = entry.killed ? "killed"
+          : (inspected && inspected.stopping ? "stopping"
+            : (inspected && inspected.active ? "running" : "done"));
+        matched.push({ id: id, title: title, status: status, modified: modified, isSideQuestion: isSq });
       }
       matched.sort(function (a, b) { return b.modified - a.modified; });
       for (var j = 0; j < matched.length && j < 16; j++) {
@@ -1948,6 +2048,98 @@
     } catch (_) {}
     return out;
   }
+
+  function evaluateComposerRunning(convId, inputBox) {
+    var F = window.__agyFiber;
+    var found = (F && typeof F.agentState === "function") ? F.agentState(inputBox || null, convId || "") : null;
+    var snap = found && found.state ? found.state : null;
+    var summaries = getReduxSummaries();
+    var cid = convId || (snap && typeof snap.conversationId === "string" ? snap.conversationId : "") || currentRouteConversationId();
+    var summary = (cid && summaries) ? summaries[cid] : null;
+    if (!snap && !summary) {
+      return { known: false, running: false, provider: found ? found.provider : null, snap: null };
+    }
+    if ((snap && isAutoCommitTrajectory(snap)) || (summary && isAutoCommitTrajectory(summary))) {
+      return { known: true, running: false, provider: found ? found.provider : null, snap: snap };
+    }
+
+    var st = snap ? normalizeRunStatus(snap.status) : normalizeRunStatus(summary && summary.status);
+    var tr = snap ? terminationReasonOf(snap) : terminationReasonOf(summary);
+    if (tr === undefined && summary) tr = terminationReasonOf(summary);
+
+    // 1. Direct active states on the conversation itself (RUNNING / WAITING_FOR_USER / waitingSteps)
+    var waitingSteps = (snap && Array.isArray(snap.waitingSteps) && snap.waitingSteps.length > 0)
+      || (summary && Array.isArray(summary.waitingSteps) && summary.waitingSteps.length > 0);
+    if (st === 2 || st === 4 || waitingSteps) {
+      return { known: true, running: true, provider: found ? found.provider : null, snap: snap };
+    }
+
+    // 2. Scan active child trajectories (real subagents vs /btw side questions)
+    var hasActiveRealSubagent = false;
+    var hasActiveSideQuestion = false;
+    if (cid && summaries) {
+      var keys = Object.keys(summaries);
+      for (var i = 0; i < keys.length; i++) {
+        var childId = keys[i];
+        if (!childId || childId === cid) continue;
+        var entry = summaries[childId];
+        if (!entry || isAutoCommitTrajectory(entry) || !belongsToConversation(summaries, childId, cid)) continue;
+        var childStatus = inspectTrajectorySummary(entry);
+        if (!childStatus || !childStatus.active) continue;
+        if (isSideQuestionSummary(entry)) hasActiveSideQuestion = true;
+        else hasActiveRealSubagent = true;
+      }
+    }
+
+    // Real running subagent always lights up the parent composer beam (even if parent turned idle with terminationReason=2/4).
+    if (hasActiveRealSubagent) {
+      return { known: true, running: true, provider: found ? found.provider : null, snap: snap };
+    }
+
+    // 3. Background task with notFullyIdle on either Redux summary or live snapshot (matches agy-powertools):
+    //    - Must NOT fire on terminal terminationReason (guards stale notFullyIdle)
+    //    - Must NOT fire when ONLY /btw side questions are running
+    var notFullyIdle = Boolean((summary && summary.notFullyIdle) || (snap && snap.notFullyIdle));
+    var onlySideQuestions = hasActiveSideQuestion && !hasActiveRealSubagent;
+    var running = Boolean(st === 1 && !isTerminalExecReason(tr) && notFullyIdle && !onlySideQuestions);
+    return { known: true, running: running, provider: found ? found.provider : null, snap: snap };
+  }
+
+  function getSidebarConversationRunStatus(convId) {
+    if (!convId) return "";
+    var summaries = getReduxSummaries();
+    if (!summaries) return "";
+    var own = summaries[convId];
+    var status = "";
+    if (own && !isAutoCommitTrajectory(own)) {
+      var ownSt = inspectTrajectorySummary(own);
+      if (ownSt && ownSt.active) {
+        status = ownSt.waiting ? "waiting" : "running";
+      }
+    }
+    var keys = Object.keys(summaries);
+    for (var i = 0; i < keys.length; i++) {
+      var id = keys[i];
+      if (!id || id === convId) continue;
+      var entry = summaries[id];
+      if (!entry || isAutoCommitTrajectory(entry)) continue;
+      if (rootIdOfSummary(summaries, id) !== convId && !belongsToConversation(summaries, id, convId)) continue;
+      var chSt = inspectTrajectorySummary(entry);
+      if (!chSt || !chSt.active) continue;
+      if (chSt.waiting) return "waiting";
+      status = "running";
+    }
+    return status;
+  }
+
+  window.__agyPowertoolsExec = {
+    evalComposerRunning: function (convId, inputBox) {
+      var r = evaluateComposerRunning(convId, inputBox);
+      return r.known ? r.running : null;
+    },
+    runningSidebarStatus: getSidebarConversationRunStatus,
+    discoverSubagents: discoverConversationSubagents
+  };
 
   function fetchContext(convId, fresh) {
     if (!convId) return Promise.resolve(null);
@@ -3002,25 +3194,11 @@
   }
 
   function extractComposerAgentMetrics(inputBox, convId) {
-    var F = window.__agyFiber;
-    if (!F || typeof F.agentState !== "function") {
-      return { provider: null, usage: null, compacted: false, running: false };
-    }
-    var found = F.agentState(inputBox, convId);
-    var snap = found && found.state ? found.state : null;
-    if (!snap) {
-      return { provider: found ? found.provider : null, usage: null, compacted: false, running: false };
-    }
-    var usage = snap.contextWindowUsage || null;
-    var st = snap.status;
-    var tr = snap.executorMetadata && snap.executorMetadata.terminationReason;
-    var running = Boolean(
-      st === 2 ||
-      st === 4 ||
-      (st === 1 && tr !== 1 && tr !== 2 && tr !== 3 && tr !== 6 && tr !== 11 && Boolean(snap.notFullyIdle))
-    );
+    var ev = evaluateComposerRunning(convId, inputBox);
+    var snap = ev.snap;
+    var usage = snap ? (snap.contextWindowUsage || null) : null;
     var compacted = false;
-    if (usage) {
+    if (snap && usage) {
       var steps = (snap.trajectorySlice && snap.trajectorySlice.stepsInSlice) || [];
       for (var i = steps.length - 1; i >= 0; i--) {
         var f = steps[i];
@@ -3034,7 +3212,7 @@
         }
       }
     }
-    return { provider: found.provider || null, usage: usage, compacted: compacted, running: running };
+    return { provider: ev.provider || null, usage: usage, compacted: compacted, running: Boolean(ev.running) };
   }
 
   function findNativeContextIndicator(inputBox) {
@@ -3109,6 +3287,8 @@
     R.useEffect(function () {
       var unsub = null;
       var subscribedProvider = null;
+      var unsubStore = null;
+      var subscribedStore = null;
       var sync = function () {
         var cid = currentRouteConversationId();
         var m = extractComposerAgentMetrics(inputBox, cid);
@@ -3116,6 +3296,12 @@
           if (unsub) { try { unsub(); } catch (_) {} unsub = null; }
           subscribedProvider = m.provider;
           try { unsub = m.provider.subscribe(sync); } catch (_) { unsub = null; }
+        }
+        var reduxStore = window.__agyFiber && typeof window.__agyFiber.store === "function" ? window.__agyFiber.store(inputBox) : null;
+        if (reduxStore && reduxStore !== subscribedStore && typeof reduxStore.subscribe === "function") {
+          if (unsubStore) { try { unsubStore(); } catch (_) {} unsubStore = null; }
+          subscribedStore = reduxStore;
+          try { unsubStore = reduxStore.subscribe(sync); } catch (_) { unsubStore = null; }
         }
         setSnap(function (prev) {
           if (prev.convId === cid && prev.usage === m.usage && prev.compacted === m.compacted && prev.running === m.running) {
@@ -3131,6 +3317,7 @@
         clearInterval(timer);
         window.removeEventListener("popstate", sync);
         if (unsub) { try { unsub(); } catch (_) {} }
+        if (unsubStore) { try { unsubStore(); } catch (_) {} }
       };
     }, [inputBox]);
 
