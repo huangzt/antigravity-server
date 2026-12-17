@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 允许明文 HTTP 访问局域网 IP（如 http://192.168.x.x:port，对照 iOS 的 HTTP LAN 直连）。
+     Android NSC 的 <domain> 不支持数字 IP / CIDR，所以只能在 base-config 放开明文；
+     公网域名应始终走 HTTPS（ServerConfig.normalizeOrigin 对非局域网地址默认补 https://）。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!-- Debug 包额外信任用户安装的证书，方便调试局域网自签 HTTPS -->
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

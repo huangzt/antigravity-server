@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 边到边全屏、无 ActionBar；平台主题，不引入 AppCompat/Material。
+         运行时各 Activity 调用 enableEdgeToEdge() 处理系统栏图标颜色与刘海区域。 -->
+    <style name="Theme.Antigravity" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/agy_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
