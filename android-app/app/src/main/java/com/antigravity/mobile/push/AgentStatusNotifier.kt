@@ -90,6 +90,8 @@ object AgentStatusNotifier {
 
     private val lock = Any()
     private val tracked = HashMap<String, AgentStatus>()
+    /** 每个对话最近一条 FCM status 的服务端 sentAt。乱序判断只拿服务端时间和服务端时间比，不受手机时钟偏差影响。 */
+    private val lastFcmSentAt = HashMap<String, Long>()
     private var promotedId: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -257,8 +259,13 @@ object AgentStatusNotifier {
         if (cfg != null && !cfg.liveActivityEnabled) return true // 用户关了状态通知：吞掉，不显示
         val incoming = payload.status
         val prev = synchronized(lock) { tracked[incoming.cascadeId] } ?: restoreFromSystem(ctx, incoming.cascadeId)
-        // FCM 不保证顺序：比当前卡片旧的更新直接丢弃
-        if (prev != null && incoming.lastUpdatedMs < prev.lastUpdatedMs) return true
+        // FCM 不保证顺序：sentAt 比这个对话上一条 FCM 更早的直接丢弃
+        val stale = synchronized(lock) {
+            val isStale = isStaleFcm(payload.sentAtMs, lastFcmSentAt[incoming.cascadeId])
+            if (!isStale) payload.sentAtMs?.let { lastFcmSentAt[incoming.cascadeId] = it }
+            isStale
+        }
+        if (stale) return true
         val merged = if (prev != null && !prev.status.isEnded && !incoming.status.isEnded) {
             // FCM 精简负载不带开始时间和后台任务详情：沿用快照里拿到的开始时间，计时器不跳
             incoming.copy(startedAtMs = incoming.startedAtMs ?: prev.startedAtMs)
@@ -347,6 +354,7 @@ object AgentStatusNotifier {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         synchronized(lock) {
             tracked.clear()
+            lastFcmSentAt.clear()
             promotedId = null
         }
         runCatching {
@@ -538,7 +546,12 @@ object AgentStatusNotifier {
 
     private fun pruneLocked(now: Long) {
         tracked.entries.removeAll { (_, v) -> v.status.isEnded && now - v.lastUpdatedMs > TRACK_PRUNE_MS }
+        lastFcmSentAt.entries.removeAll { (_, t) -> now - t > TRACK_PRUNE_MS }
     }
+
+    /** 两条都带服务端 sentAt 且新来的更早时才算乱序；缺 sentAt 时不丢（兼容旧服务端）。 */
+    internal fun isStaleFcm(sentAtMs: Long?, lastSentAtMs: Long?): Boolean =
+        sentAtMs != null && lastSentAtMs != null && sentAtMs < lastSentAtMs
 
     private fun tagFor(cascadeId: String) = TAG_PREFIX + cascadeId
 

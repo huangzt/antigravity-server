@@ -1,6 +1,10 @@
 package com.antigravity.mobile.push
 
+import com.antigravity.mobile.model.AgyEndpoints
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,6 +76,31 @@ class PushDeepLinkTest {
         assertNull(PushHttp.extractCookie("other=1", "agy_session"))
         assertNull(PushHttp.extractCookie(null, "agy_session"))
         assertNull(PushHttp.extractCookie("", "agy_session"))
+    }
+
+    @Test
+    fun publicCleartext_blockedWithoutNetwork() = runBlocking {
+        for (origin in listOf("http://example.com", "http://agy.example.com:8080/", "HTTP://Example.COM")) {
+            val g = PushHttp.get(origin, AgyEndpoints.PUSH_CONFIG)
+            assertTrue(origin, g.blocked)
+            assertFalse(g.isSuccess)
+            assertEquals(0, g.code)
+            val p = PushHttp.postJson(origin, AgyEndpoints.FCM_REGISTER, JSONObject().put("token", "t"))
+            assertTrue(origin, p.blocked)
+            assertEquals(PushHttp.MSG_CLEARTEXT_BLOCKED, PushHttp.describeFailure(p, "x"))
+        }
+        // 非 http/https 也不发
+        assertTrue(PushHttp.get("ftp://192.168.1.2", "/").blocked)
+    }
+
+    @Test
+    fun publicCleartext_registerAndUnregisterRefused() = runBlocking {
+        val r = PushManager.registerWithServer("http://example.com", "tok", "Pixel 8")
+        assertFalse(r.ok)
+        assertFalse(r.configured)
+        assertEquals(PushHttp.MSG_CLEARTEXT_BLOCKED, r.error)
+        assertEquals(PushHttp.MSG_CLEARTEXT_BLOCKED, PushManager.state.value.registrationError)
+        assertFalse(PushManager.unregisterFromServer("http://example.com", "tok"))
     }
 
     @Test

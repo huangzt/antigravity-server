@@ -148,6 +148,16 @@ class PushStatusContentTest {
     }
 
     @Test
+    fun fcmOrdering_usesServerClockOnly() {
+        assertFalse(AgentStatusNotifier.isStaleFcm(null, null))
+        assertFalse(AgentStatusNotifier.isStaleFcm(t0, null))       // 第一条
+        assertFalse(AgentStatusNotifier.isStaleFcm(null, t0))       // 旧服务端不带 sentAt
+        assertFalse(AgentStatusNotifier.isStaleFcm(t0 + 1, t0))
+        assertFalse(AgentStatusNotifier.isStaleFcm(t0, t0))
+        assertTrue(AgentStatusNotifier.isStaleFcm(t0 - 1, t0))
+    }
+
+    @Test
     fun awaitingApproval_helper() {
         assertTrue(AgentStatusContent.isAwaitingApproval(st(Status.WAITING_APPROVAL)))
         assertTrue(AgentStatusContent.isAwaitingApproval(st(Status.RUNNING, pending = true)))
