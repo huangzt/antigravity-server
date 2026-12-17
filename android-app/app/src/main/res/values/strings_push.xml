@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- push 模块的通知渠道名（系统设置 → 通知 里可见）。归 push-android 维护。 -->
+<resources>
+    <string name="push_channel_alerts">任务通知</string>
+    <string name="push_channel_alerts_desc">任务完成等普通提醒</string>
+    <string name="push_channel_alerts_urgent">需要你处理</string>
+    <string name="push_channel_alerts_urgent_desc">等待批准、任务出错等需要尽快处理的提醒</string>
+    <string name="push_channel_agent_status">任务运行状态</string>
+    <string name="push_channel_agent_status_desc">正在运行的任务的常驻状态，显示进度和当前操作</string>
+    <string name="push_channel_agent_status_urgent">等待批准的任务</string>
+    <string name="push_channel_agent_status_urgent_desc">任务等你批准时的状态通知</string>
+</resources>

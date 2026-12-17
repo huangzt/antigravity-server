@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16 Live Update（promoted ongoing 状态通知），普通权限，系统设置里可关 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- 网页麦克风（对应 iOS 的媒体权限） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -46,7 +51,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- TODO(webshell): 自定义 scheme 深链，对照 iOS AppViewModel.handleIncomingURL -->
+            <!-- 自定义协议深链 antigravity://c/<id>、antigravity://home，对照 iOS Info.plist 与 AppViewModel.handleIncomingURL -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="antigravity" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -60,6 +71,17 @@
         <activity
             android:name=".ui.QrScanActivity"
             android:exported="false" />
+
+        <!-- 网页上传时拍照用 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/agy_file_paths" />
+        </provider>
 
         <service
             android:name=".push.AgyFirebaseMessagingService"
