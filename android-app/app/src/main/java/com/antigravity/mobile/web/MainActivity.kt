@@ -227,7 +227,8 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
             rootContainer.addView(it)
         }
 
-        // 边到边全屏同时正确避让状态栏、刘海、底部手势条与软键盘（输入框不被键盘遮挡）
+        // 边到边全屏同时正确避让状态栏、刘海、底部手势条与软键盘（输入框不被键盘遮挡）；
+        // 返回 CONSUMED 防止 Chromium WebView 再次收到同一份 insets 导致 env(safe-area-inset-top) 叠成双倍空白。
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
@@ -239,7 +240,7 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
             cleartextOverlay.updatePadding(bars.left + dp(24), bars.top + dp(24), bars.right + dp(24), bars.bottom + dp(24))
             (toastBanner.layoutParams as FrameLayout.LayoutParams).topMargin = bars.top + dp(10)
             toastBanner.requestLayout()
-            insets
+            WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(rootContainer)
     }
@@ -415,6 +416,8 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
         )
         syncAllowedOrigins(vm.state.value)
         shell.installBridge(bridge)
+        // 双保险：避免 WebView 自身再将系统栏 insets 映射进 CSS env(safe-area-inset-*)
+        ViewCompat.setOnApplyWindowInsetsListener(shell.webView) { _, _ -> WindowInsetsCompat.CONSUMED }
         webHost.addView(shell.webView)
     }
 
