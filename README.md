@@ -29,9 +29,11 @@ Built on top of the excellent [`AFSlayer/antigravity-server`](https://github.com
 | **Native iOS Companion App (`ios-app/`)** | Not available | **Zero-Dependency SwiftUI Shell + Native APNs (`.p8`)** — true fullscreen with zero Safari chrome on LAN IPs, automatic LAN ↔ Public failover, native `UIPasteboard` clipboard, and pure-Go HTTP/2 APNs push with `/c/<id>` deep links ([Setup Guide](ios-app/README.md)) |
 | **Standalone 12-Language Enhance Hub** | Mixed into Settings or English-only | **Clean & Independent UI** — official Settings stays 100% untouched; Accounts & Quotas, Glow & Motion, Push Alerts, Compact Layout, and **all 12 Powertools languages** live in a dedicated adaptive Dark/Light Hub (accessible from the top-right `✨` button or right beside the composer context ring) |
 
-### ⚡ 2-Minute Quick Start (macOS / Desktop 2.34+ Companion)
+### ⚡ 2-Minute Quick Start (Mac / Windows Prebuilt Releases or Source)
 
-Keep your Antigravity Desktop app running — no need to close it or run a separate Linux server:
+> 📘 **Prebuilt binaries & one-click scripts**: Download ready-to-run Mac / Windows archives (with `start-mac.sh`, `start-windows.bat`, and the universal Android APK) from [GitHub Releases](https://github.com/huangzt/antigravity-server/releases/latest), or read the [Chinese Quick-Start Guide (Mac/Windows, Tailscale, Powertools)](docs/quick-start-zh.md).
+
+Or build from source while keeping your Antigravity Desktop app running — no need to close it or run a separate Linux server:
 
 ```bash
 git clone https://github.com/huangzt/antigravity-server.git
@@ -93,7 +95,7 @@ The two are not exclusive. `agy-server` only enables the same `remoteControlEnab
 Run Antigravity on a headless Linux instance (Oracle Cloud Free Tier, AWS, DigitalOcean, or a home server):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AFSlayer/antigravity-server/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huangzt/antigravity-server/main/scripts/install.sh | bash
 ```
 
 The installer:

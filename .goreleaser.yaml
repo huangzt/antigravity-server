@@ -52,8 +52,18 @@ archives:
         formats: [zip]
     files:
       - README.md
+      - README.zh-CN.md
       - LICENSE
       - DISCLAIMER.md
+      - src: docs/quick-start-zh.md
+        dst: .
+        strip_parent: true
+      - src: scripts/start-mac.sh
+        dst: .
+        strip_parent: true
+      - src: scripts/start-windows.bat
+        dst: .
+        strip_parent: true
 
 checksum:
   name_template: checksums.txt
@@ -74,20 +84,33 @@ release:
   draft: false
   prerelease: auto
   footer: |
-    ## Install
+    ## 快速安装与使用 / Quick Start
 
-    **Linux server (always-on Antigravity)**
+    ### Mac / Windows 桌面伴侣模式（推荐，无需域名）
+
+    1. 下载下方对应系统的压缩包（Mac Apple Silicon 选 `darwin_arm64`，Intel Mac 选 `darwin_amd64`，Windows 选 `windows_amd64`），解压即可。
+    2. 保持电脑上的 **Antigravity 桌面应用** 处于打开状态。
+    3. 一键启动：
+       - **Mac**：在解压目录运行 `./start-mac.sh`（自动解除系统拦截并启动服务）
+       - **Windows**：双击解压目录里的 `start-windows.bat`
+    4. 详细中文说明（含 **Tailscale 无域名外网直连**、**免费 HTTPS/Web Push** 与 **Powertools 插件联动**）见压缩包内的 `quick-start-zh.md` 或仓库 [docs/quick-start-zh.md](https://github.com/huangzt/antigravity-server/blob/main/docs/quick-start-zh.md)。
+
+    **一行命令安装（可选）：**
 
     ```bash
-    curl -fsSL https://raw.githubusercontent.com/AFSlayer/antigravity-server/main/scripts/install.sh | bash
+    # macOS / Linux
+    curl -fsSL https://raw.githubusercontent.com/huangzt/antigravity-server/main/scripts/install-desktop.sh | bash
     ```
 
-    **The desktop companion no longer works.**
-    Since 2.34.0 the Antigravity desktop app keeps its language server's access token
-    from other programs, and the app updates itself, so `agy-server` cannot connect to
-    it and the web UI stays blank. To reach
-    the Antigravity on your desktop from a phone, use Google's official remote at
-    `antigravity.google.com`. See [#98](https://github.com/AFSlayer/antigravity-server/issues/98).
+    ```powershell
+    # Windows (PowerShell)
+    irm https://raw.githubusercontent.com/huangzt/antigravity-server/main/scripts/install-desktop.ps1 | iex
+    ```
 
-    These builds are not code-signed, so macOS and Windows will warn you about an
-    unidentified developer if you download an archive by hand.
+    ### Linux 无头服务器模式
+
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/huangzt/antigravity-server/main/scripts/install.sh | bash
+    ```
+
+    > 注：二进制包未做商业代码签名，手动下载时 macOS / Windows 可能会提示未知开发者，使用内置一键脚本或上述安装命令会自动解除拦截。

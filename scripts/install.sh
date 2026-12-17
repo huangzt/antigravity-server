@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="AFSlayer/antigravity-server"
+REPO="huangzt/antigravity-server"
 RELEASES_URL="https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases"
 DOWNLOAD_PAGE="https://antigravity.google/download"
 

@@ -29,9 +29,11 @@
 | **iOS 原生伴侣壳 App（`ios-app/`）** | 无 | **零依赖 SwiftUI 原生壳 + 纯 Go APNs (`.p8`) 推送** —— 切内网 IP 也全程真全屏无浏览器栏、冷启动/切前台自动抢跑测速切换内外网、原生剪贴板与震动反馈，点锁屏通知直达对应会话（[配置指南](ios-app/README.md)） |
 | **独立 12 国语言「增强中心」** | 无，或混在官方设置项中 | **零侵入官方设置界面** —— 官方「设置」保持纯净；账号额度、流光动效、推送提醒、紧凑排版与 **全部 12 种 Powertools 语言** 全部收敛在自适应深浅色的独立弹窗中（顶栏 `✨` 图标或输入框圆圈右侧一键打开） |
 
-### ⚡ 2 分钟快速上手（macOS / 桌面端 2.34+ 共存模式）
+### ⚡ 2 分钟快速上手（Mac / Windows 直接下载运行，无需域名）
 
-无需关闭电脑上的 Antigravity 桌面应用，也无需另租服务器：
+> 📘 **同事/新手开箱即用**：直接前往 [GitHub Releases](https://github.com/huangzt/antigravity-server/releases/latest) 下载对应系统的压缩包（内置 `start-mac.sh` / `start-windows.bat` 一键启动脚本和通用版安卓 APK），完整图文步骤见 **[中文快速上手指南（含 Mac/Windows、Tailscale 无域名直连与 Powertools 说明）](docs/quick-start-zh.md)**。
+
+如果想从源码自行编译运行（无需关闭电脑上的 Antigravity 桌面应用）：
 
 ```bash
 git clone https://github.com/huangzt/antigravity-server.git
@@ -93,7 +95,7 @@ Google 现已在 `antigravity.google.com` 推出官方远程桥接：用同一�
 在无头 Linux 实例（Oracle Cloud 免费层、AWS、DigitalOcean 或家庭服务器）上运行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AFSlayer/antigravity-server/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huangzt/antigravity-server/main/scripts/install.sh | bash
 ```
 
 安装脚本执行过程：

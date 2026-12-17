@@ -15,7 +15,7 @@ var version = "dev"
 const usage = `Antigravity Server — self-hosted cloud & mobile server for Google Antigravity.
 
 Usage:
-  agy-server [flags]            Desktop companion mode, which no longer works
+  agy-server [flags]            Desktop companion mode (connects to running Antigravity Desktop 2.34+)
   agy-server serve [flags]      Run headless on a server (personal cloud Antigravity)
   agy-server doctor             Check the setup and report what is wrong
   agy-server config [flags]     Save options to config.json without starting
@@ -41,7 +41,7 @@ Environment:
   AGY_LANGUAGE_SERVER, AGY_IDE_VERSION, AGY_TRUSTED_PROXIES, AGY_SESSION_DAYS,
   AGY_HOME, AGY_WS_RELAY, AGY_DISABLE_PATCHES, AGY_DEBUG
 
-Docs: https://github.com/AFSlayer/antigravity-server
+Docs: https://github.com/huangzt/antigravity-server
 `
 
 func main() {

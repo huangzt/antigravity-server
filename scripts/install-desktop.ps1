@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = 'AFSlayer/antigravity-server'
+$repo = 'huangzt/antigravity-server'
 
 function Write-Step($message) { Write-Host "  $([char]0x2713) $message" -ForegroundColor Green }
 function Write-Info($message) { Write-Host "  $message" }
@@ -18,14 +18,8 @@ function Write-Fail($message) {
 }
 
 Write-Host ""
-Write-Host "  Antigravity Server" -ForegroundColor White
-Write-Host ""
-Write-Host "  ! The desktop companion no longer works." -ForegroundColor Yellow
-Write-Host "    Since 2.34.0 the Antigravity desktop app keeps its language server's access token"
-Write-Host "    from other programs, and the app updates itself, so agy-server cannot connect to it"
-Write-Host "    and the web UI stays blank."
-Write-Host "    Use Google's official remote at antigravity.google.com instead." -ForegroundColor DarkGray
-Write-Host "    https://github.com/AFSlayer/antigravity-server/issues/98" -ForegroundColor DarkGray
+Write-Host "  Antigravity Server (Enhanced Fork)" -ForegroundColor White
+Write-Host "  Desktop Companion restored for Antigravity 2.34+ / 2.36+." -ForegroundColor DarkGray
 Write-Host ""
 
 $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
@@ -64,9 +58,15 @@ try {
         Write-Step 'Added it to your PATH (restart your terminal to use "agy-server")'
     }
 
-    # -NoStart is kept so that older instructions still run; it never starts now.
+    $startBat = Join-Path $work 'start-windows.bat'
+    if (Test-Path $startBat) {
+        Copy-Item -Path $startBat -Destination (Join-Path $Dir 'start-windows.bat') -Force
+        Unblock-File -Path (Join-Path $Dir 'start-windows.bat') -ErrorAction SilentlyContinue
+    }
+
     Write-Host ""
-    Write-Info 'Not started, since it cannot attach to the desktop app, as noted above.'
+    Write-Info 'Keep Antigravity Desktop open, then run "agy-server" (or double-click start-windows.bat).'
+    Write-Host "  Docs: https://github.com/$repo/blob/main/docs/quick-start-zh.md" -ForegroundColor DarkGray
     Write-Host ""
 } finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

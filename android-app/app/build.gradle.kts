@@ -5,9 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// FCM：只有存在 google-services.json 时才启用 Google Services 插件（照 antigravity-mobile/android 的做法），
-// 没有这个文件时照常编译。运行时用 BuildConfig.HAS_FIREBASE_CONFIG 判断能否取 FCM token。
-val hasGoogleServicesConfig = listOf(
+// FCM：只有存在 google-services.json 且未传入 -PskipGoogleServices=true 时才启用 Google Services 插件，
+// 没有这个文件（或编译通用无私钥版 APK）时照常编译。运行时用 BuildConfig.HAS_FIREBASE_CONFIG 判断能否取 FCM token。
+val skipGoogleServices = findProperty("skipGoogleServices")?.toString()?.toBooleanStrictOrNull() == true
+val hasGoogleServicesConfig = !skipGoogleServices && listOf(
     "google-services.json",
     "src/debug/google-services.json",
     "src/release/google-services.json",

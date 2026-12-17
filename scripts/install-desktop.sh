@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="AFSlayer/antigravity-server"
+REPO="huangzt/antigravity-server"
 BINARY_URL="${AGY_BINARY_URL:-}"
 
 BOLD=$'\033[1m'
@@ -73,13 +73,8 @@ pick_target_dir() {
   fi
 }
 
-printf '\n  %sAntigravity Server%s\n\n' "$BOLD" "$OFF"
-say "${YELLOW}!${OFF} ${BOLD}The desktop companion no longer works.${OFF}"
-say "  Since 2.34.0 the Antigravity desktop app keeps its language server's access token"
-say "  from other programs, and the app updates itself, so agy-server cannot connect to it"
-say "  and the web UI stays blank."
-say "  ${DIM}Use Google's official remote at antigravity.google.com instead.${OFF}"
-say "  ${DIM}https://github.com/AFSlayer/antigravity-server/issues/98${OFF}"
+printf '\n  %sAntigravity Server (Enhanced Fork)%s\n\n' "$BOLD" "$OFF"
+say "Desktop Companion restored for Antigravity 2.34+ / 2.36+."
 printf '\n'
 
 TARGET_DIR="$(pick_target_dir)"
@@ -115,5 +110,7 @@ case ":$PATH:" in
 esac
 
 printf '\n'
-say "Not started, since it cannot attach to the desktop app, as noted above."
+say "Keep Antigravity Desktop open, then start with:"
+say "  ${CYAN}agy-server${OFF}"
+say "${DIM}Docs: https://github.com/$REPO/blob/main/docs/quick-start-zh.md${OFF}"
 printf '\n'
