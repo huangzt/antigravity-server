@@ -581,6 +581,15 @@ func (r *runner) start(runCtx context.Context) error {
 				pushSender.WithLiveActivity(webpush.NewLiveActivityDispatcher(apnsSender, laStore))
 			}
 		}
+		// Native Android FCM push is independent of APNs: a missing or broken
+		// fcm.json only disables Android delivery (registrations still persist).
+		fcmSender, ferr := webpush.LoadFCMFromEnvOrFile(r.cfg.Path("fcm.json"), r.cfg.Path("fcm-devices.json"))
+		if ferr != nil {
+			warn("native Android FCM push disabled: %v", ferr)
+		}
+		if fcmSender != nil {
+			pushSender.WithFCM(fcmSender)
+		}
 		webpush.NewHandler(vapid, pushStore, pushSender).WithSameOrigin(trusted, r.cfg.PublicURL).Register(publicMux)
 		pushWatcher := webpush.NewWatcher(instance, pushSender, 3*time.Second)
 		startBackground(func() {

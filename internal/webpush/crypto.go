@@ -271,6 +271,9 @@ type Notification struct {
 	CascadeID         string `json:"cascadeId,omitempty"`
 	Tag               string `json:"tag,omitempty"`
 	InterruptionLevel string `json:"interruptionLevel,omitempty"` // "active" | "time-sensitive"
+	// Status is the agent state this alert reports (WAITING_APPROVAL |
+	// COMPLETED | FAILED). Forwarded to Android FCM data messages.
+	Status string `json:"status,omitempty"`
 }
 
 // ErrSubscriptionGone indicates the push service permanently rejected the

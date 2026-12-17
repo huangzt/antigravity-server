@@ -89,6 +89,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(APNSRegisterPath, h.handleAPNSRegister)
 	mux.HandleFunc(APNSUnregisterPath, h.handleAPNSUnregister)
 	mux.HandleFunc(APNSTestPath, h.handleAPNSTest)
+	mux.HandleFunc(FCMRegisterPath, h.handleFCMRegister)
+	mux.HandleFunc(FCMUnregisterPath, h.handleFCMUnregister)
+	mux.HandleFunc(FCMTestPath, h.handleFCMTest)
 	mux.HandleFunc(APNSLiveActivityRegisterPath, h.handleLiveActivityRegister)
 	mux.HandleFunc(APNSLiveActivityUnregisterPath, h.handleLiveActivityUnregister)
 	mux.HandleFunc(APNSLiveActivityTestPath, h.handleLiveActivityTest)
@@ -160,12 +163,22 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if h.sender != nil && h.sender.LiveActivity() != nil && h.sender.LiveActivity().Store() != nil {
 		liveActivityDevices = h.sender.LiveActivity().Store().ActiveTargetCount()
 	}
+	fcmConfigured := false
+	fcmDevices := 0
+	if h.sender != nil && h.sender.FCM() != nil {
+		fcmConfigured = h.sender.FCM().Configured()
+		if st := h.sender.FCM().Store(); st != nil {
+			fcmDevices = st.Count()
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"publicKey":               h.vapid.PublicKey,
 		"subscribedCount":         h.store.Count(),
 		"apnsConfigured":          apnsConfigured,
 		"apnsDeviceCount":         apnsDevices,
 		"liveActivityDeviceCount": liveActivityDevices,
+		"fcmConfigured":           fcmConfigured,
+		"fcmDeviceCount":          fcmDevices,
 		"enabled":                 true,
 	})
 }
@@ -293,14 +306,18 @@ func (h *Handler) handleAPNSRegister(w http.ResponseWriter, r *http.Request) {
 	if !h.checkSameOrigin(w, r) {
 		return
 	}
-	apns := h.sender.APNS()
-	if apns == nil || apns.Store() == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "服务端未初始化 APNs 存储"})
-		return
-	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求无效"})
+		return
+	}
+	if isAndroidPlatform(body) {
+		h.registerFCM(w, r, body)
+		return
+	}
+	apns := h.sender.APNS()
+	if apns == nil || apns.Store() == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "服务端未初始化 APNs 存储"})
 		return
 	}
 	var req struct {
@@ -339,12 +356,16 @@ func (h *Handler) handleAPNSUnregister(w http.ResponseWriter, r *http.Request) {
 	if !h.checkSameOrigin(w, r) {
 		return
 	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	if isAndroidPlatform(body) {
+		h.unregisterFCM(w, body)
+		return
+	}
 	apns := h.sender.APNS()
 	if apns == nil || apns.Store() == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 	var req struct {
 		Token string `json:"token"`
 	}
@@ -364,12 +385,16 @@ func (h *Handler) handleAPNSTest(w http.ResponseWriter, r *http.Request) {
 	if !h.checkSameOrigin(w, r) {
 		return
 	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	if isAndroidPlatform(body) {
+		h.testFCM(w, r, body)
+		return
+	}
 	apns := h.sender.APNS()
 	if apns == nil || !apns.Configured() {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "服务端尚未配置 APNs .p8 推送密钥（请配置 ~/.agy-remote/apns.json）"})
 		return
 	}
-	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 	var req struct {
 		Token string `json:"token"`
 		URL   string `json:"url"`
@@ -396,6 +421,162 @@ func (h *Handler) handleAPNSTest(w http.ResponseWriter, r *http.Request) {
 	sent, err := apns.Broadcast(r.Context(), note)
 	if sent == 0 {
 		msg := "没有已注册的 iOS 原生设备"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": msg})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": sent})
+}
+
+// isAndroidPlatform reports whether a native registration body targets
+// Android ("platform":"android"), so the APNs routes can delegate to FCM.
+func isAndroidPlatform(body []byte) bool {
+	var req struct {
+		Platform string `json:"platform"`
+	}
+	_ = json.Unmarshal(body, &req)
+	return strings.EqualFold(strings.TrimSpace(req.Platform), "android")
+}
+
+func (h *Handler) fcmOrError(w http.ResponseWriter) *FCMSender {
+	if h.sender == nil || h.sender.FCM() == nil || h.sender.FCM().Store() == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "服务端未初始化 FCM 存储"})
+		return nil
+	}
+	return h.sender.FCM()
+}
+
+func (h *Handler) handleFCMRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求无效"})
+		return
+	}
+	h.registerFCM(w, r, body)
+}
+
+func (h *Handler) registerFCM(w http.ResponseWriter, r *http.Request, body []byte) {
+	fcm := h.fcmOrError(w)
+	if fcm == nil {
+		return
+	}
+	var req struct {
+		Token    string `json:"token"`
+		Label    string `json:"label"`
+		Platform string `json:"platform"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "参数格式不正确"})
+		return
+	}
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		label = "Android App"
+	}
+	if runes := []rune(label); len(runes) > 64 {
+		label = string(runes[:64])
+	}
+	if err := fcm.Store().Upsert(FCMDevice{
+		Token:    req.Token,
+		Platform: "android",
+		Label:    label,
+	}); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"fcmConfigured": fcm.Configured(),
+		"deviceCount":   fcm.Store().Count(),
+	})
+}
+
+func (h *Handler) handleFCMUnregister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 8192))
+	h.unregisterFCM(w, body)
+}
+
+func (h *Handler) unregisterFCM(w http.ResponseWriter, body []byte) {
+	if h.sender == nil || h.sender.FCM() == nil || h.sender.FCM().Store() == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	store := h.sender.FCM().Store()
+	var req struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(body, &req)
+	_ = store.Remove(req.Token)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"deviceCount": store.Count(),
+	})
+}
+
+func (h *Handler) handleFCMTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	if !h.checkSameOrigin(w, r) {
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 8192))
+	h.testFCM(w, r, body)
+}
+
+func (h *Handler) testFCM(w http.ResponseWriter, r *http.Request, body []byte) {
+	var fcm *FCMSender
+	if h.sender != nil {
+		fcm = h.sender.FCM()
+	}
+	if fcm == nil || !fcm.Configured() {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "服务端尚未配置 FCM 服务账号（请配置 ~/.agy-remote/fcm.json）"})
+		return
+	}
+	var req struct {
+		Token string `json:"token"`
+		URL   string `json:"url"`
+	}
+	_ = json.Unmarshal(body, &req)
+	targetURL := "/"
+	if u := strings.TrimSpace(req.URL); strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") && !strings.HasPrefix(u, "/__agy/") {
+		targetURL = u
+	}
+	note := Notification{
+		Title:     "Antigravity 安卓推送测试成功",
+		Body:      "点击通知可直接回到对应对话。",
+		URL:       targetURL,
+		CascadeID: conversationIDFromURL(targetURL),
+		Tag:       "agy-fcm-test",
+	}
+	if tok := strings.TrimSpace(req.Token); tok != "" {
+		if err := fcm.SendToToken(r.Context(), tok, note); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": 1})
+		return
+	}
+	sent, err := fcm.Broadcast(r.Context(), note)
+	if sent == 0 {
+		msg := "没有已注册的安卓原生设备"
 		if err != nil {
 			msg = err.Error()
 		}

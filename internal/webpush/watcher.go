@@ -26,6 +26,7 @@ type Sender struct {
 	vapid        *VAPIDKeys
 	store        *Store
 	apns         *APNSSender
+	fcm          *FCMSender
 	liveActivity *LiveActivityDispatcher
 	subject      string
 	client       *http.Client
@@ -74,6 +75,18 @@ func (s *Sender) APNS() *APNSSender {
 	return s.apns
 }
 
+// WithFCM attaches a native Android FCM sender so broadcasts also reach
+// registered Android app devices.
+func (s *Sender) WithFCM(fcm *FCMSender) *Sender {
+	s.fcm = fcm
+	return s
+}
+
+// FCM returns the native Android FCM sender, if any.
+func (s *Sender) FCM() *FCMSender {
+	return s.fcm
+}
+
 // WithLiveActivity attaches an APNs Live Activity dispatcher for Dynamic Island
 // and Lock Screen live status cards.
 func (s *Sender) WithLiveActivity(la *LiveActivityDispatcher) *Sender {
@@ -95,6 +108,9 @@ func (s *Sender) SubscriberCount() int {
 	}
 	if s.apns != nil && s.apns.Configured() && s.apns.Store() != nil {
 		n += s.apns.Store().Count()
+	}
+	if s.fcm != nil && s.fcm.Configured() && s.fcm.Store() != nil {
+		n += s.fcm.Store().Count()
 	}
 	if s.liveActivity != nil && s.liveActivity.Active() {
 		n += s.liveActivity.Store().ActiveTargetCount()
@@ -142,6 +158,20 @@ func (s *Sender) Broadcast(ctx context.Context, note Notification) (sent int, la
 			sent += apnsSent
 			if apnsErr != nil {
 				lastErr = apnsErr
+			}
+			mu.Unlock()
+		}()
+	}
+
+	if s.fcm != nil && s.fcm.Configured() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fcmSent, fcmErr := s.fcm.Broadcast(ctx, note)
+			mu.Lock()
+			sent += fcmSent
+			if fcmErr != nil {
+				lastErr = fcmErr
 			}
 			mu.Unlock()
 		}()
@@ -635,6 +665,7 @@ func (w *Watcher) processFrame(ctx context.Context, frame *summaryStreamFrame) {
 				CascadeID:         targetID,
 				Tag:               fmt.Sprintf("%d%s", ws.StepIndex, targetID),
 				InterruptionLevel: "time-sensitive",
+				Status:            "WAITING_APPROVAL",
 			})
 		}
 	}
@@ -689,7 +720,29 @@ func (w *Watcher) notifyAsync(ctx context.Context, note Notification) {
 	}()
 }
 
+// pushFCMStatusAsync mirrors Live Activity state to Android's ongoing status
+// notification (throttled inside FCMSender.PushStatus).
+func (w *Watcher) pushFCMStatusAsync(ctx context.Context, u FCMStatusUpdate) {
+	fcm := w.sender.FCM()
+	if fcm == nil || !fcm.Configured() || fcm.Store() == nil || fcm.Store().Count() == 0 {
+		return
+	}
+	go func() {
+		sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		_, _ = fcm.PushStatus(sendCtx, u)
+	}()
+}
+
 func (w *Watcher) syncLiveActivityAsync(ctx context.Context, cascadeID, title, status string, stepCount int, latestAction string, hasPending bool) {
+	w.pushFCMStatusAsync(ctx, FCMStatusUpdate{
+		CascadeID:         cascadeID,
+		ConversationTitle: title,
+		Status:            status,
+		StepCount:         stepCount,
+		LatestAction:      latestAction,
+		HasPendingAction:  hasPending,
+	})
 	la := w.sender.LiveActivity()
 	if la == nil || !la.Active() {
 		return
@@ -717,6 +770,12 @@ func (w *Watcher) syncLiveActivityAsync(ctx context.Context, cascadeID, title, s
 }
 
 func (w *Watcher) endLiveActivityImmediateAsync(ctx context.Context, cascadeID, title, finalStatus string, stepCount int) {
+	w.pushFCMStatusAsync(ctx, FCMStatusUpdate{
+		CascadeID:         cascadeID,
+		ConversationTitle: title,
+		Status:            finalStatus,
+		StepCount:         stepCount,
+	})
 	la := w.sender.LiveActivity()
 	if la == nil || !la.Active() {
 		return
@@ -741,6 +800,20 @@ func (w *Watcher) finishConversationAsync(ctx context.Context, cascadeID, convTi
 		if !canceled && w.instance != nil {
 			detail := w.fetchLiveActivityDetail(sendCtx, cascadeID, stepCount)
 			finalSummary = detail.FinalReplySummary
+		}
+
+		if fcm := w.sender.FCM(); fcm != nil && fcm.Configured() {
+			fcmStatus := finalStatus
+			if canceled {
+				fcmStatus = "CANCELLED"
+			}
+			_, _ = fcm.PushStatus(sendCtx, FCMStatusUpdate{
+				CascadeID:         cascadeID,
+				ConversationTitle: convTitle,
+				Status:            fcmStatus,
+				StepCount:         stepCount,
+				LatestAction:      finalSummary,
+			})
 		}
 
 		if la := w.sender.LiveActivity(); la != nil && la.Active() {
@@ -793,6 +866,7 @@ func (w *Watcher) finishConversationAsync(ctx context.Context, cascadeID, convTi
 			CascadeID:         cascadeID,
 			Tag:               fmt.Sprintf("agent-finished-%s-%d", cascadeID, stepCount),
 			InterruptionLevel: lvl,
+			Status:            finalStatus,
 		})
 	}()
 }
