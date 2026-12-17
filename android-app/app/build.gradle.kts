@@ -68,6 +68,7 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:34.4.0"))
     implementation("com.google.firebase:firebase-messaging")          // FCM（无 google-services.json 也能编译）
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")    // 扫码（View 体系，纯 androidx）
+    implementation("androidx.fragment:fragment-ktx:1.6.2")           // 覆盖 zxing 传递的 fragment 1.1.0（registerForActivityResult 需 ≥1.3.0）
 
     testImplementation("junit:junit:4.13.2")                          // 纯 JVM 单测
     testImplementation("org.json:json:20250517")                    // JVM 单测里替换 android 的 org.json 桩
