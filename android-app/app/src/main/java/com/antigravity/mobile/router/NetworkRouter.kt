@@ -1,25 +1,51 @@
 package com.antigravity.mobile.router
 
+import android.webkit.CookieManager
+import com.antigravity.mobile.model.AgyEndpoints
 import com.antigravity.mobile.model.RouteKind
 import com.antigravity.mobile.model.RouteOrigin
 import com.antigravity.mobile.model.RouteProbeResult
 import com.antigravity.mobile.model.ServerConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.net.URLEncoder
+
+/** 单次测速函数，findBestRoute 里可注入（单测用假实现）。 */
+typealias ProbeFn = suspend (origin: String, kind: RouteKind, timeoutMs: Long) -> RouteProbeResult
+
+/** 换取交接 token 的函数，resolveSwitchUrl 里可注入（单测用假实现）。 */
+typealias HandoffTokenFn = suspend (currentOrigin: String, nextPath: String) -> String?
 
 /**
  * 选线 / 同步局域网地址 / 一次性 token 交接。对照 ios-app/Sources/Services/NetworkRouter.swift，
  * 以及 WebViewContainer.swift 里的 handoff()、fetchDiscoveredRoutes()。
  *
- * 与 iOS 的差异：iOS 在 WKWebView 里跑 fetch 以带上会话 cookie；Android 可直接用
- * android.webkit.CookieManager.getInstance().getCookie(origin) 拿到 WebView 的 cookie，在原生侧发请求，
- * 所以这里的方法都不依赖 WebView 实例。HTTP 用 HttpURLConnection（零依赖），全部在 Dispatchers.IO 上执行。
+ * 与 iOS 的差异：iOS 在 WKWebView 里跑 fetch 以带上会话 cookie；Android 直接用
+ * android.webkit.CookieManager 拿到 WebView 的 cookie，在原生侧用 HttpURLConnection 发请求，
+ * 所以这里的方法都不依赖 WebView 实例。原生请求不带 Origin / Referer / Sec-Fetch-Site，
+ * 服务端 auth.CheckSameOrigin 对这种请求放行（与 FCM 注册接口的约定一致）。
  *
- * 所有方法都是桩：TODO(router) 实现。桩一律返回“不可达 / 无结果”，保证上层照常运行。
+ * 纯逻辑（排序、选线、合并、URL 拼接、路径处理）都拆成不碰 Android API 的函数，便于 JVM 单测。
  */
 object NetworkRouter {
     /** 对照 iOS 超时：HTTP 局域网 0.6s，HTTPS 局域网 0.9s，公网 2.5s。 */
     const val LAN_HTTP_TIMEOUT_MS = 600L
     const val LAN_HTTPS_TIMEOUT_MS = 900L
     const val PUBLIC_TIMEOUT_MS = 2500L
+    /** 对照 iOS timeoutIntervalForResource = timeout + 0.35s：单次探测的总时长上限。 */
+    const val PROBE_RESOURCE_SLACK_MS = 350L
+    /** /network 与 /handoff 这类带会话的 API 请求超时。 */
+    const val API_TIMEOUT_MS = 5000L
 
     /** findBestRoute 的结果：selected 为选中的线路（可能为 null），results 为排好序的全部测速结果。 */
     data class Selection(val selected: RouteProbeResult?, val results: List<RouteProbeResult>)
@@ -27,53 +53,298 @@ object NetworkRouter {
     /** /__agy/api/powertools/network 返回的一项。kind 取值 "lan" / "vpn" / "public" 等，原样保留。 */
     data class DiscoveredRoute(val url: String, val kind: String)
 
-    fun timeoutFor(target: RouteOrigin): Long {
-        // TODO(router): 按 iOS 规则区分 HTTP/HTTPS 局域网
-        return if (target.kind == RouteKind.LAN) LAN_HTTP_TIMEOUT_MS else PUBLIC_TIMEOUT_MS
+    /** 取某个 origin 的 WebView cookie。默认走 CookieManager；单测可替换。 */
+    @Volatile
+    var cookieProvider: (String) -> String? = { origin ->
+        try { CookieManager.getInstance().getCookie(origin) } catch (_: Throwable) { null }
     }
 
-    /** GET origin + AgyEndpoints.PING，测一次延迟。 */
+    /** 阻塞请求跑在这里；超时后直接 disconnect，不等阻塞调用自己返回。 */
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // ---------------------------------------------------------------- 测速 / 选线
+
+    fun timeoutFor(target: RouteOrigin): Long = when {
+        target.kind != RouteKind.LAN -> PUBLIC_TIMEOUT_MS
+        target.origin.lowercase().startsWith("https://") -> LAN_HTTPS_TIMEOUT_MS
+        else -> LAN_HTTP_TIMEOUT_MS
+    }
+
+    /** GET origin + AgyEndpoints.PING，测一次延迟。对照 iOS probe：HTTP 200 即可达（不强制 body 为 {ok:true}）。 */
     suspend fun probe(origin: String, kind: RouteKind, timeoutMs: Long): RouteProbeResult {
-        // TODO(router)
-        return RouteProbeResult(origin = origin, kind = kind, reachable = false, latencyMs = null)
-    }
-
-    /** 并发探测 config.allOrigins，按 iOS 规则排序并选线（preferLAN 时优先最快的局域网）。 */
-    suspend fun findBestRoute(config: ServerConfig): Selection {
-        // TODO(router)
-        return Selection(selected = null, results = emptyList())
-    }
-
-    /** 用 WebView cookie 请求 origin + AgyEndpoints.NETWORK，拿到 Mac 上报的局域网/VPN 地址。 */
-    suspend fun fetchDiscoveredRoutes(origin: String): List<DiscoveredRoute> {
-        // TODO(router)
-        return emptyList()
-    }
-
-    /** 把发现的地址合并进 config.lanURLs；无变化返回 null。对照 AppViewModel.syncDiscoveredLANRoutes。 */
-    fun mergeDiscoveredRoutes(config: ServerConfig, discovered: List<DiscoveredRoute>): ServerConfig? {
-        // TODO(router)
-        return null
-    }
-
-    /** 在当前已登录的 origin 上 POST AgyEndpoints.HANDOFF_TOKEN {next}，换一次性 token；失败返回 null。 */
-    suspend fun requestHandoffToken(currentOrigin: String, nextPath: String): String? {
-        // TODO(router)
-        return null
-    }
-
-    /** targetOrigin + AgyEndpoints.HANDOFF_PAGE?t=<token>&next=<nextPath>（参数需 URL 编码）。 */
-    fun buildHandoffUrl(targetOrigin: String, token: String, nextPath: String): String {
-        // TODO(router)
-        return targetOrigin + nextPath
+        val unreachable = RouteProbeResult(origin = origin, kind = kind, reachable = false, latencyMs = null)
+        val conn = try {
+            (URL(origin + AgyEndpoints.PING).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs.toInt()
+                readTimeout = timeoutMs.toInt()
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+        } catch (_: Exception) {
+            return unreachable
+        }
+        val started = System.nanoTime()
+        val call = ioScope.async {
+            try {
+                val code = conn.responseCode
+                drain(conn, code)
+                code
+            } catch (_: Exception) {
+                -1
+            }
+        }
+        val code = withTimeoutOrNull(timeoutMs + PROBE_RESOURCE_SLACK_MS) { call.await() }
+        if (code == null) {
+            call.cancel()
+            ioScope.async { runCatching { conn.disconnect() } }
+            return unreachable
+        }
+        runCatching { conn.disconnect() }
+        if (code != 200) return unreachable
+        val elapsed = maxOf(1, Math.round((System.nanoTime() - started) / 1_000_000.0).toInt())
+        return RouteProbeResult(origin = origin, kind = kind, reachable = true, latencyMs = elapsed)
     }
 
     /**
-     * 切换线路时 WebView 应加载的 URL：能拿到 token 就走交接页（免密、保留 /c/<id>），
-     * 否则直接加载 targetOrigin + nextPath。currentOrigin 为 null 表示当前没有已登录页面。
+     * 并发探测 config.allOrigins（各自按 timeoutFor 的超时），按 iOS 规则排序并选线。
+     * probeFn 可注入，默认真实网络探测。
      */
-    suspend fun resolveSwitchUrl(currentOrigin: String?, targetOrigin: String, nextPath: String): String {
-        // TODO(router): requestHandoffToken + buildHandoffUrl
-        return targetOrigin + nextPath
+    suspend fun findBestRoute(
+        config: ServerConfig,
+        probeFn: ProbeFn = { o, k, t -> probe(o, k, t) },
+    ): Selection {
+        val targets = config.allOrigins
+        if (targets.isEmpty()) return Selection(selected = null, results = emptyList())
+        val results = coroutineScope {
+            targets.map { t -> async { probeFn(t.origin, t.kind, timeoutFor(t)) } }.awaitAll()
+        }
+        val ordered = sortResults(results)
+        return Selection(selected = selectBest(config.preferLAN, ordered), results = ordered)
+    }
+
+    /** 对照 iOS 排序：局域网在前；可达在前；局域网里 HTTPS 在 HTTP 前；最后按延迟升序。 */
+    fun sortResults(results: List<RouteProbeResult>): List<RouteProbeResult> =
+        results.sortedWith { a, b ->
+            when {
+                a.kind != b.kind -> if (a.kind == RouteKind.LAN) -1 else 1
+                a.reachable != b.reachable -> if (a.reachable) -1 else 1
+                else -> {
+                    val aHttps = a.origin.lowercase().startsWith("https://")
+                    val bHttps = b.origin.lowercase().startsWith("https://")
+                    if (a.kind == RouteKind.LAN && aHttps != bHttps) {
+                        if (aHttps) -1 else 1
+                    } else {
+                        (a.latencyMs ?: Int.MAX_VALUE).compareTo(b.latencyMs ?: Int.MAX_VALUE)
+                    }
+                }
+            }
+        }
+
+    /** 对照 iOS 选线：preferLAN 且有可达局域网 → 最优局域网；否则可达公网；否则任一可达局域网；都不行 → null。 */
+    fun selectBest(preferLAN: Boolean, ordered: List<RouteProbeResult>): RouteProbeResult? {
+        val bestLAN = ordered.firstOrNull { it.kind == RouteKind.LAN && it.reachable }
+        val bestPublic = ordered.firstOrNull { it.kind == RouteKind.PUBLIC_DOMAIN && it.reachable }
+        return when {
+            preferLAN && bestLAN != null -> bestLAN
+            bestPublic != null -> bestPublic
+            else -> bestLAN
+        }
+    }
+
+    /**
+     * 对照 iOS evaluateAndConnect 里的 shouldSwitch：强制切换或当前线路已不可达 → 切；
+     * 开启局域网优先、目标是局域网、且当前在公网（或从 HTTP 局域网升级到 HTTPS 局域网）→ 切；否则不切。
+     */
+    fun shouldSwitch(
+        forceSwitch: Boolean,
+        currentStillAlive: Boolean,
+        preferLAN: Boolean,
+        target: RouteProbeResult,
+        currentOrigin: String?,
+        currentKind: RouteKind,
+    ): Boolean {
+        if (forceSwitch || !currentStillAlive) return true
+        val upgradingToHttpsLan = target.kind == RouteKind.LAN &&
+            target.origin.lowercase().startsWith("https://") &&
+            !(currentOrigin?.lowercase()?.startsWith("https://") ?: false)
+        return preferLAN && target.kind == RouteKind.LAN &&
+            (currentKind == RouteKind.PUBLIC_DOMAIN || upgradingToHttpsLan)
+    }
+
+    // ---------------------------------------------------------------- 局域网地址同步
+
+    /** 用 WebView cookie 请求 origin + AgyEndpoints.NETWORK，拿到 Mac 上报的局域网/VPN 地址。失败返回空列表。 */
+    suspend fun fetchDiscoveredRoutes(origin: String): List<DiscoveredRoute> = withContext(Dispatchers.IO) {
+        val body = httpRequest(origin, AgyEndpoints.NETWORK, method = "GET", jsonBody = null) ?: return@withContext emptyList()
+        parseDiscoveredRoutes(body)
+    }
+
+    /** 解析 /network 响应：{endpoints:[{url,kind}]}，丢掉没有 url 的项。对照 iOS fetchDiscoveredRoutes 里的 JS。 */
+    fun parseDiscoveredRoutes(json: String): List<DiscoveredRoute> = try {
+        val arr = JSONObject(json).optJSONArray("endpoints")
+        if (arr == null) {
+            emptyList()
+        } else {
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val url = if (o.isNull("url")) "" else o.optString("url", "")
+                if (url.isEmpty()) null else DiscoveredRoute(url = url, kind = if (o.isNull("kind")) "" else o.optString("kind", ""))
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /**
+     * 把发现的地址合并进 config；无变化返回 null。对照 iOS AppViewModel.syncDiscoveredLANRoutes：
+     * kind 为 lan/vpn 或地址本身像局域网 → 加进 lanURLs（HTTPS 插到最前，HTTP 追加到末尾）；
+     * 其他地址只在还没有公网地址时填进 publicURL。
+     */
+    fun mergeDiscoveredRoutes(config: ServerConfig, discovered: List<DiscoveredRoute>): ServerConfig? {
+        if (discovered.isEmpty()) return null
+        val lan = config.lanURLs.toMutableList()
+        var publicURL = config.publicURL
+        var changed = false
+        for (item in discovered) {
+            val norm = ServerConfig.normalizeOrigin(item.url) ?: continue
+            val isLAN = item.kind == "lan" || item.kind == "vpn" || ServerConfig.isLANOrigin(norm)
+            if (isLAN) {
+                if (lan.none { it.equals(norm, ignoreCase = true) }) {
+                    if (norm.lowercase().startsWith("https://")) lan.add(0, norm) else lan.add(norm)
+                    changed = true
+                }
+            } else if (publicURL.isEmpty()) {
+                publicURL = norm
+                changed = true
+            }
+        }
+        return if (changed) config.copy(publicURL = publicURL, lanURLs = lan) else null
+    }
+
+    // ---------------------------------------------------------------- 免密交接
+
+    /** 在当前已登录的 origin 上 POST AgyEndpoints.HANDOFF_TOKEN {next}，换一次性 token（45s 有效）；失败返回 null。 */
+    suspend fun requestHandoffToken(currentOrigin: String, nextPath: String): String? = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("next", nextPath).toString()
+        val body = httpRequest(currentOrigin, AgyEndpoints.HANDOFF_TOKEN, method = "POST", jsonBody = payload)
+            ?: return@withContext null
+        parseHandoffToken(body)
+    }
+
+    /** 解析 /handoff 响应 {token,next}；token 为空（服务端未启用会话）返回 null。 */
+    fun parseHandoffToken(json: String): String? = try {
+        val o = JSONObject(json)
+        (if (o.isNull("token")) "" else o.optString("token", "")).trim().takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** targetOrigin + AgyEndpoints.HANDOFF_PAGE?t=<token>&next=<nextPath>（参数 URL 编码）。对照 iOS handoff 的 URLComponents。 */
+    fun buildHandoffUrl(targetOrigin: String, token: String, nextPath: String): String =
+        targetOrigin + AgyEndpoints.HANDOFF_PAGE + "?t=" + encode(token) + "&next=" + encode(sanitizeNextPath(nextPath))
+
+    /**
+     * 切换线路时 WebView 应加载的 URL：能拿到 token 就走交接页（免密、保留 /c/<id>），
+     * 否则直接加载 targetOrigin + nextPath。currentOrigin 为 null 或与目标相同表示无需交接。
+     * 对照 iOS WebViewControllerBridge.handoff(to:overridePath:)。
+     */
+    suspend fun resolveSwitchUrl(
+        currentOrigin: String?,
+        targetOrigin: String,
+        nextPath: String,
+        tokenFn: HandoffTokenFn = { o, p -> requestHandoffToken(o, p) },
+    ): String {
+        val path = sanitizeNextPath(nextPath)
+        if (currentOrigin == null || currentOrigin.equals(targetOrigin, ignoreCase = true)) return targetOrigin + path
+        val token = tokenFn(currentOrigin, path)
+        return if (token.isNullOrEmpty()) targetOrigin + path else buildHandoffUrl(targetOrigin, token, path)
+    }
+
+    // ---------------------------------------------------------------- URL / 路径工具（纯函数）
+
+    /** 对照 iOS currentPath() 的校验：只接受站内路径，拒绝 //host 与 /__agy/ 内部路径，否则回落到 "/"。 */
+    fun sanitizeNextPath(raw: String?): String {
+        val p = raw?.trim().orEmpty()
+        if (!p.startsWith("/") || p.startsWith("//") || p.startsWith(AgyEndpoints.INTERNAL_PREFIX)) return "/"
+        return p
+    }
+
+    /** 完整 URL 的 origin（scheme://host[:非默认端口]）；非 http(s) 返回 null。对照 iOS onPageLoaded 里的拼法。 */
+    fun originOf(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val lower = url.trim().lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+        return ServerConfig.normalizeOrigin(url)
+    }
+
+    /** 完整 URL 的站内路径（含 query），解析失败为 "/"。 */
+    fun pathOf(url: String?): String {
+        if (url.isNullOrBlank()) return "/"
+        return try {
+            val u = URI(url.trim())
+            val path = u.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+            u.rawQuery?.let { "$path?$it" } ?: path
+        } catch (_: Exception) {
+            "/"
+        }
+    }
+
+    /** 从 URL 或路径里提取对话路径 /c/<id>（去掉子路径、query、fragment）；不是对话页返回 null。 */
+    fun conversationPathOf(urlOrPath: String?): String? {
+        val id = conversationIdOf(urlOrPath) ?: return null
+        return "/c/$id"
+    }
+
+    /** 从 URL 或路径里提取对话 id；对照 iOS dismissEndedLiveActivityIfConversation 的解析。 */
+    fun conversationIdOf(urlOrPath: String?): String? {
+        if (urlOrPath.isNullOrBlank()) return null
+        val path = if (urlOrPath.startsWith("/")) urlOrPath.substringBefore('#').substringBefore('?') else pathOf(urlOrPath).substringBefore('?')
+        if (!path.startsWith("/c/")) return null
+        return path.removePrefix("/c/").split('/').firstOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    // ---------------------------------------------------------------- HTTP
+
+    private fun encode(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    /** 带 WebView cookie 的同步请求；2xx 返回 body，其他（含 302 跳登录）返回 null。必须在 IO 线程调用。 */
+    private fun httpRequest(origin: String, path: String, method: String, jsonBody: String?): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(origin + path).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = API_TIMEOUT_MS.toInt()
+                readTimeout = API_TIMEOUT_MS.toInt()
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                cookieProvider(origin)?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Cookie", it) }
+                if (jsonBody != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
+            }
+            if (jsonBody != null) conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                drain(conn, code)
+                null
+            } else {
+                conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun drain(conn: HttpURLConnection, code: Int) {
+        runCatching {
+            val s = if (code >= 400) conn.errorStream else conn.inputStream
+            s?.use { it.readBytes() }
+        }
     }
 }
