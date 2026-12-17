@@ -148,8 +148,9 @@ data class ServerConfig(
         }
 
         /**
-         * 明文 HTTP 只放行局域网（对照 iOS ATS 的 NSAllowsLocalNetworking）：
-         * https 一律放行；http 仅当 isLANOrigin 或主机名不带点（如 http://mymac:8080，ATS 同样视为本地）时放行；
+         * 明文 HTTP 只放行局域网（对照 iOS ATS 的 NSAllowsLocalNetworking）：https 一律放行；
+         * http 只放行 isLocalCleartextHost 认可的主机（私有/本地网段的 IP 字面量、localhost、*.local、不带点的主机名）。
+         * 注意：这里故意不用 isLANOrigin——它只看前缀，会把 http://10.evil.com 这类公网域名当成局域网。
          * 其他 scheme（含 ws/file/javascript/about）返回 false。
          */
         fun isCleartextAllowed(url: String): Boolean {
@@ -159,10 +160,36 @@ data class ServerConfig(
                 "https" -> !uri.host.isNullOrEmpty()
                 "http" -> {
                     val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
-                    isLANOrigin(s) || (!host.contains('.') && !host.contains(':'))
+                    isLocalCleartextHost(host)
                 }
                 else -> false
             }
+        }
+
+        private val IPV4_LITERAL = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+        /**
+         * 允许明文的主机：IPv4 字面量且在 10/8、172.16/12、192.168/16、100.64/10（CGNAT/Tailscale）、127/8、169.254/16 内；
+         * IPv6 回环 / 链路本地 / ULA 字面量；localhost；以 .local 结尾；不带点的主机名（ATS 视为本地）。
+         */
+        fun isLocalCleartextHost(rawHost: String): Boolean {
+            val host = rawHost.trim().lowercase().trimEnd('.')
+            if (host.isEmpty()) return false
+            if (host.startsWith("[") && host.endsWith("]")) {
+                val v6 = host.substring(1, host.length - 1)
+                return v6 == "::1" || v6.startsWith("fe8") || v6.startsWith("fe9") || v6.startsWith("fea") ||
+                    v6.startsWith("feb") || v6.startsWith("fc") || v6.startsWith("fd")
+            }
+            if (IPV4_LITERAL.matches(host)) {
+                val p = host.split('.').map { it.toInt() }
+                if (p.any { it > 255 }) return false
+                val a = p[0]
+                val b = p[1]
+                return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+                    (a == 100 && b in 64..127) || a == 127 || (a == 169 && b == 254)
+            }
+            if (host == "localhost" || host.endsWith(".local")) return true
+            return !host.contains('.') && !host.contains(':')
         }
 
         /** 规范化后，把不允许明文的 http:// 公网地址升级成 https://（保留主机和端口）；无效地址返回 null。 */

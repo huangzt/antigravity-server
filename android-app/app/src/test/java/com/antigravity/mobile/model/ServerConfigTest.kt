@@ -65,6 +65,44 @@ class ServerConfigTest {
         assertFalse(ServerConfig.isCleartextAllowed("not a url"))
     }
 
+    @Test fun isCleartextAllowedRejectsLanLookingPublicDomains() {
+        // 只看前缀会误判的公网域名
+        assertFalse(ServerConfig.isCleartextAllowed("http://10.evil.com"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://192.168.attacker.net"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://100.example.org"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://172.16.evil.com:8080"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://127.0.0.1.evil.com"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://localhost.evil.com"))
+        // 网段边界
+        assertFalse(ServerConfig.isCleartextAllowed("http://172.32.0.1"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://172.15.255.255"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://172.16.5.5"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://172.31.255.254"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://100.64.1.2"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://100.127.0.1"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://100.63.0.1"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://100.128.0.1"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://192.168.1.9:8080"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://192.169.1.9"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://169.254.10.1"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://127.5.5.5"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://10.0.0.256"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://11.0.0.1"))
+        // IPv6 字面量
+        assertTrue(ServerConfig.isCleartextAllowed("http://[::1]:8080"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://[fd7a:115c:a1e0::1]"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://[2001:db8::1]"))
+        // 本地名
+        assertTrue(ServerConfig.isCleartextAllowed("http://mymac:8080"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://studio.local"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://localhost"))
+        // 升级：前缀像局域网的公网域名会被改成 https
+        assertEquals(SecureOrigin("https://10.evil.com", true), ServerConfig.normalizeSecureOrigin("http://10.evil.com"))
+        assertEquals(SecureOrigin("http://172.16.5.5:8080", false), ServerConfig.normalizeSecureOrigin("172.16.5.5:8080"))
+        // https 不受影响
+        assertTrue(ServerConfig.isCleartextAllowed("https://10.evil.com"))
+    }
+
     @Test fun normalizeSecureOriginUpgradesPublicHttp() {
         assertEquals(SecureOrigin("https://agy.example.com", true), ServerConfig.normalizeSecureOrigin("http://agy.example.com/c/1"))
         assertEquals(SecureOrigin("https://agy.example.com:8080", true), ServerConfig.normalizeSecureOrigin("http://agy.example.com:8080"))
