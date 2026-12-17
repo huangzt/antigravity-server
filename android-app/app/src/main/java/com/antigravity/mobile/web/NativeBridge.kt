@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
@@ -17,10 +18,17 @@ import org.json.JSONObject
  *   setPushEnabled(enabled), switchRoute(origin), getState(), _updateState(patch)
  * 状态字段沿用 iOS 名字 apnsEnabled / apnsReady / apnsHint（client.js 读这几个 key），Android 上表示 FCM 状态。
  *
- * @JavascriptInterface 方法在 JavaBridge 线程被调用，这里统一转到主线程再回调 [Callbacks]。
- * TODO(webshell): 只允许受信 origin（config.allOrigins）调用；可考虑改用 WebViewCompat.addWebMessageListener + allowedOriginRules。
+ * 安全约束：
+ * - 只对受信服务器 origin 白名单开放桥接：
+ *   1. 支持 DOCUMENT_START_SCRIPT 时仅向 allowedOrigins 注册 document-start 脚本（配置变化时动态更新）；
+ *   2. 兜底注入 injectShimIfNeeded 与状态推送 pushState 均先校验当前页面 origin 是否在白名单内；
+ *   3. 所有 @JavascriptInterface 切回主线程后再次校验当前页面 origin，不受信页面调用直接忽略。
  */
-class NativeBridge(private val callbacks: Callbacks) {
+class NativeBridge(
+    private val callbacks: Callbacks,
+    private val allowedOriginsProvider: () -> Set<String> = { emptySet() },
+    private val currentUrlProvider: () -> String? = { null },
+) {
 
     interface Callbacks {
         fun onCopyText(text: String)
@@ -43,53 +51,97 @@ class NativeBridge(private val callbacks: Callbacks) {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private var documentStartInstalled = false
+    private var documentStartSupported = false
+    private var documentStartHandler: ScriptHandler? = null
+    private var registeredRules: Set<String> = emptySet()
+    private var lastState: State = State()
 
-    @JavascriptInterface
-    fun copyText(text: String?) {
-        main.post { callbacks.onCopyText(text.orEmpty()) }
-    }
-
-    @JavascriptInterface
-    fun openSettings() {
-        main.post { callbacks.onOpenSettings() }
-    }
-
-    @JavascriptInterface
-    fun sendTestPush() {
-        main.post { callbacks.onSendTestPush() }
-    }
-
-    @JavascriptInterface
-    fun setPushEnabled(enabled: Boolean) {
-        main.post { callbacks.onSetPushEnabled(enabled) }
-    }
-
-    @JavascriptInterface
-    fun switchRoute(origin: String?) {
-        main.post { callbacks.onSwitchRoute(origin.orEmpty()) }
-    }
-
-    /** 注入 JS 接口与 shim。必须在第一次 loadUrl 之前调用。 */
-    fun install(webView: WebView) {
-        webView.addJavascriptInterface(this, JS_INTERFACE_NAME)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, SHIM_JS, setOf("*"))
-            documentStartInstalled = true
+    private inline fun runIfTrusted(crossinline action: () -> Unit) {
+        main.post {
+            val allowed = allowedOriginsProvider()
+            val curUrl = currentUrlProvider()
+            if (WebPolicy.isTrustedOrigin(curUrl, allowed)) {
+                action()
+            }
         }
     }
 
-    /** 老 WebView 不支持 document-start 注入时，由 WebShell 在 onPageStarted 兜底注入。 */
-    fun injectShimIfNeeded(webView: WebView) {
-        if (!documentStartInstalled) webView.evaluateJavascript(SHIM_JS, null)
+    @JavascriptInterface
+    fun copyText(text: String?) = runIfTrusted {
+        callbacks.onCopyText(text.orEmpty())
     }
 
-    /** 把原生状态推给网页（触发 agy-native-state-change 事件）。对照 iOS syncNativeBridgeState。 */
-    fun pushState(webView: WebView, state: State) {
+    @JavascriptInterface
+    fun openSettings() = runIfTrusted {
+        callbacks.onOpenSettings()
+    }
+
+    @JavascriptInterface
+    fun sendTestPush() = runIfTrusted {
+        callbacks.onSendTestPush()
+    }
+
+    @JavascriptInterface
+    fun setPushEnabled(enabled: Boolean) = runIfTrusted {
+        callbacks.onSetPushEnabled(enabled)
+    }
+
+    @JavascriptInterface
+    fun switchRoute(origin: String?) = runIfTrusted {
+        callbacks.onSwitchRoute(origin.orEmpty())
+    }
+
+    /** 注入 JS 接口与受限 origin 的 document-start shim。必须在第一次 loadUrl 之前调用。 */
+    fun install(webView: WebView, allowedOrigins: Set<String> = allowedOriginsProvider()) {
+        webView.addJavascriptInterface(this, JS_INTERFACE_NAME)
+        documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        updateAllowedOrigins(webView, allowedOrigins)
+    }
+
+    /** 当配置的公网/局域网 origin 列表变化时，动态更新 document-start 注入白名单。 */
+    fun updateAllowedOrigins(webView: WebView, allowedOrigins: Set<String>) {
+        val normalized = WebPolicy.normalizeAllowedOrigins(allowedOrigins)
+        if (!documentStartSupported) return
+        if (normalized == registeredRules && (documentStartHandler != null || normalized.isEmpty())) return
+
+        try {
+            documentStartHandler?.remove()
+        } catch (_: Throwable) {
+        }
+        documentStartHandler = null
+        registeredRules = normalized
+
+        if (normalized.isNotEmpty()) {
+            documentStartHandler = WebViewCompat.addDocumentStartJavaScript(webView, SHIM_JS, normalized)
+        }
+    }
+
+    /** 老 WebView 不支持 document-start 注入时，由 WebShell 在 onPageStarted 针对受信 origin 兜底注入。 */
+    fun injectShimIfNeeded(webView: WebView, url: String? = webView.url) {
+        if (!WebPolicy.isTrustedOrigin(url, allowedOriginsProvider())) return
+        if (!documentStartSupported) {
+            webView.evaluateJavascript(SHIM_JS, null)
+        }
+        pushState(webView, lastState, url)
+    }
+
+    /** 把原生状态推给受信网页（触发 agy-native-state-change 事件）。对照 iOS syncNativeBridgeState。 */
+    fun pushState(webView: WebView, state: State, url: String? = webView.url) {
+        lastState = state
+        if (!WebPolicy.isTrustedOrigin(url, allowedOriginsProvider())) return
         webView.evaluateJavascript(
             "window.$JS_OBJECT_NAME && window.$JS_OBJECT_NAME._updateState(${state.toJson()});",
             null,
         )
+    }
+
+    fun detach() {
+        try {
+            documentStartHandler?.remove()
+        } catch (_: Throwable) {
+        }
+        documentStartHandler = null
+        registeredRules = emptySet()
     }
 
     companion object {

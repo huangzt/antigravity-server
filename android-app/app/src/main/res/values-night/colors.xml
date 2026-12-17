@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="agy_background">#FF0B0D10</color>
+    <color name="agy_surface">#FF161A20</color>
+    <color name="agy_input_bg">#FF1F242D</color>
+    <color name="agy_divider">#FF2A303B</color>
+    <color name="agy_text_primary">#FFF3F5F8</color>
+    <color name="agy_text_secondary">#FF9AA3B2</color>
+    <color name="agy_accent">#FF3B82F6</color>
+    <color name="agy_accent_text">#FFFFFFFF</color>
+    <color name="agy_success">#FF22C55E</color>
+    <color name="agy_warning">#FFF59E0B</color>
+    <color name="agy_danger">#FFEF4444</color>
+    <color name="agy_toast_bg">#EE1C2129</color>
 </resources>
