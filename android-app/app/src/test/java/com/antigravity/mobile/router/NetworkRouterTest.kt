@@ -132,6 +132,16 @@ class NetworkRouterTest {
         assertFalse(NetworkRouter.shouldSwitch(false, true, true, pub, "http://192.168.1.8", RouteKind.LAN))
     }
 
+    @Test fun needsReloadAfterFailureOnlyForSameOrigin() {
+        // 冷启动 initialUrl 失败 → 同源恢复可达 → 要重新加载
+        assertTrue(NetworkRouter.needsReloadAfterFailure("http://192.168.1.8:8080/c/abc", "http://192.168.1.8:8080"))
+        assertTrue(NetworkRouter.needsReloadAfterFailure("HTTPS://AGY.example.com:443/", "https://agy.example.com"))
+        // 失败的是别的线路 / 没有失败 / 失败 URL 不是 http(s) → 不需要
+        assertFalse(NetworkRouter.needsReloadAfterFailure("https://agy.example.com/c/abc", "http://192.168.1.8:8080"))
+        assertFalse(NetworkRouter.needsReloadAfterFailure(null, "http://192.168.1.8:8080"))
+        assertFalse(NetworkRouter.needsReloadAfterFailure("about:blank", "http://192.168.1.8:8080"))
+    }
+
     // ---- 局域网地址同步
 
     @Test fun parseDiscoveredRoutesFiltersInvalid() {

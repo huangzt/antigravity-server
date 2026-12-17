@@ -84,8 +84,10 @@ class AppViewModel(private val app: Application) {
 
     /** 最近一次让 WebView 加载的 URL（initialUrl 或 Load 指令），页面回调之前用来判断“当前在哪条线”。 */
     private var lastRequestedUrl: String? = null
-    /** 最近一次主文档加载失败的 URL；WebView 会对失败页也回调 onPageFinished，借此忽略那一次。 */
-    private var lastFailedUrl: String? = null
+    /** 最近一次主文档加载失败的 URL；直到下一次成功加载或发出新的 Load 才清掉。选线时据此决定同源也要重新加载。 */
+    private var failedMainUrl: String? = null
+    /** WebView 会对失败页也回调 onPageFinished，记下来忽略那一次。 */
+    private var skipFinishedUrl: String? = null
     /** 对照 iOS lastRouteCheckAt（单调时钟毫秒）。 */
     private var lastRouteCheckAtMs: Long = Long.MIN_VALUE / 2
     private var toastJob: Job? = null
@@ -117,7 +119,10 @@ class AppViewModel(private val app: Application) {
     }
 
     fun send(command: WebCommand) {
-        if (command is WebCommand.Load) lastRequestedUrl = command.url
+        if (command is WebCommand.Load) {
+            lastRequestedUrl = command.url
+            failedMainUrl = null
+        }
         _webCommands.trySend(command)
     }
 
@@ -250,6 +255,18 @@ class AppViewModel(private val app: Application) {
             }
 
             if (current.equals(target.origin, ignoreCase = true)) {
+                val failed = failedMainUrl
+                if (NetworkRouter.needsReloadAfterFailure(failed, target.origin)) {
+                    // 页面停在出错页（比如冷启动 initialUrl 失败后服务恢复）：同源也要重新加载，对照 iOS current==nil 分支
+                    val deepLink = PushManager.consumeDeepLinkPath()
+                    if (deepLink != null) dismissEndedStatusIfConversation(deepLink)
+                    markActive(target.origin, target.kind, target.latencyMs)
+                    send(WebCommand.Load(target.origin + (deepLink ?: NetworkRouter.sanitizeNextPath(NetworkRouter.pathOf(failed)))))
+                    if (showToastOnSwitch && target.latencyMs != null) {
+                        showToast("已连接${target.kind.displayName} · ${target.latencyMs}ms")
+                    }
+                    return
+                }
                 if (active == null) markActive(target.origin, target.kind, target.latencyMs)
                 else _state.update { it.copy(activeKind = target.kind, activeLatencyMs = target.latencyMs) }
                 openPendingDeepLinkIfPossible()
@@ -325,12 +342,13 @@ class AppViewModel(private val app: Application) {
 
     /** 对照 iOS onPageLoaded：更新当前线路；登录页只处理自动登记；否则同步局域网地址、注册推送、同步状态、开深链。 */
     fun onPageLoaded(url: String) {
-        if (url == lastFailedUrl) {
-            lastFailedUrl = null
+        if (url == skipFinishedUrl) {
+            skipFinishedUrl = null
             return
         }
         val origin = NetworkRouter.originOf(url) ?: return
         currentUrl = url
+        failedMainUrl = null
         _state.update { it.copy(activeOrigin = origin, activeKind = config.routeKind(origin), isOffline = false) }
         rememberConversation(url)
 
@@ -360,7 +378,8 @@ class AppViewModel(private val app: Application) {
     /** 对照 iOS onPageLoadFailed：当前线路加载失败（比如走出 Wi-Fi）→ 立即强制重新选线，换到另一条可达线路。 */
     fun onPageLoadFailed(url: String?, description: String?) {
         if (url != null && NetworkRouter.originOf(url) == null) return
-        lastFailedUrl = url
+        failedMainUrl = url ?: currentUrl ?: lastRequestedUrl
+        skipFinishedUrl = url
         if (!config.hasAnyRoute) return
         scope.launch { evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true) }
     }

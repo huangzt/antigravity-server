@@ -173,6 +173,15 @@ object NetworkRouter {
             (currentKind == RouteKind.PUBLIC_DOMAIN || upgradingToHttpsLan)
     }
 
+    /**
+     * 选中的线路与当前页面同源时，是否仍需重新加载：最近一次主文档加载失败、且失败的正是这个 origin
+     * （页面停在出错页，比如冷启动 initialUrl 失败后服务恢复）。
+     */
+    fun needsReloadAfterFailure(failedUrl: String?, targetOrigin: String): Boolean {
+        val failedOrigin = originOf(failedUrl) ?: return false
+        return failedOrigin.equals(targetOrigin, ignoreCase = true)
+    }
+
     // ---------------------------------------------------------------- 局域网地址同步
 
     /** 用 WebView cookie 请求 origin + AgyEndpoints.NETWORK，拿到 Mac 上报的局域网/VPN 地址。失败返回空列表。 */
