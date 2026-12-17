@@ -62,18 +62,31 @@
 
 ---
 
-## 三、手机端怎么打开？（iPhone / 安卓）
+## 三、手机端怎么打开？（推荐 PWA，免装 App 也能全屏与锁屏推送）
 
-- **iPhone**：用 **Safari** 打开上述地址 → 点底部分享按钮 `⎋` → **添加到主屏幕**，以后从桌面图标全屏打开即可。
-- **安卓手机（推荐装原生壳 App）**：
-  - 在 [GitHub Releases](https://github.com/huangzt/antigravity-server/releases/latest) 直接下载通用版 **`antigravity-android-universal-*.apk`** 安装到手机；
-  - 打开 App → 扫电脑终端的二维码（或手动填入 `http://100.x.y.z:8765` / `https://xxx.ts.net`）即可使用，支持全屏无地址栏、局域网/外网自动测速切换、原生扫码与系统剪贴板；
-  - 也可以直接用 Chrome 打开地址 → 右上角菜单 `⋮` → **安装应用 / 添加到主屏幕**。
+**不需要安装 iOS 原生壳，也不需要苹果开发者账号 / 签名**，`agy-server` 原生完整支持手机 PWA（添加到主屏幕）：
+
+### iPhone（Safari PWA，推荐）
+1. 用 **Safari** 打开你的服务地址（推荐用上面 Tailscale 方式 2 的 `https://xxx.ts.net`）；
+2. 点底部分享按钮 **`⎋`** → 选择 **「添加到主屏幕」**；
+3. **从主屏幕桌面图标打开**，即享独立全屏窗口（无浏览器地址栏）；
+4. 点右上角 **`✨` 增强中心**，即可一键开启 **免费 Web Push 锁屏推送**（点锁屏通知直达对应会话）。
+
+> **iPhone 开启 PWA 锁屏推送的 3 个前提（苹果系统要求）**：
+> 1. 系统版本 **iOS 16.4 及以上**；
+> 2. 通过**正规 HTTPS 地址**访问（如 `tailscale serve` 提供的 `https://xxx.ts.net`）；
+> 3. **必须先「添加到主屏幕」并从桌面图标打开**（直接在 Safari 网页里打开时，苹果系统不允许订阅推送）。
+>
+> *注：如果仅使用 `http://100.x.y.z:8765`，同样可以添加到主屏幕全屏对话，只是无法开启 Web Push 锁屏通知。*
+
+### 安卓手机（二选一）
+- **方式 A（推荐：原生壳通用 APK）**：在 [GitHub Releases](https://github.com/huangzt/antigravity-server/releases/latest) 直接下载 **`antigravity-android-universal-*.apk`** 安装，扫码即可连，支持全屏无地址栏、局域网/外网自动测速切换、原生扫码与系统剪贴板；
+- **方式 B（Chrome PWA）**：用 Chrome 打开你的 `https://` 地址 → 右上角菜单 **`⋮`** → **「安装应用 / 添加到主屏幕」**，同样支持独立全屏与免费 Web Push 锁屏通知。
 
 > **关于推送说明**：
 > - 没配置任何推送**完全不影响**聊天、审批、文件上传、多账号切换等全部核心功能；
 > - 通用版安卓 APK 不包含任何人的私人 Firebase 密钥（安全、零隐私风险）；
-> - 如果需要免费锁屏通知，最省事的方法是按上面「Tailscale 方式 2」开启 HTTPS Web Push；如果安卓用户希望自建专属 FCM 原生推送，可参考 [docs/android-fcm-push.md](docs/android-fcm-push.md)。
+> - 如果需要免费锁屏通知，最省事的方法是按上面「Tailscale 方式 2」开启 HTTPS PWA Web Push；如果安卓用户希望自建专属 FCM 原生推送，可参考 [docs/android-fcm-push.md](docs/android-fcm-push.md)。
 
 ---
 
