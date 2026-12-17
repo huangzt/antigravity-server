@@ -450,8 +450,8 @@ object AgentStatusNotifier {
         val b = NotificationCompat.Builder(context, c.channelId)
             .setSmallIcon(R.drawable.ic_stat_agy)
             .setContentTitle(c.title)
-            .setContentText(c.text)
-            .setSubText(c.subText)
+            .setContentText(c.promotedPrimaryLine)
+            .setSubText(c.statusBadge)
             .setStyle(NotificationCompat.BigTextStyle().bigText(c.bigText))
             .setContentIntent(pi)
             .setOngoing(c.ongoing)
@@ -464,6 +464,10 @@ object AgentStatusNotifier {
             .setPublicVersion(publicVersion)
             .setTimeoutAfter(c.timeoutAfterMs)
             .addExtras(extras)
+        PushManager.brandLargeIcon(context)?.let(b::setLargeIcon)
+        if (c.urgent) {
+            b.addAction(0, "去确认", pi)
+        }
         when (c.progress) {
             AgentStatusContent.Progress.INDETERMINATE -> b.setProgress(0, 0, true)
             AgentStatusContent.Progress.AWAITING_APPROVAL -> b.setProgress(100, 75, false)
@@ -500,11 +504,15 @@ object AgentStatusNotifier {
                 .addProgressSegment(Notification.ProgressStyle.Segment(100).setColor(AgentStatusContent.COLOR_INDIGO))
         }
         extras.putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+        // Android 16 ProgressStyle 槽位顺序（实机验证）：
+        //   第 1 行 (contentTitle + • 计时)：对话标题
+        //   第 2 行 (subText，主视觉行)：正在执行的命令 / 最新动作
+        //   第 3 行 (contentText，紧贴进度条上方)：状态 · 第 N 步（与 iOS 从上到下顺序一致）
         val b = Notification.Builder(context, c.channelId)
             .setSmallIcon(R.drawable.ic_stat_agy)
             .setContentTitle(c.title)
-            .setContentText(c.text)
-            .setSubText(c.subText)
+            .setSubText(c.promotedPrimaryLine)
+            .setContentText(c.subText)
             .setColor(c.accentColor)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -516,6 +524,10 @@ object AgentStatusNotifier {
             .setStyle(style)
             .setTimeoutAfter(c.timeoutAfterMs)
             .addExtras(extras)
+        PushManager.brandLargeIcon(context)?.let(b::setLargeIcon)
+        if (c.urgent) {
+            b.addAction(Notification.Action.Builder(null, "去确认", pi).build())
+        }
         c.chronometerBaseMs?.let { b.setWhen(it).setShowWhen(true).setUsesChronometer(true) }
         return b.build()
     }

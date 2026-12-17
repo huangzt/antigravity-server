@@ -9,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 状态 → 常驻通知内容的映射（对照 iOS AgentActivityView / LiveActivityManager 的结束行为）。 */
+/** 状态 → 常驻通知内容的映射（对照 iOS AgentActivityView 图标、文案与排列顺序）。 */
 class PushStatusContentTest {
     private val t0 = 1_765_000_000_000L
 
@@ -31,9 +31,13 @@ class PushStatusContentTest {
         val c = AgentStatusContent.from(st(Status.RUNNING, tasks = 1, taskTitle = "检查依赖", taskCmd = "npm test"))
         assertEquals("重构登录", c.title)
         assertEquals("正在修改 LoginView", c.text)
-        assertEquals("运行中 · 第 3 步 · 1 个任务运行中", c.subText)
-        assertEquals("正在修改 LoginView\n当前任务：检查依赖\n正在执行：npm test", c.bigText)
-        assertEquals("第 3 步", c.shortCriticalText)
+        assertEquals("1 任务运行中", c.statusBadge)
+        assertEquals("▸ npm test", c.taskLine)
+        assertEquals("▸ npm test · 正在修改 LoginView", c.promotedPrimaryLine)
+        assertEquals("1 任务运行中 · 第 3 步", c.subText)
+        // 按 iOS 顺序：任务命令 → 最新动作 → 底部步数与任务统计
+        assertEquals("▸ npm test\n正在修改 LoginView\n第 3 步 · 1 个任务", c.bigText)
+        assertEquals("1 任务", c.shortCriticalText)
         assertEquals(AgentStatusNotifier.CHANNEL_AGENT_STATUS, c.channelId)
         assertTrue(c.ongoing)
         assertFalse(c.autoCancel)
@@ -52,24 +56,28 @@ class PushStatusContentTest {
         val c = AgentStatusContent.from(st(Status.RUNNING, title = "  ", steps = 0, action = "", started = null))
         assertEquals(AgentStatusContent.DEFAULT_TITLE, c.title)
         assertEquals(AgentStatusContent.DEFAULT_RUNNING_ACTION, c.text)
-        assertEquals("运行中", c.subText)
-        assertEquals("运行中", c.shortCriticalText)
+        assertEquals("执行中", c.statusBadge)
+        assertEquals("执行中", c.subText)
+        assertEquals("执行中", c.shortCriticalText)
         assertEquals(t0 + 60_000, c.chronometerBaseMs) // 没有开始时间时用最近更新时间
     }
 
     @Test
     fun running_taskLineSameAsAction_notDuplicated() {
         val c = AgentStatusContent.from(st(Status.RUNNING, action = "npm test", taskCmd = "npm test"))
-        assertEquals("npm test", c.bigText)
+        assertNull(c.taskLine)
+        assertEquals("npm test\n第 3 步", c.bigText)
     }
 
     @Test
     fun waitingApproval_raisesImportance() {
         val c = AgentStatusContent.from(st(Status.WAITING_APPROVAL, action = "rm -rf build", pending = true, taskTitle = "x"))
-        assertEquals("等待你批准：rm -rf build", c.text)
-        assertEquals("等待你批准：rm -rf build", c.bigText)
-        assertTrue(c.subText.startsWith("等待批准"))
-        assertEquals("待批准", c.shortCriticalText)
+        assertEquals("rm -rf build", c.text)
+        assertEquals("待审批", c.statusBadge)
+        assertNull(c.taskLine)
+        assertEquals("待审批 · 第 3 步 · 轻点查看并确认", c.subText)
+        assertEquals("rm -rf build\n第 3 步 · 轻点查看并确认", c.bigText)
+        assertEquals("待确认", c.shortCriticalText)
         assertEquals(AgentStatusNotifier.CHANNEL_AGENT_STATUS_URGENT, c.channelId)
         assertTrue(c.urgent)
         assertTrue(c.ongoing)
@@ -95,6 +103,7 @@ class PushStatusContentTest {
     fun completed_dismissable() {
         val c = AgentStatusContent.from(st(Status.COMPLETED, action = "", pending = true, tasks = 2))
         assertEquals(AgentStatusContent.DEFAULT_COMPLETED_ACTION, c.text)
+        assertEquals("已完成", c.statusBadge)
         assertEquals("已完成 · 第 3 步", c.subText)
         assertEquals("已完成", c.shortCriticalText)
         assertFalse(c.ongoing)
@@ -118,7 +127,8 @@ class PushStatusContentTest {
     fun failed() {
         val c = AgentStatusContent.from(st(Status.FAILED, action = ""))
         assertEquals(AgentStatusContent.DEFAULT_FAILED_ACTION, c.text)
-        assertEquals("失败", c.shortCriticalText)
+        assertEquals("执行出错", c.statusBadge)
+        assertEquals("出错", c.shortCriticalText)
         assertFalse(c.ongoing)
         assertEquals(AgentStatusContent.ENDED_RETENTION_MS, c.timeoutAfterMs)
         assertEquals(AgentStatusContent.COLOR_RED, c.accentColor)
@@ -128,6 +138,8 @@ class PushStatusContentTest {
     fun cancelled_shortRetention() {
         val c = AgentStatusContent.from(st(Status.CANCELLED, action = "whatever"))
         assertEquals(AgentStatusContent.DEFAULT_CANCELLED_ACTION, c.text)
+        assertEquals("已停止", c.statusBadge)
+        assertEquals("已停止", c.shortCriticalText)
         assertFalse(c.ongoing)
         assertEquals(AgentStatusContent.CANCELLED_RETENTION_MS, c.timeoutAfterMs)
         assertEquals(AgentStatusContent.COLOR_GRAY, c.accentColor)
