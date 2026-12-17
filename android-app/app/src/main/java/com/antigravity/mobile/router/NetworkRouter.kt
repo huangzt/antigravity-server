@@ -73,6 +73,8 @@ object NetworkRouter {
     /** GET origin + AgyEndpoints.PING，测一次延迟。对照 iOS probe：HTTP 200 即可达（不强制 body 为 {ok:true}）。 */
     suspend fun probe(origin: String, kind: RouteKind, timeoutMs: Long): RouteProbeResult {
         val unreachable = RouteProbeResult(origin = origin, kind = kind, reachable = false, latencyMs = null)
+        // 明文只放行局域网（对照 iOS ATS NSAllowsLocalNetworking）：http://公网 一律视为不可达，不发请求
+        if (!ServerConfig.isCleartextAllowed(origin)) return unreachable
         val conn = try {
             (URL(origin + AgyEndpoints.PING).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -217,7 +219,8 @@ object NetworkRouter {
         var publicURL = config.publicURL
         var changed = false
         for (item in discovered) {
-            val norm = ServerConfig.normalizeOrigin(item.url) ?: continue
+            // 服务端上报的 http://公网 也升级成 https://，与用户手填时的规则一致
+            val norm = ServerConfig.normalizeSecureOrigin(item.url)?.origin ?: continue
             val isLAN = item.kind == "lan" || item.kind == "vpn" || ServerConfig.isLANOrigin(norm)
             if (isLAN) {
                 if (lan.none { it.equals(norm, ignoreCase = true) }) {
@@ -320,6 +323,8 @@ object NetworkRouter {
 
     /** 带 WebView cookie 的同步请求；2xx 返回 body，其他（含 302 跳登录）返回 null。必须在 IO 线程调用。 */
     private fun httpRequest(origin: String, path: String, method: String, jsonBody: String?): String? {
+        // 不允许明文的 origin 直接拒绝：会话 cookie 不能走公网明文
+        if (!ServerConfig.isCleartextAllowed(origin)) return null
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(origin + path).openConnection() as HttpURLConnection).apply {

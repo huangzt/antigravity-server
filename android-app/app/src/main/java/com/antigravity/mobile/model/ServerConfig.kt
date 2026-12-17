@@ -26,6 +26,9 @@ data class RouteProbeResult(
         get() = origin.removePrefix("https://").removePrefix("http://")
 }
 
+/** ServerConfig.normalizeSecureOrigin 的结果；upgraded = 原地址是不允许明文的 http://，已改成 https://。 */
+data class SecureOrigin(val origin: String, val upgraded: Boolean)
+
 /** 对照 iOS `allOrigins` 里的 (origin, kind) 元组。 */
 data class RouteOrigin(val origin: String, val kind: RouteKind)
 
@@ -70,6 +73,18 @@ data class ServerConfig(
         if (lanURLs.any { it.equals(norm, ignoreCase = true) }) return RouteKind.LAN
         if (publicURL.isNotEmpty() && publicURL.equals(norm, ignoreCase = true)) return RouteKind.PUBLIC_DOMAIN
         return if (isLANOrigin(norm)) RouteKind.LAN else RouteKind.PUBLIC_DOMAIN
+    }
+
+    /**
+     * 把配置里不允许明文的 http:// 地址（公网域名）升级成 https://；无变化时返回自身。
+     * 用于启动时迁移旧数据（之前保存过 http://公网域名 的情况）。
+     */
+    fun secured(): ServerConfig {
+        val pub = publicURL.takeIf { it.isNotEmpty() }?.let { upgradeToHttpsIfNeeded(it) } ?: publicURL
+        val lans = lanURLs.map { upgradeToHttpsIfNeeded(it) }.distinctBy { it.lowercase() }
+        val last = lastActiveOrigin?.let { upgradeToHttpsIfNeeded(it) }
+        val next = copy(publicURL = pub, lanURLs = lans, lastActiveOrigin = last)
+        return if (next == this) this else next
     }
 
     fun toJson(): String = JSONObject().apply {
@@ -131,6 +146,34 @@ data class ServerConfig(
             val isDefaultPort = port == -1 || (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
             return if (isDefaultPort) "$scheme://$host" else "$scheme://$host:$port"
         }
+
+        /**
+         * 明文 HTTP 只放行局域网（对照 iOS ATS 的 NSAllowsLocalNetworking）：
+         * https 一律放行；http 仅当 isLANOrigin 或主机名不带点（如 http://mymac:8080，ATS 同样视为本地）时放行；
+         * 其他 scheme（含 ws/file/javascript/about）返回 false。
+         */
+        fun isCleartextAllowed(url: String): Boolean {
+            val s = url.trim()
+            val uri = try { URI(s) } catch (_: Exception) { return false }
+            return when (uri.scheme?.lowercase()) {
+                "https" -> !uri.host.isNullOrEmpty()
+                "http" -> {
+                    val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+                    isLANOrigin(s) || (!host.contains('.') && !host.contains(':'))
+                }
+                else -> false
+            }
+        }
+
+        /** 规范化后，把不允许明文的 http:// 公网地址升级成 https://（保留主机和端口）；无效地址返回 null。 */
+        fun normalizeSecureOrigin(raw: String): SecureOrigin? {
+            val norm = normalizeOrigin(raw) ?: return null
+            if (isCleartextAllowed(norm)) return SecureOrigin(norm, upgraded = false)
+            return SecureOrigin("https://" + norm.substringAfter("://"), upgraded = true)
+        }
+
+        /** 已规范化的 origin 需要时升级成 https://；不是合法地址则原样返回。 */
+        fun upgradeToHttpsIfNeeded(origin: String): String = normalizeSecureOrigin(origin)?.origin ?: origin
 
         /** 对照 iOS `isLANOrigin`。 */
         fun isLANOrigin(origin: String): Boolean {

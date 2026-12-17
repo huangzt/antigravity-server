@@ -43,6 +43,56 @@ class ServerConfigTest {
         assertFalse(ServerConfig.isLANOrigin("not a url"))
     }
 
+    @Test fun isCleartextAllowedOnlyForLan() {
+        assertTrue(ServerConfig.isCleartextAllowed("https://agy.example.com/c/1"))
+        assertTrue(ServerConfig.isCleartextAllowed("https://8.8.8.8"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://192.168.1.8:8080/c/1?x=1"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://10.0.0.2"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://100.64.0.3:8080"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://localhost:3000"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://127.0.0.1"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://studio.local:8080"))
+        assertTrue(ServerConfig.isCleartextAllowed("http://mymac:8080")) // 不带点的主机名，ATS 同样视为本地
+        assertTrue(ServerConfig.isCleartextAllowed("HTTP://192.168.1.8"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://agy.example.com"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://8.8.8.8/c/1"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://mac.tail1234.ts.net"))
+        assertFalse(ServerConfig.isCleartextAllowed("ws://192.168.1.8"))
+        assertFalse(ServerConfig.isCleartextAllowed("file:///sdcard/x"))
+        assertFalse(ServerConfig.isCleartextAllowed("javascript:alert(1)"))
+        assertFalse(ServerConfig.isCleartextAllowed("about:blank"))
+        assertFalse(ServerConfig.isCleartextAllowed("http://"))
+        assertFalse(ServerConfig.isCleartextAllowed("not a url"))
+    }
+
+    @Test fun normalizeSecureOriginUpgradesPublicHttp() {
+        assertEquals(SecureOrigin("https://agy.example.com", true), ServerConfig.normalizeSecureOrigin("http://agy.example.com/c/1"))
+        assertEquals(SecureOrigin("https://agy.example.com:8080", true), ServerConfig.normalizeSecureOrigin("http://agy.example.com:8080"))
+        assertEquals(SecureOrigin("https://agy.example.com", false), ServerConfig.normalizeSecureOrigin("agy.example.com"))
+        assertEquals(SecureOrigin("http://192.168.1.8:8080", false), ServerConfig.normalizeSecureOrigin("192.168.1.8:8080"))
+        assertEquals(SecureOrigin("http://mac.local", false), ServerConfig.normalizeSecureOrigin("http://mac.local/"))
+        assertNull(ServerConfig.normalizeSecureOrigin("ftp://agy.example.com"))
+        assertEquals("https://agy.example.com", ServerConfig.upgradeToHttpsIfNeeded("http://agy.example.com"))
+        assertEquals("http://10.0.0.2", ServerConfig.upgradeToHttpsIfNeeded("http://10.0.0.2"))
+    }
+
+    @Test fun securedMigratesStoredPublicHttp() {
+        val old = ServerConfig(
+            publicURL = "http://agy.example.com",
+            lanURLs = listOf("http://192.168.1.8:8080", "http://mac.example.com", "https://mac.example.com"),
+            lastActiveOrigin = "http://agy.example.com",
+            lastConversationPath = "/c/abc",
+        )
+        val s = old.secured()
+        assertEquals("https://agy.example.com", s.publicURL)
+        assertEquals(listOf("http://192.168.1.8:8080", "https://mac.example.com"), s.lanURLs)
+        assertEquals("https://agy.example.com", s.lastActiveOrigin)
+        assertEquals("/c/abc", s.lastConversationPath)
+        val ok = ServerConfig(publicURL = "https://agy.example.com", lanURLs = listOf("http://192.168.1.8"))
+        assertTrue(ok.secured() === ok)
+        assertTrue(ServerConfig().secured() == ServerConfig())
+    }
+
     @Test fun allOriginsLanFirstDeduped() {
         val cfg = ServerConfig(
             publicURL = "https://agy.example.com",

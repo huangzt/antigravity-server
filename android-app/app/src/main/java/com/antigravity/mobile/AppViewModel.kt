@@ -94,6 +94,9 @@ class AppViewModel(private val app: Application) {
     private var pendingAutoEnrollToken: String? = null
 
     init {
+        // 迁移旧数据：之前保存过的 http://公网域名 升级成 https://（明文只放行局域网）
+        val secured = config.secured()
+        if (secured != config) updateConfig { secured }
         setupObservers()
     }
 
@@ -120,6 +123,11 @@ class AppViewModel(private val app: Application) {
 
     fun send(command: WebCommand) {
         if (command is WebCommand.Load) {
+            // 兜底：不允许明文的 http://公网 地址一律不加载
+            if (!ServerConfig.isCleartextAllowed(command.url)) {
+                showToast(INSECURE_REFUSED_TOAST)
+                return
+            }
             lastRequestedUrl = command.url
             failedMainUrl = null
         }
@@ -140,22 +148,25 @@ class AppViewModel(private val app: Application) {
 
     /** 对照 iOS saveInitialSetup：只覆盖填了且合法的字段，开启局域网优先，然后强制选线。局域网可填多个（逗号/换行/空格分隔）。 */
     fun saveInitialSetup(publicRaw: String, lanRaw: String) {
-        val pub = ServerConfig.normalizeOrigin(publicRaw)
-        val lans = lanRaw.split(',', '\n', ' ', '，').mapNotNull { ServerConfig.normalizeOrigin(it) }.distinct()
+        val pub = ServerConfig.normalizeSecureOrigin(publicRaw)
+        val lanResults = lanRaw.split(',', '\n', ' ', '，').mapNotNull { ServerConfig.normalizeSecureOrigin(it) }
+        val lans = lanResults.map { it.origin }.distinct()
         updateConfig { c ->
             c.copy(
-                publicURL = pub ?: c.publicURL,
+                publicURL = pub?.origin ?: c.publicURL,
                 lanURLs = if (lans.isNotEmpty()) lans else c.lanURLs,
                 preferLAN = true,
             )
         }
+        if (pub?.upgraded == true || lanResults.any { it.upgraded }) showToast(UPGRADED_TOAST)
         scope.launch { evaluateAndConnect(forceSwitch = true, showToastOnSwitch = false) }
     }
 
     /** 处理扫码结果；成功返回 null，失败返回给用户看的错误信息。对照 iOS handleScannedQR。 */
     fun handleScannedQR(raw: String): String? {
         val trimmed = raw.trim()
-        val origin = ServerConfig.normalizeOrigin(trimmed) ?: return "二维码内容不是有效的服务器地址"
+        val secure = ServerConfig.normalizeSecureOrigin(trimmed) ?: return "二维码内容不是有效的服务器地址"
+        val origin = secure.origin
         // 像 192.168.1.8:8080 这样不带协议的内容 java.net.URI 解析不了，这种情况下没有 path/query，按纯地址处理
         val uri = try { URI(trimmed) } catch (_: Exception) { null }
 
@@ -179,15 +190,16 @@ class AppViewModel(private val app: Application) {
         lastRouteCheckAtMs = now()
 
         val token = queryParam(uri?.rawQuery, "t")?.trim().orEmpty()
-        if (uri?.path == AgyEndpoints.LOGIN && token.isNotEmpty()) {
+        if (uri != null && uri.path == AgyEndpoints.LOGIN && token.isNotEmpty()) {
             pendingAutoEnrollToken = token
-            send(WebCommand.Load(trimmed))
-            showToast("扫码成功，正在自动登录…")
+            // 用（可能已升级成 https 的）origin 重新拼登录链接，保留 path 与 query
+            send(WebCommand.Load(origin + uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")))
+            showToast(if (secure.upgraded) "扫码成功，$UPGRADED_TOAST，正在自动登录…" else "扫码成功，正在自动登录…")
             return null
         }
         pendingAutoEnrollToken = null
         send(WebCommand.Load("$origin/"))
-        showToast("已自动配置服务器地址")
+        showToast(if (secure.upgraded) "已自动配置服务器地址，$UPGRADED_TOAST" else "已自动配置服务器地址")
         return null
     }
 
@@ -328,6 +340,10 @@ class AppViewModel(private val app: Application) {
     /** 网页里 __agyNativeApp.switchRoute(origin) 或设置页手动切线。对照 iOS 设置页点选线路。 */
     fun requestSwitchRoute(origin: String) {
         val norm = ServerConfig.normalizeOrigin(origin) ?: return
+        if (!ServerConfig.isCleartextAllowed(norm)) {
+            showToast(INSECURE_REFUSED_TOAST)
+            return
+        }
         val s = _state.value
         if (norm.equals(s.activeOrigin, ignoreCase = true)) return
         val probe = s.probeResults.firstOrNull { it.origin.equals(norm, ignoreCase = true) }
@@ -503,15 +519,19 @@ class AppViewModel(private val app: Application) {
     // ---- 设置页地址管理（对照 iOS：只改配置，不自动重新选线；设置页有“重新测速”按钮） ----
 
     fun updatePublicURL(raw: String) {
-        updateConfig { it.copy(publicURL = ServerConfig.normalizeOrigin(raw).orEmpty()) }
+        val secure = ServerConfig.normalizeSecureOrigin(raw)
+        updateConfig { it.copy(publicURL = secure?.origin.orEmpty()) }
+        if (secure?.upgraded == true) showToast(UPGRADED_TOAST)
     }
 
     /** 地址无效返回 false；已存在视为成功（与 iOS 一致）。 */
     fun addLANURL(raw: String): Boolean {
-        val norm = ServerConfig.normalizeOrigin(raw) ?: return false
+        val secure = ServerConfig.normalizeSecureOrigin(raw) ?: return false
+        val norm = secure.origin
         if (config.lanURLs.none { it.equals(norm, ignoreCase = true) }) {
             updateConfig { it.copy(lanURLs = it.lanURLs + norm) }
         }
+        if (secure.upgraded) showToast(UPGRADED_TOAST)
         return true
     }
 
@@ -578,6 +598,9 @@ class AppViewModel(private val app: Application) {
     companion object {
         const val FOREGROUND_RECHECK_THROTTLE_MS = 12_000L
         const val TOAST_DURATION_MS = 2_600L
+        /** 明文 http 只放行局域网（对照 iOS ATS NSAllowsLocalNetworking）。 */
+        const val UPGRADED_TOAST = "公网地址已自动改用 HTTPS 安全连接"
+        const val INSECURE_REFUSED_TOAST = "已拒绝通过不安全的 HTTP 连接公网地址，请改用 HTTPS"
 
         /** handleIncomingUri 的纯逻辑部分，便于单测。非 antigravity 协议或无法识别返回 null。 */
         fun incomingPathFor(scheme: String?, host: String?, pathSegments: List<String>): String? {

@@ -183,6 +183,24 @@ class NetworkRouterTest {
         )))
     }
 
+    @Test fun probeRefusesPublicCleartextWithoutNetwork() = runBlocking {
+        val started = System.nanoTime()
+        val r = NetworkRouter.probe("http://agy.example.com", RouteKind.PUBLIC_DOMAIN, 2500)
+        assertFalse(r.reachable)
+        assertNull(r.latencyMs)
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 200) // 直接拒绝，不发请求
+    }
+
+    @Test fun mergeUpgradesDiscoveredPublicHttp() {
+        val merged = NetworkRouter.mergeDiscoveredRoutes(ServerConfig(), listOf(
+            NetworkRouter.DiscoveredRoute("http://agy.example.com", "public"),
+            NetworkRouter.DiscoveredRoute("http://mac.example.com:8080", "vpn"),
+            NetworkRouter.DiscoveredRoute("http://192.168.1.8:8080", "lan"),
+        ))!!
+        assertEquals("https://agy.example.com", merged.publicURL)
+        assertEquals(listOf("https://mac.example.com:8080", "http://192.168.1.8:8080"), merged.lanURLs)
+    }
+
     @Test fun mergeTreatsLanLookingHostAsLanEvenWithoutKind() {
         val merged = NetworkRouter.mergeDiscoveredRoutes(ServerConfig(publicURL = "https://agy.example.com"),
             listOf(NetworkRouter.DiscoveredRoute("http://172.16.0.9:8080", "")))!!
