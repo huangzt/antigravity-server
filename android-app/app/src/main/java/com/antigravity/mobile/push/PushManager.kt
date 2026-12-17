@@ -9,8 +9,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -312,7 +310,6 @@ object PushManager {
             .setShowWhen(true)
             .setPriority(if (alert.timeSensitive) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (alert.timeSensitive) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
-        brandLargeIcon(ctx)?.let(builder::setLargeIcon)
         try {
             NotificationManagerCompat.from(ctx).notify(tag, ALERT_NOTIFICATION_ID, builder.build())
         } catch (t: Throwable) {
@@ -335,17 +332,6 @@ object PushManager {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-    }
-
-    @Volatile
-    private var cachedBrandIcon: Bitmap? = null
-
-    /** iOS 锁屏卡片同款彩色品牌大图标（带缓存，供提醒通知与实时状态通知复用）。 */
-    internal fun brandLargeIcon(context: Context): Bitmap? {
-        cachedBrandIcon?.let { if (!it.isRecycled) return it }
-        return runCatching {
-            BitmapFactory.decodeResource(context.applicationContext.resources, R.drawable.ic_notif_brand)
-        }.getOrNull()?.also { cachedBrandIcon = it }
     }
 
     internal fun notificationsAllowed(context: Context): Boolean = try {

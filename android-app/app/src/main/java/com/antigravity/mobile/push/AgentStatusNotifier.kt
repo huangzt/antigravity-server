@@ -464,7 +464,6 @@ object AgentStatusNotifier {
             .setPublicVersion(publicVersion)
             .setTimeoutAfter(c.timeoutAfterMs)
             .addExtras(extras)
-        PushManager.brandLargeIcon(context)?.let(b::setLargeIcon)
         if (c.urgent) {
             b.addAction(0, "去确认", pi)
         }
@@ -524,7 +523,6 @@ object AgentStatusNotifier {
             .setStyle(style)
             .setTimeoutAfter(c.timeoutAfterMs)
             .addExtras(extras)
-        PushManager.brandLargeIcon(context)?.let(b::setLargeIcon)
         if (c.urgent) {
             b.addAction(Notification.Action.Builder(null, "去确认", pi).build())
         }
