@@ -133,6 +133,7 @@ var regexpFixtures = map[string]string{
 	"side-panel-closed-file-viewer":        sidePanelBodyV231,
 	"side-panel-closed-file-viewer-legacy": sidePanelBodyLegacyV231,
 	"conversation-nav-tab-open-pane":       conversationNavTabV231,
+	"cache-bust":                           `<script src="/main.js?v=99440909"></script>`,
 }
 
 func fullOptions() Options {

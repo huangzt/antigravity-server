@@ -16,15 +16,15 @@ var (
 
 	authServiceLoginRedirectRe     = regexp.MustCompile(`async loginWithRedirect\(([a-zA-Z0-9_$]+)\)\{`)
 	authServiceShowLoginFlowRe     = regexp.MustCompile(`async showLoginFlow\(\)\{`)
-	authServiceStubLoginRedirectRe = regexp.MustCompile(`loginWithRedirect:async\(\)=>\{console\.log\("\[AuthService\] loginWithRedirect"\)\},showLoginFlow:async\(\)=>\{console\.log\("\[AuthService\] showLoginFlow"\)\}`)
+	authServiceStubLoginRedirectRe = regexp.MustCompile(`loginWithRedirect:async\(\)=>\{console\.log\("\[AuthService\] loginWithRedirect"\)\},\s*showLoginFlow:async\(\)=>\{console\.log\("\[AuthService\] showLoginFlow"\)\}`)
 
 	skipOnboardingRe = regexp.MustCompile(`c\.hasOnboardingScreens&&[a-zA-Z0-9_$]+!==2&&(?:\((?:[a-zA-Z0-9_$]+\(\),)+[a-zA-Z0-9_$]+\(\{to:"/onboarding",(?:search:[a-zA-Z0-9_$]+,)?replace:!0,throw:!0\}\)\)|[a-zA-Z0-9_$]+\(\{to:"/onboarding",(?:search:[a-zA-Z0-9_$]+,)?replace:!0,throw:!0\}\))`)
 
 	mobileEnterNewlineRe                = regexp.MustCompile(`registerCommand\(([a-zA-Z0-9_$]+),([a-zA-Z0-9_$]+)=>\{if\(![a-zA-Z0-9_$]+\)return!1;((?:if\([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\.current\)\)return!0;)?)((?:var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\.shiftKey&&\([a-zA-Z0-9_$]+\.metaKey\|\|[a-zA-Z0-9_$]+\.ctrlKey\);if\([a-zA-Z0-9_$]+\.shiftKey&&![a-zA-Z0-9_$]+\)return!1;)?)[a-zA-Z0-9_$]+\.preventDefault\(\);`)
 	mobileProjectAddButtonRe            = regexp.MustCompile(`if\((\w+)==="project"\|\|(\w+)==="environment"\|\|(\w+)==="status"\)\{let\s+([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)\?void 0:([a-zA-Z0-9_$]+)==="project"\?"New Conversation in Project":([a-zA-Z0-9_$]+)==="environment"\?"New Conversation in Workspace":[\r\n\s]*void 0`)
 	mobileProjectHeaderActionsRe        = regexp.MustCompile(`className:\s*([a-zA-Z0-9_$]+)\(\s*"absolute right-1 top-0 flex h-full items-center gap-1"\s*,\s*([a-zA-Z0-9_$]+)\s*\|\|\s*([a-zA-Z0-9_$]+)\s*\?\s*"opacity-100"\s*:\s*"opacity-0 group-hover\/header:opacity-100 group-focus-within\/header:opacity-100"\s*\)`)
-	mobileProjectKebabMenuRe            = regexp.MustCompile(`,([a-zA-Z0-9_$]+)=\(0,([a-zA-Z0-9_$]+)\.useContext\)\(([a-zA-Z0-9_$]+)\),([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)&&[a-zA-Z0-9_$]+!==null,|(function [a-zA-Z0-9_$]+\(a\)\{var \{isOpen:b,onOpenChange:c,ariaLabel:[de],sortMode:f,onSortModeChange:g,size:h="icon"(?:,[^{}]+)?\}=a;a=[a-zA-Z0-9_$]+\(a\);(?:var ([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)(?:,[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([^()]*\))*;)?return )([a-zA-Z0-9_$]+)(\(\))?\|\|(a\.length===0&&!g\?null:)`)
-	mobileProjectAddClickCloseSidebarRe = regexp.MustCompile(`onClick:([a-zA-Z0-9_$]+)=>[\r\n\s]*\{([a-zA-Z0-9_$]+)\.stopPropagation\(\);([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\|\|\([a-zA-Z0-9_$]+\.preventDefault\(\),([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\)\}`)
+	mobileProjectKebabMenuRe            = regexp.MustCompile(`,([a-zA-Z0-9_$]+)=\(0,([a-zA-Z0-9_$]+)\.useContext\)\(([a-zA-Z0-9_$]+)\),([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)&&[a-zA-Z0-9_$]+!==null,|(function [a-zA-Z0-9_$]+\(a\)\{var \{isOpen:b,onOpenChange:c,ariaLabel:[de],(?:sortMode:f,onSortModeChange:g,)?size:[hf]="icon"(?:,[^{}]+)?\}=a[,;](?:a=[a-zA-Z0-9_$]+\(a\);)?(?:(?:var\s+)?([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)(?:,[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([^()]*\))*;)?return )([a-zA-Z0-9_$]+)(\(\))?\|\|((?:a\.length===0&&!g|![a-zA-Z0-9_$]+\(a\))\?null:)`)
+	mobileProjectAddClickCloseSidebarRe = regexp.MustCompile(`onClick:([a-zA-Z0-9_$]+)=>[\r\n\s]*\{([a-zA-Z0-9_$]+)\.stopPropagation\(\);[\r\n\s]*([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\|\|\([a-zA-Z0-9_$]+\.preventDefault\(\),([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\)\}`)
 	mobileProjectSortOrderRe            = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.length===\s*0\)return\s+([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+),[a-zA-Z0-9_$]+(?:,[a-zA-Z0-9_$]+)?\)\.map\([a-zA-Z0-9_$]+\));`)
 	mobileProjectSettingsExportRe       = regexp.MustCompile(`((?:export\s+)?)function ([a-zA-Z0-9_$]+)\(\)\{(var a=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\),b=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\),c=[a-zA-Z0-9_$]+\(\),[de]=[a-zA-Z0-9_$]+\(\),\{logEvent:f\}=[a-zA-Z0-9_$]+\(\),\[g,h\]=)([a-zA-Z0-9_$]+\("main"\))`)
 	// 2.29 to 2.35 in the first form, groups 1 to 14; 2.36 in the second, named. See settings_projects_236.go. Both
@@ -45,17 +45,17 @@ var (
 	mobileUserMessageActionsRe     = regexp.MustCompile(`(className:)"([^"]*?\buser-input-buttons-container\b[^"]*)"`)
 	mobileConversationRowActionsRe = regexp.MustCompile(`className:\s*([a-zA-Z0-9_$]+)\(\s*"((?:agy-row-actions )?absolute top-0 bottom-0 -right-1 pl-6 flex items-center justify-end gap-0\.5 z-10"\s*,(?:\s*!?[a-zA-Z0-9_$]+\s*&&\s*"[^"]*"\s*,)*)\s*([a-zA-Z0-9_$]+)\s*\?\s*"hidden"\s*:\s*([a-zA-Z0-9_$]+)\s*\?\s*"opacity-100"\s*:\s*"((?:[a-z-]+:)?opacity-0 group-hover:opacity-100 [^"]+)"\s*\)`)
 
-	mobileTitlebarDeleteHookRe  = regexp.MustCompile(`\{handleArchive:([a-zA-Z0-9_$]+),handleRestore:([a-zA-Z0-9_$]+(?:,[\r\n\s]*handleMarkAsRead:[a-zA-Z0-9_$]+,[\r\n\s]*handleMarkAsUnread:[a-zA-Z0-9_$]+)?),handlePin:([a-zA-Z0-9_$]+),handleUnpin:([a-zA-Z0-9_$]+),[\r\n\s]*isArchiveSupported:([a-zA-Z0-9_$]+),[\r\n\s]*handleShare:([a-zA-Z0-9_$]+),showShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*shareUrl:([a-zA-Z0-9_$]+),handleCloseShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*onShare:([a-zA-Z0-9_$]+)((?:,\s*handleRename:[a-zA-Z0-9_$]+)?)\}=([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\?\?""\)`)
-	mobileTitlebarDeleteMenuRe  = regexp.MustCompile(`([a-zA-Z0-9_$]+)\&\&\(([a-zA-Z0-9_$]+)\.push\(\{iconName:"edit",tooltip:"Rename",onClick:([a-zA-Z0-9_$]+)\}\)`)
-	mobileTitlebarDeleteModalRe = regexp.MustCompile(`([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\(\{cascadeId:([a-zA-Z0-9_$]+),paneId:([a-zA-Z0-9_$]+),includeRemoveFromSplit:!1\}\);[\r\n\s]*(?:(?:var\s+)?[a-zA-Z0-9_$]+=[^;{}]{1,200};[\r\n\s]*){0,4}return\s+[a-zA-Z0-9_$]+(?:\.length>0)?(?:\|\|[a-zA-Z0-9_$]+(?:\.length>0)?)+\?([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,[\r\n\s]*null,)`)
+	mobileTitlebarDeleteHookRe  = regexp.MustCompile(`\{handleArchive:([a-zA-Z0-9_$]+),handleRestore:([a-zA-Z0-9_$]+(?:,[\r\n\s]*handleMarkAsRead:[a-zA-Z0-9_$]+,[\r\n\s]*handleMarkAsUnread:[a-zA-Z0-9_$]+)?),handlePin:([a-zA-Z0-9_$]+),handleUnpin:([a-zA-Z0-9_$]+),[\r\n\s]*isArchiveSupported:([a-zA-Z0-9_$]+),[\r\n\s]*handleShare:([a-zA-Z0-9_$]+),[\r\n\s]*showShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*shareUrl:([a-zA-Z0-9_$]+),handleCloseShareModal:([a-zA-Z0-9_$]+),[\r\n\s]*onShare:([a-zA-Z0-9_$]+)((?:,\s*handleRename:[a-zA-Z0-9_$]+)?)\}=([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\?\?""\)`)
+	mobileTitlebarDeleteMenuRe  = regexp.MustCompile(`([a-zA-Z0-9_$]+)\&\&\(([a-zA-Z0-9_$]+)\.push\(\{iconName:"edit",tooltip:("Rename"|[a-zA-Z0-9_$]+),\s*onClick:([a-zA-Z0-9_$]+)\}\)`)
+	mobileTitlebarDeleteModalRe = regexp.MustCompile(`([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\(\{cascadeId:([a-zA-Z0-9_$]+),paneId:([a-zA-Z0-9_$]+),includeRemoveFromSplit:!1\}\);[\s\S]{0,1000}?[\s\S]{0,600}?return\s+[a-zA-Z0-9_$]+(?:\.length>0)?(?:\|\|[a-zA-Z0-9_$]+(?:\.length>0)?)+\?([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,[\r\n\s]*null,|([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\(\{cascadeId:([a-zA-Z0-9_$]+),paneId:([a-zA-Z0-9_$]+),includeRemoveFromSplit:!1\}\);[\s\S]{0,1000}?[\s\S]{0,600}?if\(![a-zA-Z0-9_$]+\)return null;[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\.some\([^)]+\);return\s+([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,[\r\n\s]*null,))`)
 	mobileDeleteModalExportRe   = regexp.MustCompile(`(?:var|const)\s+([a-zA-Z0-9_$]+)=(\(\{[^}]*isOpen:a,onClose:b,onDelete:c,showLoadingSpinner:[a-zA-Z0-9_$]+[^}]*\}\)=>)`)
 
 	mobileKebabMenuPinArchiveRe      = regexp.MustCompile(`(?:const|var)\s+([a-zA-Z0-9_$]+)=\(\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:([a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([a-zA-Z0-9_$]+),isUnread:([a-zA-Z0-9_$]+),onViewDebugClick:([a-zA-Z0-9_$]+)([^\}]*)\}\)=>([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{side:"bottom",align:"start",className:"min-w-\[180px\]",finalFocus:!1\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{onClick:([a-zA-Z0-9_$]+),"data-testid":"conversation-rename-menu-item"\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{name:"edit",size:16,className:"text-secondary-foreground shrink-0"\}\),([a-zA-Z0-9_$]+)\.createElement\("span",null,"Rename"\)\),`)
 	mobileKebabWrapperPinArchiveRe   = regexp.MustCompile(`(?:const|var)\s+([a-zA-Z0-9_$]+)=(?:(?:[a-zA-Z0-9_$]+)\.memo\()?[\r\n\s]*(?:function)?\(\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:([a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([a-zA-Z0-9_$]+),isUnread:([a-zA-Z0-9_$]+),onOpenChange:([a-zA-Z0-9_$]+),onViewDebugClick:([a-zA-Z0-9_$]+)[^\}]*\}\)(?:=>|\{return\s+)([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{onOpenChange:([a-zA-Z0-9_$]+)\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{asChild:!0\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{variant:"ghost",size:"icon","aria-label":"More options","data-testid":"conversation-kebab",onClick:([a-zA-Z0-9_$]+)=>void ([a-zA-Z0-9_$]+)\.stopPropagation\(\)\},([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{name:"more_vert",size:16\}\)\)\),([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:([a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([a-zA-Z0-9_$]+),isUnread:([a-zA-Z0-9_$]+),[\r\n\s]*onViewDebugClick:([a-zA-Z0-9_$]+)[^\}]*\}\)(?:\))?(?:\})?(?:\))?;`)
 	mobileKebabCallPinArchiveRe      = regexp.MustCompile(`([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),[\r\n\s]*\{cascadeId:([a-zA-Z0-9_$]+),onDeleteClick:(\(\)=>\{?[a-zA-Z0-9_$]+\(!0\)\}?|[a-zA-Z0-9_$]+),onRenameClick:([a-zA-Z0-9_$]+),onMarkAsReadClick:([^\}]+?),isUnread:([a-zA-Z0-9_$]+(?:\.[a-zA-Z0-9_$]+)?),onOpenChange:([a-zA-Z0-9_$]+)(?:,[\r\n\s]*onViewDebugClick:([a-zA-Z0-9_$]+))?(?:,[\r\n\s]*onShareClick:[^\}]+?)?\}\)`)
 	mobileHideAuxSidebarRe           = regexp.MustCompile(`([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{iconName:"dock_to_bottom",onClick:[a-zA-Z0-9_$]+,"aria-label":"Toggle Auxiliary Pane",dataTestId:"mobile-toggle-aux-sidebar"\}\)`)
-	settingsRulesEditorRe            = regexp.MustCompile(`((?:var|const)\s+([a-zA-Z0-9_$]+)=\(\{name:a,path:b,onCopyPath:c,description:([a-zA-Z0-9_$]+),badge:([a-zA-Z0-9_$]+)[^\}]*?(?:onEdit:([a-zA-Z0-9_$]+),editTitle:([a-zA-Z0-9_$]+)="Edit",)?onDelete:([a-zA-Z0-9_$]+),deleteTitle:([a-zA-Z0-9_$]+)(?:="Delete")?,onToggle:([a-zA-Z0-9_$]+),toggleChecked:([a-zA-Z0-9_$]+),toggleDisabled:([a-zA-Z0-9_$]+)=!1,expandableContent:([a-zA-Z0-9_$]+)[^\}]*?\}\)=>\{(?:var\s+[a-zA-Z0-9_$]+="Toggle "\+[a-zA-Z0-9_$]+;[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?\?"Delete";)?)(var\s+[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+(?:\|\|[a-zA-Z0-9_$]+)+,\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]=\(0,([a-zA-Z0-9_$]+)\.useState\)\(!1\),)`)
-	settingsCustomizationsShowEditRe = regexp.MustCompile(`("Copy [pP]ath"\)\),)!([a-zA-Z0-9_$]+)&&([a-zA-Z0-9_$]+)&&([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,null,([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{variant:"ghost",size:"icon-sm",onClick:([a-zA-Z0-9_$]+),"aria-label":(?:([a-zA-Z0-9_$]+,className:"[^"]+","data-tooltip-id":[a-zA-Z0-9_$]+\},[a-zA-Z0-9_$]+\.createElement\(([a-zA-Z0-9_$]+),\{name:"(edit_note|delete)"))?`)
+	settingsRulesEditorRe            = regexp.MustCompile(`((?:var|const)\s+([a-zA-Z0-9_$]+)=\(\{name:a,path:b,onCopyPath:c,description:([a-zA-Z0-9_$]+),badge:([a-zA-Z0-9_$]+)[^\}]*?(?:onEdit:([a-zA-Z0-9_$]+),editTitle:([a-zA-Z0-9_$]+)="Edit",)?onDelete:([a-zA-Z0-9_$]+),deleteTitle:([a-zA-Z0-9_$]+)(?:="Delete")?,onToggle:([a-zA-Z0-9_$]+),toggleChecked:([a-zA-Z0-9_$]+),toggleDisabled:([a-zA-Z0-9_$]+)=!1,expandableContent:([a-zA-Z0-9_$]+)[^\}]*?\}\)=>\{(?:var\s+[a-zA-Z0-9_$]+="Toggle "\+[a-zA-Z0-9_$]+;[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?\?"Delete";|var\s+(?:[a-zA-Z0-9_$]+=chrome\.i18n\.getMessage\([^;]+?\),?)+;[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?\?[a-zA-Z0-9_$]+;)?)(?:var\s+)?([a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+(?:\|\|[a-zA-Z0-9_$]+)+(?:,|;\s*var\s+)\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]=\(0,([a-zA-Z0-9_$]+)\.useState\)\(!1\),)`)
+	settingsCustomizationsShowEditRe = regexp.MustCompile(`((?:"Copy [pP]ath"|[a-zA-Z0-9_$]+)\)\),)!([a-zA-Z0-9_$]+)&&([a-zA-Z0-9_$]+)&&([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+)\.Fragment,null,([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{variant:"ghost",size:"icon-sm",onClick:([a-zA-Z0-9_$]+),"aria-label":(?:([a-zA-Z0-9_$]+,\s*className:"[^"]+","data-tooltip-id":[a-zA-Z0-9_$]+\},[a-zA-Z0-9_$]+\.createElement\(([a-zA-Z0-9_$]+),\{name:"(edit_note|delete)"))?`)
 	settingsDocRowEditorRe           = docRow.re
 	// The statement is matched from where the one before it ends, so that what it is removed from still reads. Its
 	// repeats are bounded so that a bundle without it is searched only near each "Customizations".
@@ -69,13 +69,13 @@ var (
 
 	mobileSkipNotificationRe = regexp.MustCompile(`var\s+([a-zA-Z0-9_$]+)\s*=\s*!!this\.storageService\.get\(\s*"didAskForNotificationPermission"\s*\)\s*;(\s*this\.notificationPermission\s*!==)`)
 
-	mobileNewConvoViewRe = regexp.MustCompile(`((?:var|const)\s+[a-zA-Z0-9_$]+=\(\)=>\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\(\);return\(0,[a-zA-Z0-9_$]+\.useCallback\)\(\(c,([a-zA-Z0-9_$]+)\)=>\{[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.map\(f=>\(\{trigger:f,ran:!1\}\)\)\);[a-zA-Z0-9_$]+\(c,\{(?:section|project):)[a-zA-Z0-9_$]+(\}\)\},\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]\)\}(?:;[\r\n\s]*(?:var|const)\s+|,\s*)[a-zA-Z0-9_$]+=\(\)=>\{var (?:[a-zA-Z0-9_$]+=[^,{};]{1,60},){1,8}\{q:[a-zA-Z0-9_$]+\}=([a-zA-Z0-9_$]+)\(\{strict:!1\}\)(?:,[\s\S]{1,1000}?[\s\S]{0,600}?)?;(?:[a-zA-Z0-9_$]+\("MOBILE_HOME_VIEW"\);)?)(return\s+([a-zA-Z0-9_$]+)\.createElement\("div",\{(?:"data-media-drop-scope":"",)?className:"w-full h-full flex flex-col min-h-0 animate-fade-in"\},[\r\n\s]*)([a-zA-Z0-9_$]+\.createElement\("div",\{className:"flex-1 min-h-0 overflow-y-auto flex flex-col gap-(?:6|3) pt-3"\},(?:[a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.createElement\("div",\{className:"shrink-0 px-2","data-testid":"mobile-home-concierge"\},[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,null\)\),)?[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{surface:"background"\}\)\)|[a-zA-Z0-9_$]+\.createElement\("div",[\r\n\s]*\{ref:[a-zA-Z0-9_$]+,\["data-sidebar-scroll-container"\]:"true",className:(?:"flex-1 min-h-0 overflow-y-auto flex flex-col (?:gap-3 pt-3 )?pb-2 relative"|` + "`flex-1 min-h-0 overflow-y-auto flex flex-col relative \\$\\{[a-zA-Z0-9_$]+\\?\"pb-1\":\"pb-2\"\\}`" + `)\},[\s\S]{1,900}?surface:"background",scrollElementRef:[a-zA-Z0-9_$]+,scrollMargin:[a-zA-Z0-9_$]+\}\)\)\)\)),`)
+	mobileNewConvoViewRe = regexp.MustCompile(`((?:var|const)\s+[a-zA-Z0-9_$]+=\(\)=>\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\(\);return\(0,[a-zA-Z0-9_$]+\.useCallback\)\(\(c,([a-zA-Z0-9_$]+)\)=>\{[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.map\(f=>\(\{trigger:f,ran:!1\}\)\)\);[a-zA-Z0-9_$]+\(c,\{(?:section|project):)[a-zA-Z0-9_$]+(\}\)\},\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]\)\}(?:;[\r\n\s]*(?:var|const)\s+|,\s*)[a-zA-Z0-9_$]+=\(\)=>\{var (?:[a-zA-Z0-9_$]+=[^,{};]{1,60},){1,8}\{q:[a-zA-Z0-9_$]+\}=([a-zA-Z0-9_$]+)\(\{strict:!1\}\)(?:,[\s\S]{1,1000}?[\s\S]{0,600}?)?;(?:[a-zA-Z0-9_$]+\("MOBILE_HOME_VIEW"\);)?)(return\s+([a-zA-Z0-9_$]+)\.createElement\("div",\{(?:"data-media-drop-scope":"",)?className:"w-full h-full flex flex-col min-h-0 animate-fade-in"\},[\r\n\s]*)([a-zA-Z0-9_$]+\.createElement\("div",\{className:"flex-1 min-h-0 overflow-y-auto flex flex-col gap-(?:6|3) pt-3"\},(?:[a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.createElement\("div",\{className:"shrink-0 px-2","data-testid":"mobile-home-concierge"\},[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,null\)\),)?[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{surface:"background"\}\)\)|[a-zA-Z0-9_$]+\.createElement\("div",[\r\n\s]*\{ref:[a-zA-Z0-9_$]+,\["data-sidebar-scroll-container"\]:"true",className:(?:"flex-1 min-h-0 overflow-y-auto flex flex-col (?:gap-3 pt-3 )?pb-2 relative"|` + "`flex-1 min-h-0 overflow-y-auto flex flex-col relative \\$\\{[a-zA-Z0-9_$]+\\?\"pb-1\":\"pb-2\"\\}`" + `)\},[\s\S]{1,1000}?[\s\S]{0,300}?surface:"background",scrollElementRef:[a-zA-Z0-9_$]+,scrollMargin:[a-zA-Z0-9_$]+(?:,getLeadingNavigableRows:[a-zA-Z0-9_$]+\.getLeadingRows)?\}\)\)\)\)),`)
 
 	// The input hands the picker to the model selector, which draws it at the end of its menu, where the toolbar is on
 	// top and the model selector is shown, and to its own toolbar otherwise. Group 1 is the name that decision goes by,
 	// 2 the rest of it up to its second use, 3 and 5 the names of the decisions the two uses go by, and 4 and 6 the
 	// pickers they hand on: see agentRoutingIsKnown.
-	mobileAgentPickerInModelMenuRe = regexp.MustCompile(`([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+===\s*"top"&&\s*(![a-zA-Z0-9_$]+,[\s\S]{1,1000}?[\s\S]{0,400}?footerExtra:\s*([a-zA-Z0-9_$]+)\?\s*([a-zA-Z0-9_$]+):\s*void 0[\s\S]{0,1000}?[\s\S]{0,1000}?[\s\S]{0,1000}?agentSelector:\s*([a-zA-Z0-9_$]+)\?\s*void 0:\s*([a-zA-Z0-9_$]+))`)
+	mobileAgentPickerInModelMenuRe = regexp.MustCompile(`([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+===\s*"top"&&\s*(![a-zA-Z0-9_$]+,[\s\S]{1,1000}?[\s\S]{0,400}?footerExtra:\s*([a-zA-Z0-9_$]+)\?\s*([a-zA-Z0-9_$]+):\s*void 0[\s\S]{0,1000}?[\s\S]{0,1000}?[\s\S]{0,1000}?[\s\S]{0,1000}?[\s\S]{0,500}?agentSelector:\s*([a-zA-Z0-9_$]+)\?\s*void 0:\s*([a-zA-Z0-9_$]+))`)
 	// The input of the phone layout's new conversation screen, which is given no picker.
 	mobileAgentPickerRe = regexp.MustCompile(`(\{conversationId:\s*void 0,\s*isLoading:\s*!1,\s*dropdownPlacement:\s*"top-start",\s*openConversationOptimistically:\s*[a-zA-Z0-9_$]+,\s*showBottomToolbar:\s*!0,\s*aboveContent:\s*[a-zA-Z0-9_$]+\.createElement\(\s*[a-zA-Z0-9_$]+,\s*null\),\s*initialQuery:\s*[a-zA-Z0-9_$]+)(\}\))`)
 
@@ -89,11 +89,11 @@ var (
 	mobileBackClearsSectionRe = regexp.MustCompile(`(?:((?:function [a-zA-Z0-9_$]+\(\)|[a-zA-Z0-9_$]+\.memo\(function\(\))\{var a=[a-zA-Z0-9_$]+\(\),b=[a-zA-Z0-9_$]+\()(\),c=[a-zA-Z0-9_$]+\(\),[\s\S]{1,1000}?[\s\S]{0,800}?))?([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\{iconName:"arrow_back",onClick:\(\)=>\{?(?:if\([a-zA-Z0-9_$]+!=null\)[a-zA-Z0-9_$]+\.onClick\(\);else\s+)?)([a-zA-Z0-9_$]+)\(\)\}?(,"aria-label":(?:[a-zA-Z0-9_$]+\?\.label\?\?)?"Back to home",dataTestId:(?:[a-zA-Z0-9_$]+!=null\?[a-zA-Z0-9_$]+\.testId\?\?"titlebar-custom-back-button":)?"mobile-back-to-home"(?:,size:"[^"]+")?\}\))`)
 	// Since 2.34 the row's icon comes first, its variant and whether it is selected depend on the layout, and it has a
 	// badge for its shortcut: groups 9 to 14 are that form's.
-	mobileHomeNewConvoRowRe = regexp.MustCompile(`(\{showNewConversation:a=!0,\s*(?:compact:[a-zA-Z0-9_$]+=!1,\s*)?className:[a-zA-Z0-9_$]+,\s*conciergeTestId:([a-zA-Z0-9_$]+)(?:,\s*[a-zA-Z0-9_$]+:[a-zA-Z0-9_$]+="[a-z]+")*\}\)\{[\s\S]{1,1000}?[\s\S]{0,1000}?[;,]\s*)(?:return\s+|([a-zA-Z0-9_$]+)=)a\|\|((?:![a-zA-Z0-9_$]+\?\.hideConversationHistory\|\|)?[^?]{1,120}\?\s*[a-zA-Z0-9_$]+\.createElement\("div",\s*\{(?:ref:[a-zA-Z0-9_$]+,\s*)?className:[a-zA-Z0-9_$]+\((?:"flex flex-col gap-1\.5",\s*[a-zA-Z0-9_$]+|"flex flex-col",\s*[a-zA-Z0-9_$]+\?"gap-0\.5":(?:[a-zA-Z0-9_$]+\?"gap-1":)?"gap-1\.5",\s*[a-zA-Z0-9_$]+)\),\s*"data-testid":"sidebar-navigation-items"\},\s*)a&&(?:` +
+	mobileHomeNewConvoRowRe = regexp.MustCompile(`(\{showNewConversation:a=!0,\s*(?:compact:[a-zA-Z0-9_$]+=!1,\s*)?className:[a-zA-Z0-9_$]+,\s*conciergeTestId:([a-zA-Z0-9_$]+)(?:,\s*[a-zA-Z0-9_$]+:[a-zA-Z0-9_$]+="[a-z]+")*\}\)\{[\s\S]{1,1000}?[\s\S]{0,1000}?[;,]\s*)(?:return\s+|([a-zA-Z0-9_$]+)=)a\|\|((?:![a-zA-Z0-9_$]+\?\.hideConversationHistory\|\|)?(?:[^?;]{1,120}\?|[^?]{1,160};if\(![a-zA-Z0-9_$]+\)return null;(?:(?:var\s+)?[a-zA-Z0-9_$]+=chrome\.i18n\.getMessage\([^;]+\)[,;]\s*)+return)\s*[a-zA-Z0-9_$]+\.createElement\("div",\s*\{(?:ref:[a-zA-Z0-9_$]+,\s*)?className:[a-zA-Z0-9_$]+\((?:"flex flex-col gap-1\.5",\s*[a-zA-Z0-9_$]+|"flex flex-col",\s*[a-zA-Z0-9_$]+\?"gap-0\.5":(?:[a-zA-Z0-9_$]+\?"gap-1":)?"gap-1\.5",\s*[a-zA-Z0-9_$]+)\),\s*"data-testid":"sidebar-navigation-items"\},\s*)a&&(?:` +
 		`([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{)variant:"secondary",\s*(icon:[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{name:"add"\}\),\s*text:"New Conversation",\s*)href:([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\)),\s*("data-testid":"new-conversation-button",\s*onActivate:\(\)=>\{[^}]{1,40}\},\s*)selected:([a-zA-Z0-9_$]+),` +
-		`|([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{icon:[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{name:"add"\}\),\s*)variant:([^,{}]{1,40}),\s*((?:className:[^,{}]{1,40},\s*)?text:"New Conversation",\s*(?:badge:[a-zA-Z0-9_$]+\([^(){}]{0,80}\),\s*)?)href:([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\)),\s*("data-testid":"new-conversation-button",\s*onActivate:\(\)=>\{[^}]{1,40}\},\s*)selected:([^,{}]{1,40}),)`)
-	mobileNewConvoButtonRe            = regexp.MustCompile(`("New Conversation in Workspace":\s*"New Conversation in Project"[\s\S]{1,1000}?[\s\S]{0,1000}?[\s\S]{0,1000}?(?:onAddClick:[a-zA-Z0-9_$]+=>\{[a-zA-Z0-9_$]+\.stopPropagation\(\);|[:;][\r\n\s]*))([a-zA-Z0-9_$]+)(\([a-zA-Z0-9_$]+\)\}[\s\S]{1,1000}?[\s\S]{0,1000}?[\s\S]{0,500}?([a-zA-Z0-9_$]+)\.createElement\([a-zA-Z0-9_$]+,\{items:)([a-zA-Z0-9_$]+(?:\.displayedFlatItems)?)(,\s*(?:variant:"sidebar",\s*)?surface:)([a-zA-Z0-9_$]+)((?:,\s*emptyMessage:[^,{}]{1,80})?(?:,\s*scrollElementRef:[a-zA-Z0-9_$]+,\s*scrollMargin:[a-zA-Z0-9_$]+)?,\s*subtitleContext:[a-zA-Z0-9_$]+,\s*onToggleCollapseSection:[a-zA-Z0-9_$]+,\s*onToggleSectionHeader:[a-zA-Z0-9_$]+,\s*onTogglePagination:[a-zA-Z0-9_$]+,\s*customHeaderRenderer:)([a-zA-Z0-9_$]+)`)
-	suppressConversationUnavailableRe = regexp.MustCompile(`[a-zA-Z0-9_$]+\(\{tag:"trajectory-not-found",title:"Conversation unavailable",message:"The conversation could not be loaded because its data was not found\."\}\)`)
+		`|([a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{icon:[a-zA-Z0-9_$]+\.createElement\([a-zA-Z0-9_$]+,\s*\{name:"add"\}\),\s*)variant:([^,{}]{1,40}),\s*((?:className:[^,{}]{1,40},\s*)?text:(?:"New Conversation"|[a-zA-Z0-9_$]+),\s*(?:badge:[a-zA-Z0-9_$]+\([^(){}]{0,80}\),\s*)?)href:([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\)),\s*("data-testid":"new-conversation-button",\s*onActivate:\(\)=>\{[^}]{1,40}\},\s*)selected:([^,{}]{1,40}),)`)
+	mobileNewConvoButtonRe            = regexp.MustCompile(`("New Conversation in Workspace":\s*"New Conversation in Project"[\s\S]{1,1000}?[\s\S]{0,1000}?[\s\S]{0,1000}?(?:onAddClick:[a-zA-Z0-9_$]+=>\{[a-zA-Z0-9_$]+\.stopPropagation\(\);|[:;][\r\n\s]*))([a-zA-Z0-9_$]+)(\([a-zA-Z0-9_$]+\)\}[\s\S]{1,1000}?[\s\S]{0,1000}?[\s\S]{0,500}?([a-zA-Z0-9_$]+)\.createElement\([a-zA-Z0-9_$]+,\{items:)([a-zA-Z0-9_$]+(?:\.displayedFlatItems)?)(,\s*(?:variant:"sidebar",\s*)?surface:)([a-zA-Z0-9_$]+)((?:,\s*emptyMessage:[^,{}]{1,80})?(?:,\s*scrollElementRef:[a-zA-Z0-9_$]+,\s*scrollMargin:[a-zA-Z0-9_$]+)?,\s*subtitleContext:[a-zA-Z0-9_$]+,\s*onToggleCollapseSection:[a-zA-Z0-9_$]+,\s*onToggleSectionHeader:[a-zA-Z0-9_$]+,\s*onTogglePagination:[a-zA-Z0-9_$]+,\s*customHeaderRenderer:)([a-zA-Z0-9_$]+)|(([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\),[\s\S]{0,180}?=\(0,[a-zA-Z0-9_$]+\.useCallback\)\([a-zA-Z0-9_$]+=>\{([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\);[a-zA-Z0-9_$]+\(\)&&[a-zA-Z0-9_$]+\(\)\},\[[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\]\),)`)
+	suppressConversationUnavailableRe = regexp.MustCompile(`[a-zA-Z0-9_$]+\(\{tag:"trajectory-not-found",title:(?:"Conversation unavailable"|[a-zA-Z0-9_$]+),message:(?:"The conversation could not be loaded because its data was not found\."|[a-zA-Z0-9_$]+)\}\)`)
 	disableTelemetryRe                = regexp.MustCompile(`return\{telemetryEnabled:[a-zA-Z0-9_$]+(?:&&![a-zA-Z0-9_$]+)?,marketingEmailsEnabled:`)
 
 	// folderPickerInitialPathRe finds the path the interactive folder picker
@@ -105,7 +105,7 @@ var (
 			`(\s*,\s*fetchDirectoryContents:)`,
 	)
 
-	composerUploadMenuRe = regexp.MustCompile(`\{icon:([a-zA-Z0-9_$]+)=>([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{name:"(image|attach_file)",size:[a-zA-Z0-9_$]+\.width\?Number\([a-zA-Z0-9_$]+\.width\):14,className:[a-zA-Z0-9_$]+\.className\}\),[\r\n\s]*label:"(Media|Files)",onClick:([a-zA-Z0-9_$]+|\(\)=>\{[a-zA-Z0-9_$]+\(\)\})\}`)
+	composerUploadMenuRe = regexp.MustCompile(`\{icon:([a-zA-Z0-9_$]+)=>([a-zA-Z0-9_$]+)\.createElement\(([a-zA-Z0-9_$]+),\{name:"(image|attach_file)",size:[a-zA-Z0-9_$]+\.width\?Number\([a-zA-Z0-9_$]+\.width\):14,className:[a-zA-Z0-9_$]+\.className\}\),[\r\n\s]*label:("(?:Media|Files)"|[a-zA-Z0-9_$]+),onClick:([a-zA-Z0-9_$]+|\(\)=>\{[a-zA-Z0-9_$]+\(\)\})\}`)
 
 	fileUploadAcceptAllRe = regexp.MustCompile(`(onChange:[a-zA-Z0-9_$]+,)(?:accept:[a-zA-Z0-9_$]+,[\r\n\s]*)?multiple:!0|accept:"\.png,[^"]+",[\r\n\s]*multiple:!0`)
 	// fileDropAcceptAllRe finds the test for whether a dropped file is media.
@@ -135,20 +135,24 @@ var (
 			`function [a-zA-Z0-9_$]+\(\s*a\s*,\s*b\s*\)\s*\{\s*a\s*=\s*` + extensionOfAExpr + `\s*;\s*if\s*\(\s*a\s*!==\s*"webm")`,
 	)
 
-	fileUploadLargeFileStreamingRe        = regexp.MustCompile(`var [a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+=5(?:,[a-zA-Z0-9_$]+){0,3}\)=>\{[\s\S]{1,450}?(?:if\([a-zA-Z0-9_$]+>=[a-zA-Z0-9_$]+\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\);(?:else if\([a-zA-Z0-9_$]+\.includes\([a-zA-Z0-9_$]+\.type\.toLowerCase\(\)\)\)|else\{var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.name,[a-zA-Z0-9_$]+\.type\);if\([a-zA-Z0-9_$]+\)\{?(?:if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\))?)|try\{let [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?[a-zA-Z0-9_$]+:\[\],[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.name,[a-zA-Z0-9_$]+\.type\);if\([a-zA-Z0-9_$]+\)\{(?:if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\))?)if\(([a-zA-Z0-9_$]+)\.size>10485760\)[a-zA-Z0-9_$]+\?\.\("PDF file size exceeds 10MB limit"\)[\s\S]{1,600}?Error\("Document file size exceeds 10MB limit"\)\);[\s\S]{1,600}?Error\("Zip file size exceeds 20MB limit"\)\);[\s\S]{1,600}?Error\("Text file size exceeds 1MB limit"\)\);[\s\S]{1,1000}?[\s\S]{0,400}?Error\("Audio file size exceeds 20MB limit"\)\);(?:[\s\S]{1,1000}?[\s\S]{0,400}?Error\("File size exceeds 20MB limit"\)\);(?:[\s\S]{1,900}?if\([a-zA-Z0-9_$]+\.length!==0\)\{(?:(?:[a-zA-Z0-9_$]+\?\.\(null\);)?(?:var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+-[a-zA-Z0-9_$]+;|[\s\S]{1,260}?[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+-[a-zA-Z0-9_$]+;if\([a-zA-Z0-9_$]+<=0\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\)))?)?)?|if\(([a-zA-Z0-9_$]+)\)if\(([a-zA-Z0-9_$]+)\.size>1048576\)(?:console\.error\("Text file size exceeds 1MB limit"\);|[a-zA-Z0-9_$]+\?\.\("Text file size exceeds 1MB limit"\),[\r\n\s]*[a-zA-Z0-9_$]+\((?:[a-zA-Z0-9_$]+\.VALIDATION_CHECK_FAILED|"validation_check_failed"),[\r\n\s]*Error\("Text file size exceeds 1MB limit"\)\);)`)
+	fileUploadLargeFileStreamingRe        = regexp.MustCompile(`var [a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+=5(?:,[a-zA-Z0-9_$]+){0,3}\)=>\{[\s\S]{1,450}?(?:if\([a-zA-Z0-9_$]+>=[a-zA-Z0-9_$]+\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\);(?:else if\([a-zA-Z0-9_$]+\.includes\([a-zA-Z0-9_$]+\.type\.toLowerCase\(\)\)\)|else\{var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.name,[a-zA-Z0-9_$]+\.type\);if\([a-zA-Z0-9_$]+\)\{?(?:if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\))?)|try\{let [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?[a-zA-Z0-9_$]+:\[\],[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.name,[a-zA-Z0-9_$]+\.type\);if\([a-zA-Z0-9_$]+\)\{(?:if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\))?)if\(([a-zA-Z0-9_$]+)\.size>10485760\)(?:\{[\s\S]{0,240}?Error\("PDF file size exceeds 10MB limit"\)\)\}|[a-zA-Z0-9_$]+\?\.\("PDF file size exceeds 10MB limit"\))[\s\S]{1,600}?Error\("Document file size exceeds 10MB limit"\)\);?\}?[\s\S]{1,600}?Error\("Zip file size exceeds 20MB limit"\)\);?\}?[\s\S]{1,600}?Error\("Text file size exceeds 1MB limit"\)\);?\}?[\s\S]{1,1000}?[\s\S]{0,400}?Error\("Audio file size exceeds 20MB limit"\)\);?\}?(?:[\s\S]{1,1000}?[\s\S]{0,400}?Error\("File size exceeds 20MB limit"\)\);?\}?(?:[\s\S]{1,900}?if\([a-zA-Z0-9_$]+\.length!==0\)\{(?:(?:[a-zA-Z0-9_$]+\?\.\(null\);)?(?:var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+-[a-zA-Z0-9_$]+;|[\s\S]{1,260}?[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+-[a-zA-Z0-9_$]+;if\([a-zA-Z0-9_$]+<=0\)[a-zA-Z0-9_$]+\?\.\((?:"Maximum number of attachments reached"|[a-zA-Z0-9_$]+\(\))\)))?)?)?|if\(([a-zA-Z0-9_$]+)\)if\(([a-zA-Z0-9_$]+)\.size>1048576\)(?:console\.error\("Text file size exceeds 1MB limit"\);|[a-zA-Z0-9_$]+\?\.\("Text file size exceeds 1MB limit"\),[\r\n\s]*[a-zA-Z0-9_$]+\((?:[a-zA-Z0-9_$]+\.VALIDATION_CHECK_FAILED|"validation_check_failed"),[\r\n\s]*Error\("Text file size exceeds 1MB limit"\)\);)`)
 	fileUploadIcbHeaderRe                 = regexp.MustCompile(`(var [a-zA-Z0-9_$]+=\([a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+),[a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+)=5(?:,[a-zA-Z0-9_$]+){0,3}\)=>\{)([\s\S]{1,350}?async ([a-zA-Z0-9_$]+)=>\{[\s\S]{1,150}?)(?:if\(([a-zA-Z0-9_$]+)>=([a-zA-Z0-9_$]+)\)([a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\));|(try\{)(let [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\?[a-zA-Z0-9_$]+:\[\],))`)
 	fileUploadVideoBranchRe               = regexp.MustCompile(`else if\(([a-zA-Z0-9_$]+)\.includes\(([a-zA-Z0-9_$]+)\.type\.toLowerCase\(\)\)\)(?:(\{if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\.type\.toLowerCase\(\)\)\))try\{|try\{)`)
-	fileUploadSizeLimitBranchRe           = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.size>(10485760|20971520|1048576)\)[a-zA-Z0-9_$]+\?\.\("(?:(?:PDF|Document|Zip|Text|Audio) file|File) size exceeds \d+MB limit"\),[\r\n\s]*[a-zA-Z0-9_$]+\((?:[a-zA-Z0-9_$]+\.VALIDATION_CHECK_FAILED|"validation_check_failed"),[\r\n\s]*Error\("(?:(?:PDF|Document|Zip|Text|Audio) file|File) size exceeds \d+MB limit"\)\);`)
-	fileUploadBatchEntryRe                = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.length!==0\)\{(([a-zA-Z0-9_$]+\?\.\(null\);)?(?:var ([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)-([a-zA-Z0-9_$]+);|([\s\S]{1,260}?)([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)-([a-zA-Z0-9_$]+);if\([a-zA-Z0-9_$]+<=0\)[a-zA-Z0-9_$]+\?\.\("Maximum number of attachments reached"\)))?`)
+	fileUploadSizeLimitBranchRe           = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.size>(10485760|20971520|1048576)\)(?:\{[\s\S]{0,240}?Error\("(?:(?:PDF|Document|Zip|Text|Audio) file|File) size exceeds \d+MB limit"\)\)\}|[a-zA-Z0-9_$]+\?\.\("(?:(?:PDF|Document|Zip|Text|Audio) file|File) size exceeds \d+MB limit"\),[\r\n\s]*[a-zA-Z0-9_$]+\((?:[a-zA-Z0-9_$]+\.VALIDATION_CHECK_FAILED|"validation_check_failed"),[\r\n\s]*Error\("(?:(?:PDF|Document|Zip|Text|Audio) file|File) size exceeds \d+MB limit"\)\);)`)
+	fileUploadBatchEntryRe                = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.length!==0\)\{(([a-zA-Z0-9_$]+\?\.\(null\);)?(?:var ([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)-([a-zA-Z0-9_$]+);|([\s\S]{1,260}?)([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)-([a-zA-Z0-9_$]+);if\([a-zA-Z0-9_$]+<=0\)[a-zA-Z0-9_$]+\?\.\((?:"Maximum number of attachments reached"|[a-zA-Z0-9_$]+\(\))\)))?`)
 	virtualizationDisableContractionRe    = regexp.MustCompile(`contractionSafetyPx:3E3,outerRadiusPx:5E3`)
 	questionModalWriteInRadioRe           = regexp.MustCompile(`(value:"__write_in__",checked:([a-zA-Z0-9_$]+),onChange:\(\)=>\{(?:var|let|const)\s+([a-zA-Z0-9_$]+)=)[\r\n\s]*!([a-zA-Z0-9_$]+)(;(?:[a-zA-Z0-9_$]+\|\|\([a-zA-Z0-9_$]+\.current=!1,[a-zA-Z0-9_$]+\(\)\);)?[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\);[a-zA-Z0-9_$]+&&\(([a-zA-Z0-9_$]+)\.isMultiSelect\|\|)`)
 	questionModalWriteInFocusRe           = regexp.MustCompile(`(?:(onClick:\(\)=>\{([a-zA-Z0-9_$]+)\|\|[\r\n\s]*\(([a-zA-Z0-9_$]+)\(!0\),([a-zA-Z0-9_$]+)\.isMultiSelect\|\|([a-zA-Z0-9_$]+)\(\)\)\})(,onChange:))|("data-testid"\s*:\s*"ask-question-writein"\s*,\s*value\s*:\s*[a-zA-Z0-9_$]+\s*,\s*onClick\s*:\s*([a-zA-Z0-9_$]+|\(\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\(\)\s*\}))(\s*,\s*onChange\s*:)`)
 	questionModalPreventRadioFocusStealRe = regexp.MustCompile(`(if\((?:document\.hasFocus\(\)&&)?![a-zA-Z0-9_$]+\.isMultiSelect&&![a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.length>0)(\)\{(?:var|let|const)\s+[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\.current\.get\([a-zA-Z0-9_$]+\[0\]\);[a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.focus\(\)\})|([a-zA-Z0-9_$]+\s*\|\|\s*[a-zA-Z0-9_$]+\s*===\s*void 0\s*\|\|\s*[a-zA-Z0-9_$]+\.isMultiSelect\s*\|\|\s*!document\.hasFocus\(\)\s*\|\|\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*&&\s*[a-zA-Z0-9_$]+\s*!==\s*[a-zA-Z0-9_$]+\.current)(\s*\|\|\s*[a-zA-Z0-9_$]+\.current\.get\(\s*[a-zA-Z0-9_$]+\s*\)\?\.focus\(\))`)
 	autoscrollDistanceFixRe               = regexp.MustCompile(`return\s+([a-zA-Z0-9_$]+)\?\(([a-zA-Z0-9_$]+)\.current\?[a-zA-Z0-9_$]+\.current\([a-zA-Z0-9_$]+\):[a-zA-Z0-9_$]+\.scrollHeight-[a-zA-Z0-9_$]+\.clientHeight-[a-zA-Z0-9_$]+\.scrollTop\)<=([a-zA-Z0-9_$]+):!1`)
-	autoscrollUnpinInputRe                = regexp.MustCompile(`(var ([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+\.current;\s*if\(\s*[a-zA-Z0-9_$]+\)\s*\{\s*var [a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\.scrollTop,[\s\S]{1,600}?[a-zA-Z0-9_$]+<\s*(?:[a-zA-Z0-9_$]+\.current|0)\s*&&\s*!\s*[a-zA-Z0-9_$]+(?:\s*&&\s*!\s*[a-zA-Z0-9_$]+){0,3}\s*\?\s*)(?:\(\s*([a-zA-Z0-9_$]+)\.current=\s*!1,\s*([a-zA-Z0-9_$]+\.delete\(\s*[a-zA-Z0-9_$]+\s*\))\s*\)|([a-zA-Z0-9_$]+)\.current=\s*!1)\s*:\s*((?:[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*|!\s*[a-zA-Z0-9_$]+\s*\|\|\s*([a-zA-Z0-9_$]+)\.current\s*\|\|\s*|[a-zA-Z0-9_$]+\s*>\s*0\s*&&\s*[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*)?)`)
+	autoscrollUnpinInputRe                = regexp.MustCompile(`(var ([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+\.current;\s*if\(\s*[a-zA-Z0-9_$]+\)\s*\{\s*var [a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\.(?:scrollTop|clientHeight),[\s\S]{1,800}?[a-zA-Z0-9_$]+<\s*(?:[a-zA-Z0-9_$]+\.current|0)\s*&&\s*!\s*[a-zA-Z0-9_$]+(?:\s*&&\s*!\s*[a-zA-Z0-9_$]+){0,3}\s*\?\s*)(?:\(\s*([a-zA-Z0-9_$]+)\.current=\s*!1,\s*([a-zA-Z0-9_$]+\.delete\(\s*[a-zA-Z0-9_$]+\s*\))\s*\)|([a-zA-Z0-9_$]+)\.current=\s*!1)\s*:\s*((?:[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*|!\s*[a-zA-Z0-9_$]+\s*\|\|\s*([a-zA-Z0-9_$]+)\.current\s*\|\|\s*|[a-zA-Z0-9_$]+\s*>\s*0\s*&&\s*[a-zA-Z0-9_$]+\s*&&\s*!\s*([a-zA-Z0-9_$]+)\.current\s*&&\s*)?)`)
 	pagingTrimWaitsRe                     = regexp.MustCompile(`(([a-zA-Z0-9_$]+)\s*=\s*([a-zA-Z0-9_$]+)\.startIndex\s*<\s*([a-zA-Z0-9_$]+)\.startIndex\s*\|\|\s*[a-zA-Z0-9_$]+\.endIndexExclusive\s*>\s*[a-zA-Z0-9_$]+\.endIndexExclusive\s*;\s*if\(\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*,\s*[a-zA-Z0-9_$]+\s*\)\s*\)\s*[a-zA-Z0-9_$]+\s*&&\s*([a-zA-Z0-9_$]+)\(\s*[a-zA-Z0-9_$]+\.timing\.oppositeDirectionCooldownMs\s*\|\|\s*[a-zA-Z0-9_$]+\.timing\.retryDelayMs\s*\)\s*;\s*)else\s*\{|` + pagingTrimWaits234.pattern)
 	pagingGrowRadiusRe                    = regexp.MustCompile(`(trigger\s*:\s*\{\s*innerRadiusPx\s*:\s*)([0-9][0-9.eE]*)(\s*,\s*contractionSafetyPx\s*:)`)
 	pagingRowsKeptRe                      = regexp.MustCompile(`(componentDidUpdate\([a-zA-Z0-9_$]+,\s*[a-zA-Z0-9_$]+,\s*[a-zA-Z0-9_$]+\)\{([a-zA-Z0-9_$]+)=\s*this\.props\.viewportRef\.current;\s*([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+\?\.find\(\(\{element:\s*[a-zA-Z0-9_$]+\}\s*\)=>\s*[a-zA-Z0-9_$]+\.isConnected\);\s*)([a-zA-Z0-9_$]+&&\s*[a-zA-Z0-9_$]+&&\s*\([a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\.element\.getBoundingClientRect\(\)\.top-\s*[a-zA-Z0-9_$]+\.getBoundingClientRect\(\)\.top-\s*[a-zA-Z0-9_$]+\.offset,\s*Math\.abs\([a-zA-Z0-9_$]+\)>=\s*\.5&&\s*\([a-zA-Z0-9_$]+\.scrollTop\+=\s*[a-zA-Z0-9_$]+\)\))\}|` + pagingRowsKept234.pattern)
+	pagingTrimWaitsCombinedRe             = regexp.MustCompile(`(?:` + pagingTrimWaitsRe.String() + `|` + pagingTrimWaits242.re.String() + `)`)
+	pagingTrimWaits242Offset              = pagingTrimWaitsRe.NumSubexp()
+	pagingRowsKeptCombinedRe              = regexp.MustCompile(`(?:` + pagingRowsKeptRe.String() + `|` + pagingRowsKept242.re.String() + `)`)
+	pagingRowsKept242Offset               = pagingRowsKeptRe.NumSubexp()
 	scrollbarMeasureRe                    = regexp.MustCompile(`(var\s+([a-zA-Z0-9_$]+)=\s*([a-zA-Z0-9_$]+)\?\s*([a-zA-Z0-9_$]+)\.scrollLeft:\s*[a-zA-Z0-9_$]+\.scrollTop,\s*([a-zA-Z0-9_$]+)=\s*[a-zA-Z0-9_$]+\?\s*[a-zA-Z0-9_$]+\.scrollWidth:\s*[a-zA-Z0-9_$]+\.scrollHeight,\s*[a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\?\s*[a-zA-Z0-9_$]+\.clientWidth:\s*[a-zA-Z0-9_$]+\.clientHeight;\s*[a-zA-Z0-9_$]+\.pos=\s*[a-zA-Z0-9_$]+;\s*[a-zA-Z0-9_$]+\.scrollLength=\s*[a-zA-Z0-9_$]+;\s*[a-zA-Z0-9_$]+\.clientLength=\s*[a-zA-Z0-9_$]+;)`)
 	scrollbarTrackClickRe                 = regexp.MustCompile(`(Math\.min\(\s*[a-zA-Z0-9_$]+,\s*Math\.max\(\s*0,\s*[a-zA-Z0-9_$]+-\s*[a-zA-Z0-9_$]+/2\)\)/\s*[a-zA-Z0-9_$]+\*\s*[a-zA-Z0-9_$]+,\s*[a-zA-Z0-9_$]+\?\s*([a-zA-Z0-9_$]+)\.scrollLeft=\s*[a-zA-Z0-9_$]+:\s*[a-zA-Z0-9_$]+\.scrollTop=\s*)([a-zA-Z0-9_$]+)`)
 	scrollbarTimelineRe                   = regexp.MustCompile(`(function\s+[a-zA-Z0-9_$]+\(\)\{var\s+[a-zA-Z0-9_$]+=\s*globalThis\.ScrollTimeline;\s*return\s+typeof\s+[a-zA-Z0-9_$]+===\s*"function")(\?\s*[a-zA-Z0-9_$]+:\s*null\})`)
@@ -270,6 +274,13 @@ var (
 			`(\s*\)\s*\)\s*\))`,
 	)
 
+	// websocketDefaultOn242Re matches Antigravity 2.42.0+, where the helper
+	// defaults to WebSocket when ?useWebSocket is omitted (return a===null||a==="true").
+	websocketDefaultOn242Re = regexp.MustCompile(`function\s+[a-zA-Z0-9_$]+\(\)\s*\{\s*var\s+([a-zA-Z0-9_$]+)=\s*\(\s*new URLSearchParams\(\s*(?:window\.)?location\.search\s*\)\s*\)\.get\("useWebSocket"\);\s*return\s+([a-zA-Z0-9_$]+)===null\|\|([a-zA-Z0-9_$]+)==="true"\s*\}`)
+	// userStatusPollKeepOnError242Re matches Antigravity 2.42.0+, where the
+	// 10-minute UserStatusSync interval already passes ifFetchFails:"keepStatus".
+	userStatusPollKeepOnError242Re = regexp.MustCompile(`setInterval\(\s*\(\s*\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\(\{[^}]{0,300}ifFetchFails:"keepStatus"[^}]{0,120}\}\)\s*\}\s*,\s*6E5\s*\)`)
+	cacheBustRe                    = regexp.MustCompile(`src="(/main\.js(?:\?[^"]*)?)"`)
 	// sidePanelBodyRe finds where the side panel renders its active tab(s), or an
 	// empty pane when it has none. Groups 1-9: <=2.38 single active tab;
 	// groups 10-18: 2.39+ multi-tab retained map (Ya.map(bb=>...)).
@@ -281,7 +292,7 @@ var (
 			`([a-zA-Z0-9_$]+\.createElement\(\s*([a-zA-Z0-9_$]+)\s*,\s*\{\s*(treeId|panelScope)\s*:\s*[a-zA-Z0-9_$]+\s*,\s*isPaneOpen\s*:\s*([a-zA-Z0-9_$]+)\s*\}\s*\))` +
 			`|("data-side-panel-body"\s*:\s*!0\s*\}\s*,\s*[a-zA-Z0-9_$]+\.map\(\s*([a-zA-Z0-9_$]+)\s*=>\s*)` +
 			`(([a-zA-Z0-9_$]+)\.createElement\(\s*"div"\s*,\s*\{\s*key\s*:\s*[a-zA-Z0-9_$]+\.mountKey\s*,\s*hidden\s*:\s*![a-zA-Z0-9_$]+\.isSelected\s*,\s*className\s*:\s*[a-zA-Z0-9_$]+\.isSelected\s*\?\s*"h-full w-full"\s*:\s*"hidden h-full w-full"\s*\}\s*,\s*` +
-			`[a-zA-Z0-9_$]+\.createElement\(\s*[a-zA-Z0-9_$]+\s*,\s*\{\s*(treeId|panelScope)\s*:\s*([a-zA-Z0-9_$]+)\s*,\s*tabId\s*:\s*[a-zA-Z0-9_$]+\.id\s*,\s*tab\s*:\s*[a-zA-Z0-9_$]+\.tab\s*,\s*isActive\s*:\s*[a-zA-Z0-9_$]+\.isSelected\s*\}\s*\)\s*\))` +
+			`[a-zA-Z0-9_$]+\.createElement\(\s*[a-zA-Z0-9_$]+\s*,\s*\{\s*(treeId|panelScope)\s*:\s*([a-zA-Z0-9_$]+)\s*,\s*tabId\s*:\s*[a-zA-Z0-9_$]+\.id\s*,\s*tab\s*:\s*[a-zA-Z0-9_$]+\.tab\s*,\s*isActive\s*:\s*[a-zA-Z0-9_$]+\.isSelected(?:\s*,\s*subscribeTabReselect\s*:\s*[a-zA-Z0-9_$]+)?\s*\}\s*\)\s*\))` +
 			`(\s*\)\s*,\s*![a-zA-Z0-9_$]+\s*&&\s*[a-zA-Z0-9_$]+\.length\s*===\s*0\s*&&\s*[a-zA-Z0-9_$]+\.createElement\(\s*([a-zA-Z0-9_$]+)\s*,\s*\{\s*(?:treeId|panelScope)\s*:\s*[a-zA-Z0-9_$]+\s*,\s*isPaneOpen\s*:\s*([a-zA-Z0-9_$]+)\s*\}\s*\)))`,
 	)
 	// sidePanelBodyLegacyRe is the same place in the side panel used when
@@ -772,6 +783,11 @@ func All() []Patch {
 			FindRe:  mobileNewConvoButtonRe,
 			Replace: `${1}${2}${3}${7}==="background"&&!window.__agyNewRowOnTop?((_m,_a,_r)=>_m.get(_a)||(_r=[{type:"header",id:"header-__agy_new__",label:"New Conversation"},...(_a.length>0?[{type:"spacer",id:"spacer-__agy_new__",height:6},..._a]:[])],_m.set(_a,_r),_r))(window.__agyBgMap||(window.__agyBgMap=new WeakMap),${5}):${5}${6}${7}${8}(${7}==="background"?(${9}.__agyHdr||(${9}.__agyHdr=_h=>_h.id==="header-__agy_new__"?${4}.createElement("button",{type:"button","data-testid":"new-conversation-button","aria-label":"New Conversation",onClick:()=>{window.__agyFocusComposer&&window.__agyFocusComposer();${2}("outside-of-project")},className:"group/headerbtn flex items-center pl-1 pr-2 rounded-lg select-none [-webkit-touch-callout:none] cursor-pointer w-full border-none outline-none text-left text-secondary-foreground hover:bg-muted hover:text-foreground h-11 bg-background"},${4}.createElement("div",{className:"flex-1 min-w-0 flex justify-start h-full items-center"},${4}.createElement("div",{className:"flex items-center gap-0.5 h-full min-w-0"},${4}.createElement("div",{className:"w-6 h-6 shrink-0 flex items-center justify-center"},${4}.createElement("svg",{xmlns:"http://www.w3.org/2000/svg",width:16,height:16,viewBox:"0 -960 960 960",fill:"currentColor",className:"shrink-0","aria-hidden":"true"},${4}.createElement("path",{d:"M450-450H250q-12.75,0-21.37-8.63T220-480.01t8.62-21.37T250-510H450V-710q0-12.75 8.63-21.37T480.01-740t21.37,8.62T510-710v200H710q12.75,0 21.37,8.63T740-479.99t-8.62,21.37T710-450H510v200q0,12.75-8.63,21.37T479.99-220t-21.37-8.62T450-250V-450Z"}))),${4}.createElement("span",{className:"truncate text-base"},"New Conversation")))):${9}(_h))):${9})`,
 			ReplaceMatch: func(g [][]byte, _ Options) string {
+				if g[10] != nil {
+					startFn := string(g[12])
+					focusInit := `_agyNewConvoInit=(window.__agyFocusComposer=window.__agyFocusComposer||(()=>{var _af=0,_t1=0,_t2=0,_clr=()=>{cancelAnimationFrame(_af);clearTimeout(_t1);clearTimeout(_t2);_af=_t1=_t2=0;window.__agyComposerFocusAt=-Infinity},_f=()=>{var _e=document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"]')||document.querySelector('[data-lexical-editor="true"]');if(_e&&document.activeElement!==_e){var _ev=!1,_h=()=>{_ev=!0};_e.addEventListener?.("focusin",_h,{once:!0});_e.focus({preventScroll:!0});_e.removeEventListener?.("focusin",_h);if(!_ev)_e.dispatchEvent(new FocusEvent("focusin",{bubbles:!0}))}if(_e&&document.activeElement===_e&&document.querySelector('[data-testid="mobile-new-convo-empty"]'))_clr()};document.addEventListener?.("pointerdown",_e=>{if(!_e.target?.closest?.('[data-testid="agent-input-box"]'))_clr()},!0);return()=>{if(!(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)))return;_clr();window.__agyComposerFocusAt=typeof performance!=="undefined"?performance.now():-Infinity;_f();if(document.activeElement?.getAttribute?.("data-lexical-editor")!=="true"||!document.querySelector('[data-testid="mobile-new-convo-empty"]')){_af=requestAnimationFrame(_f);_t1=setTimeout(_f,50);_t2=setTimeout(_f,150)}}})(),window.__agyStartNewConversation=()=>{window.__agyFocusComposer&&window.__agyFocusComposer();` + startFn + `("outside-of-project")},0),`
+					return string(g[10]) + focusInit
+				}
 				startFn := string(g[2])
 				g3 := string(g[3])
 				react := string(g[4])
@@ -980,7 +996,7 @@ func All() []Patch {
 			Kind:    Regexp,
 			Enabled: mobile,
 			FindRe:  mobileTitlebarDeleteMenuRe,
-			Replace: `$1&&($2.push({iconName:"edit",tooltip:"Rename",onClick:$3}),$2.push({iconName:"delete",tooltip:"Delete",onClick:()=>{typeof agySetShowDel==="function"&&agySetShowDel(!0)}})`,
+			Replace: `$1&&($2.push({iconName:"edit",tooltip:$3,onClick:$4}),$2.push({iconName:"delete",tooltip:"Delete",onClick:()=>{typeof agySetShowDel==="function"&&agySetShowDel(!0)}})`,
 		},
 		{
 			ID:      "mobile-delete-modal-export",
@@ -998,7 +1014,13 @@ func All() []Patch {
 			Kind:    Regexp,
 			Enabled: mobile,
 			FindRe:  mobileTitlebarDeleteModalRe,
-			Replace: `${1}window.__agyDeleteModal&&typeof agyShowDel!=="undefined"?${4}.createElement(window.__agyDeleteModal,{isOpen:agyShowDel,onClose:agyCloseDel,onDelete:async function(){try{if(typeof agyDel==="function"&&${2})await agyDel()}catch(e){return}agySetShowDel(!1);var _b=document.querySelector('[data-testid="mobile-back-to-home"]');if(_b){_b.click()}else if(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)){try{window.history.replaceState(null,"","/");window.dispatchEvent(new PopStateEvent("popstate"))}catch(e){window.location.replace("/")}}},showLoadingSpinner:agyDelSpin}):null,`,
+			ReplaceMatch: func(g [][]byte, _ Options) string {
+				head, cascadeID, react := string(g[1]), string(g[2]), string(g[4])
+				if g[6] != nil {
+					head, cascadeID, react = string(g[6]), string(g[7]), string(g[9])
+				}
+				return head + `window.__agyDeleteModal&&typeof agyShowDel!=="undefined"?` + react + `.createElement(window.__agyDeleteModal,{isOpen:agyShowDel,onClose:agyCloseDel,onDelete:async function(){try{if(typeof agyDel==="function"&&` + cascadeID + `)await agyDel()}catch(e){return}agySetShowDel(!1);var _b=document.querySelector('[data-testid="mobile-back-to-home"]');if(_b){_b.click()}else if(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)){try{window.history.replaceState(null,"","/");window.dispatchEvent(new PopStateEvent("popstate"))}catch(e){window.location.replace("/")}}},showLoadingSpinner:agyDelSpin}):null,`
+			},
 		},
 		{
 			ID:       "mobile-kebab-menu-pin-archive",
@@ -1205,7 +1227,7 @@ func All() []Patch {
 			Target:  MainJS,
 			Kind:    Regexp,
 			FindRe:  composerUploadMenuRe,
-			Replace: `{icon:$1=>$2.createElement($3,{name:"attach_file",size:$1.width?Number($1.width):14,className:$1.className}),label:"Upload File",onClick:()=>window.__agyTriggerUpload&&window.__agyTriggerUpload()},{icon:$1=>$2.createElement($3,{name:"$4",size:$1.width?Number($1.width):14,className:$1.className}),label:"$5",onClick:$6}`,
+			Replace: `{icon:$1=>$2.createElement($3,{name:"attach_file",size:$1.width?Number($1.width):14,className:$1.className}),label:"Upload File",onClick:()=>window.__agyTriggerUpload&&window.__agyTriggerUpload()},{icon:$1=>$2.createElement($3,{name:"$4",size:$1.width?Number($1.width):14,className:$1.className}),label:$5,onClick:$6}`,
 		},
 		{
 			ID:      "file-upload-accept-all",
@@ -1394,16 +1416,26 @@ func All() []Patch {
 			Desc:     "On iOS, hold rows the bundle would add or drop above the reader until the scroll tracker lets them through",
 			Target:   MainJS,
 			Kind:     Regexp,
-			FindRe:   pagingTrimWaitsRe,
+			FindRe:   pagingTrimWaitsCombinedRe,
 			Optional: true,
 			// A bundle with this paging code that the pattern does not fit is reported: 2.34's was not, and was taken
 			// as one without it.
 			Precondition: func(b []byte) bool { return bytes.Contains(b, []byte("oppositeDirectionCooldownMs")) },
-			Accept:       pagingTrimWaitsIsKnown,
-			Replace:      `${1}else if(!${2}&&${3}.startIndex>${4}.startIndex&&window.__agyDeferTrim?.())${5}(250);else if(${3}.startIndex<${4}.startIndex&&window.__agyDeferGrow?.())${5}(100);else{`,
+			Accept: func(g [][]byte) bool {
+				if g[pagingTrimWaits242Offset+pagingTrimWaits242.upTo] != nil {
+					sub := append([][]byte{g[0]}, g[pagingTrimWaits242Offset+1:]...)
+					return pagingTrimWaits242IsKnown(sub)
+				}
+				return pagingTrimWaitsIsKnown(g[:pagingTrimWaits242Offset+1])
+			},
+			Replace: `${1}else if(!${2}&&${3}.startIndex>${4}.startIndex&&window.__agyDeferTrim?.())${5}(250);else if(${3}.startIndex<${4}.startIndex&&window.__agyDeferGrow?.())${5}(100);else{`,
 			ReplaceMatch: func(g [][]byte, _ Options) string {
+				if g[pagingTrimWaits242Offset+pagingTrimWaits242.upTo] != nil {
+					sub := append([][]byte{g[0]}, g[pagingTrimWaits242Offset+1:]...)
+					return renderPagingTrimWaits242(sub)
+				}
 				if g[1] == nil {
-					return renderPagingTrimWaits234(g)
+					return renderPagingTrimWaits234(g[:pagingTrimWaits242Offset+1])
 				}
 				return string(g[1]) + `else if(!` + string(g[2]) + `&&` + string(g[3]) + `.startIndex>` + string(g[4]) + `.startIndex&&window.__agyDeferTrim?.())` + string(g[5]) + `(250);else if(` + string(g[3]) + `.startIndex<` + string(g[4]) + `.startIndex&&window.__agyDeferGrow?.())` + string(g[5]) + `(100);else{`
 			},
@@ -1426,16 +1458,26 @@ func All() []Patch {
 			Desc:     "Keep the rows on screen in place when older rows load, through the second drawing of their tables",
 			Target:   MainJS,
 			Kind:     Regexp,
-			FindRe:   pagingRowsKeptRe,
+			FindRe:   pagingRowsKeptCombinedRe,
 			Optional: true,
 			Precondition: func(b []byte) bool {
 				return bytes.Contains(b, []byte("getAnchorCandidates")) && bytes.Contains(b, []byte("getSnapshotBeforeUpdate"))
 			},
-			Accept:  func(g [][]byte) bool { return sameNames(g, pagingRowsKept234.names) },
+			Accept: func(g [][]byte) bool {
+				if g[pagingRowsKept242Offset+pagingRowsKept242.start] != nil {
+					sub := append([][]byte{g[0]}, g[pagingRowsKept242Offset+1:]...)
+					return sameNames(sub, pagingRowsKept242.names)
+				}
+				return sameNames(g[:pagingRowsKept242Offset+1], pagingRowsKept234.names)
+			},
 			Replace: `${1}window.__agyKeepRows?(window.__agyRowsDrawn?.(${2},this.props.getAnchorCandidates),${2}&&${3}&&window.__agyKeepRows(${2},${3}.element,${3}.offset)):${4}}`,
 			ReplaceMatch: func(g [][]byte, _ Options) string {
+				if g[pagingRowsKept242Offset+pagingRowsKept242.start] != nil {
+					sub := append([][]byte{g[0]}, g[pagingRowsKept242Offset+1:]...)
+					return renderPagingRowsKept242(sub)
+				}
 				if g[1] == nil {
-					return renderPagingRowsKept234(g)
+					return renderPagingRowsKept234(g[:pagingRowsKept242Offset+1])
 				}
 				return string(g[1]) + `window.__agyKeepRows?(window.__agyRowsDrawn?.(` + string(g[2]) + `,this.props.getAnchorCandidates),` + string(g[2]) + `&&` + string(g[3]) + `&&window.__agyKeepRows(` + string(g[2]) + `,` + string(g[3]) + `.element,` + string(g[3]) + `.offset)):` + string(g[4]) + `}`
 			},
@@ -1545,10 +1587,14 @@ func All() []Patch {
 		// Not optional: if the selector disappears the iOS stalls come back, so
 		// doctor and the startup report must flag it as missing.
 		{
-			ID:     "websocket-transport-default",
-			Desc:   "Use the bundled WebSocket RPC transport by default instead of fetch streaming",
-			Target: MainJS,
-			Kind:   Regexp,
+			ID:       "websocket-transport-default",
+			Desc:     "Use the bundled WebSocket RPC transport by default instead of fetch streaming",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			Precondition: func(b []byte) bool {
+				return !websocketDefaultOn242Re.Match(b)
+			},
 			FindRe: websocketTransportDefaultRe,
 			// Up to 2.22 the function returned a boolean and the default was
 			// the fetch transport. From 2.23 it returns "off", "explicit" or
@@ -1637,7 +1683,9 @@ func All() []Patch {
 			// the credential check still clears the status, so a form this
 			// does not match must be reported.
 			Precondition: func(b []byte) bool {
-				return bytes.Contains(b, []byte(`"[UserStatusSync] Failed to fetch user status:"`)) && !userStatusNoResetOnErrorRe.Match(b)
+				return bytes.Contains(b, []byte(`"[UserStatusSync] Failed to fetch user status:"`)) &&
+					!userStatusNoResetOnErrorRe.Match(b) &&
+					!userStatusPollKeepOnError242Re.Match(b)
 			},
 			FindRe:  userStatusKeepOnErrorRe,
 			Replace: renderUserStatusKeepOnError("${1}", "${2}", ",${3}${4}${5}", "${12}", "${13}", "${14}", "${15}"),
@@ -2009,13 +2057,18 @@ func All() []Patch {
 			ID:     "cache-bust",
 			Desc:   "Invalidate cached bundles when the applied patch set changes",
 			Target: HTML,
-			Kind:   Literal,
-			Find:   `src="/main.js"`,
-			ReplaceFn: func(o Options) string {
+			Kind:   Regexp,
+			FindRe: cacheBustRe,
+			ReplaceMatch: func(g [][]byte, o Options) string {
+				src := string(g[1])
 				if o.CacheKey == "" {
-					return `src="/main.js"`
+					return `src="` + src + `"`
 				}
-				return `src="/main.js?agy=` + o.CacheKey + `"`
+				sep := "?"
+				if strings.Contains(src, "?") {
+					sep = "&"
+				}
+				return `src="` + src + sep + `agy=` + o.CacheKey + `"`
 			},
 		},
 	}

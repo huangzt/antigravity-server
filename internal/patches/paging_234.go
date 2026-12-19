@@ -1,5 +1,7 @@
 package patches
 
+import "regexp"
+
 // Since 2.34 the bundle's paging decides whether rows are added above from a name of its own, and the component that
 // keeps the rows on screen in place finds a row drawn again by its id, keeps what it could not move above the top for
 // its next move, and marks the moves it makes. These are those forms, as groups after the ones of the forms before, so
@@ -35,6 +37,25 @@ var pagingTrimWaits234 = func() (s struct {
 	return s
 }()
 
+// pagingTrimWaits242 matches Antigravity 2.42.0+, where the start index was
+// hoisted into its own local variable before `var pb = Ya < kc.startIndex`.
+var pagingTrimWaits242 = func() (s struct {
+	re    *regexp.Regexp
+	names map[string][]int
+	upTo  int
+}) {
+	var b shapeBuilder
+	s.upTo = b.open()
+	b.code(`var «grows»=«start»<«now».startIndex;if(!«skipFlag»&&«skip»(«a»,«next»,«b»))«settle»(!«settleGrows»,!«settleGrowsEnd»),(«grows»||«growsEnd»)&&«retry»(«config»`)
+	b.raw(`\.timing\.oppositeDirectionCooldownMs\s*`)
+	b.code(`||«config».timing.retryDelayMs);`)
+	b.close()
+	b.raw(`\s*`)
+	b.code(`else{`)
+	s.re, s.names = regexp.MustCompile(b.String()), b.names
+	return s
+}()
+
 // pagingTrimWaitsIsKnown says whether a match of either form is the paging decision: every role one name, and in the
 // 2.35 form the call that clears the loads' status negating the same two names the retry goes by.
 func pagingTrimWaitsIsKnown(g [][]byte) bool {
@@ -48,6 +69,14 @@ func pagingTrimWaitsIsKnown(g [][]byte) bool {
 	return string(at("settleGrows")) == string(at("grows")) && string(at("settleGrowsEnd")) == string(at("growsEnd"))
 }
 
+func pagingTrimWaits242IsKnown(g [][]byte) bool {
+	if !sameNames(g, pagingTrimWaits242.names) {
+		return false
+	}
+	at := func(role string) []byte { return g[pagingTrimWaits242.names[role][0]] }
+	return string(at("settleGrows")) == string(at("grows")) && string(at("settleGrowsEnd")) == string(at("growsEnd"))
+}
+
 // pagingTrimWaitsGroups is the number of groups in the forms before 2.34.
 const pagingTrimWaitsGroups = 5
 
@@ -58,6 +87,15 @@ func renderPagingTrimWaits234(g [][]byte) string {
 	return string(g[pagingTrimWaits234.upTo]) +
 		`else if(!` + grows + `&&` + next + `.startIndex>` + now + `.startIndex&&window.__agyDeferTrim?.())` + retry + `(250);` +
 		`else if(` + next + `.startIndex<` + now + `.startIndex&&window.__agyDeferGrow?.())` + retry + `(100);else{`
+}
+
+func renderPagingTrimWaits242(g [][]byte) string {
+	name := func(role string) string { return string(g[pagingTrimWaits242.names[role][0]]) }
+	grows := "(" + name("grows") + "||" + name("growsEnd") + ")"
+	start, now, retry := name("start"), name("now"), name("retry")
+	return string(g[pagingTrimWaits242.upTo]) +
+		`else if(!` + grows + `&&` + start + `>` + now + `.startIndex&&window.__agyDeferTrim?.())` + retry + `(250);` +
+		`else if(` + start + `<` + now + `.startIndex&&window.__agyDeferGrow?.())` + retry + `(100);else{`
 }
 
 // The component's update: it finds the row to keep, by the element or else by its id, and then moves the position.
@@ -87,6 +125,30 @@ var pagingRowsKept234 = func() (s struct {
 	return s
 }()
 
+// pagingRowsKept242 matches Antigravity 2.42.0+, where the component checks
+// Math.abs(delta)<.5 and resets early before reading scrollTop.
+var pagingRowsKept242 = func() (s struct {
+	re                *regexp.Regexp
+	names             map[string][]int
+	start, find, move int
+}) {
+	var b shapeBuilder
+	s.start = b.open()
+	b.code(`componentDidUpdate(«a»,«b»,«c»){`)
+	b.close()
+	s.find = b.open()
+	b.code(`if((«a»=this.props.viewportRef.current)&&«c»&&«c».length!==0){«label»:{«b»=this.props.getAnchorCandidates;var «d»=`)
+	b.raw(`\s*this\.props\.getAnchorId\s*`)
+	b.code(`;for(var «f» of «c»){if(«f».element.isConnected){var «g»={anchor:«f»,element:«f».element};break «label»}if(«f».id!==null&&«d»){if(!«g»){«g»=new Map;for(var «h» of «b»()){«c»=«d»(«h»);if(«c»===null||«g».has(«c»))continue;let{width:«w»,height:«ht»}=«h».getBoundingClientRect();«w»===0&&«ht»===0||«g».set(«c»,«h»)}}if(«c»=«g».get(«f».id)){«g»={anchor:«f»,element:«c»};break «label»}}}«g»=null}`)
+	b.close()
+	s.move = b.open()
+	b.code(`«g»?(«g»=«g».element.getBoundingClientRect().top-«a».getBoundingClientRect().top-«g».anchor.offset+this.clampedDelta,Math.abs(«g»)<.5?«reset»(this):(«f»=«a».scrollTop,«h»=Math.max(0,«f»+«g»),Math.abs(«h»-«f»)>=.5&&(«a».scrollTop=«h»),«h»=«a».scrollTop,«h»!==«f»&&«marks».set(«a»,{targetTop:«h»,markedAt:performance.now()}),«g»=Math.max(0,«f»)+«g»,«g»<-.5?(this.clampedDelta=«g»-«h»,this.clampedAtScrollTop=«h»,this.listeningViewport!==«a»&&(this.listeningViewport&&this.listeningViewport.removeEventListener("scroll",this.handleViewportScroll),«a».addEventListener("scroll",this.handleViewportScroll,{passive:!0}),this.listeningViewport=«a»)):«reset»(this))):«reset»(this)`)
+	b.close()
+	b.code(`}}`)
+	s.re, s.names = regexp.MustCompile(b.String()), b.names
+	return s
+}()
+
 // pagingRowsKeptGroups is the number of groups in the forms before 2.34.
 const pagingRowsKeptGroups = 4
 
@@ -98,4 +160,14 @@ func renderPagingRowsKept234(g [][]byte) string {
 		string(g[pagingRowsKept234.find]) +
 		`window.__agyKeepRows?(` + row + `&&window.__agyKeepRows(` + a + `,` + row + `.element,` + row + `.anchor.offset),` + reset + `(this)):` +
 		string(g[pagingRowsKept234.move]) + `}}`
+}
+
+func renderPagingRowsKept242(g [][]byte) string {
+	name := func(role string) string { return string(g[pagingRowsKept242.names[role][0]]) }
+	a, row, reset := name("a"), name("g"), name("reset")
+	return string(g[pagingRowsKept242.start]) +
+		`window.__agyKeepRows&&window.__agyRowsDrawn?.(this.props.viewportRef.current,this.props.getAnchorCandidates);` +
+		string(g[pagingRowsKept242.find]) +
+		`window.__agyKeepRows?(` + row + `&&window.__agyKeepRows(` + a + `,` + row + `.element,` + row + `.anchor.offset),` + reset + `(this)):` +
+		string(g[pagingRowsKept242.move]) + `}}`
 }

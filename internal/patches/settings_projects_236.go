@@ -107,5 +107,6 @@ func mobileHomeRowsReadTheirName(g [][]byte) bool {
 	if g[3] == nil {
 		return true
 	}
-	return regexp.MustCompile(`;\s*return\s+` + regexp.QuoteMeta(string(g[3])) + `\s*\?`).Match(g[4])
+	name := regexp.QuoteMeta(string(g[3]))
+	return regexp.MustCompile(`;\s*return\s+` + name + `\s*\?|if\s*\(\s*!\s*` + name + `\s*\)\s*return\s+null\s*;`).Match(g[4])
 }

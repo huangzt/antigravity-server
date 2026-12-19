@@ -139,19 +139,19 @@ func TestAnchorsMatchLiveBundle(t *testing.T) {
 
 	// paging-trim-waits-for-still is optional for bundles without this paging code, and would leave rows dropping under
 	// a moving reader without a word.
-	if bytes.Contains(mainJS, []byte("oppositeDirectionCooldownMs")) && !regexpMatch(pagingTrimWaitsRe, mainJS) {
+	if bytes.Contains(mainJS, []byte("oppositeDirectionCooldownMs")) && !regexpMatch(pagingTrimWaitsCombinedRe, mainJS) {
 		t.Error("paging-trim-waits-for-still: the paging code is there but its update decision was not found; rows above drop while the reader scrolls")
 	}
 
 	// On iOS the scroll tracker makes room above the conversation only where the bundle's button says there are older
 	// rows to load, and finds it by its label. Without it the rows wait for the conversation to stop, as before. The
 	// patches that go with the room each say what of the bundle they need, so the loop above reports those.
-	if regexpMatch(pagingRowsKeptRe, mainJS) && !regexpMatch(viewportInnerRe, mainJS) {
+	if regexpMatch(pagingRowsKeptCombinedRe, mainJS) && !regexpMatch(viewportInnerRe, mainJS) {
 		t.Error("the conversation's viewport no longer holds one element with everything in it; the scroll tracker sets the room above the rows as padding on that element, and gives the room up where it finds none")
 	}
 	// With the anchoring off the scroll tracker follows the row at the top of the screen, which it finds among the rows
 	// the component chooses from. The patched method hands it the prop they come from.
-	if regexpMatch(pagingRowsKeptRe, mainJS) && !regexpMatch(rowsFromPropRe, mainJS) {
+	if regexpMatch(pagingRowsKeptCombinedRe, mainJS) && !regexpMatch(rowsFromPropRe, mainJS) {
 		t.Error("the component that keeps a row in place no longer reads its rows from a getAnchorCandidates prop; the scroll tracker is handed that prop, and without it follows only the row it was handed, wherever the reader has gone")
 	}
 	if bytes.Contains(mainJS, []byte("innerRadiusPx")) && !(bytes.Contains(mainJS, []byte("Load older messages")) && bytes.Contains(mainJS, []byte("No more older messages"))) {
@@ -160,7 +160,7 @@ func TestAnchorsMatchLiveBundle(t *testing.T) {
 
 	// user-status-keep-on-error is optional for 2.28 and earlier, which did not clear userStatus in catch. A newer
 	// bundle whose UserStatusSync rewraps without matching would silently wipe loaded models on transient socket drops.
-	if !regexpMatch(userStatusKeepOnErrorRe, mainJS) && !regexpMatch(userStatusNoResetOnErrorRe, mainJS) {
+	if !regexpMatch(userStatusKeepOnErrorRe, mainJS) && !regexpMatch(userStatusNoResetOnErrorRe, mainJS) && !regexpMatch(userStatusPollKeepOnError242Re, mainJS) {
 		t.Error("user-status-keep-on-error: UserStatusSync neither matches the patch nor leaves userStatus intact on fetch errors")
 	}
 
