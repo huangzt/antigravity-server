@@ -114,6 +114,69 @@ func TestVerifyDaemonInstanceChecksWebUIAndCSRF(t *testing.T) {
 	}
 }
 
+func TestFindFromDaemonHTTPOnlyFallback(t *testing.T) {
+	const wantToken = "http-only-daemon-token"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<!doctype html><script>window.__APP_CONFIG__={};</script>`))
+		case "/exa.language_server_pb.LanguageServerService/GetStatus":
+			if r.Header.Get(CSRFHeader) != wantToken {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+
+	dir := t.TempDir()
+	oldOverride := daemonDirOverride
+	oldAlive := daemonAliveFn
+	oldVerify := daemonVerifyPortFn
+	t.Cleanup(func() {
+		daemonDirOverride = oldOverride
+		daemonAliveFn = oldAlive
+		daemonVerifyPortFn = oldVerify
+	})
+	daemonDirOverride = dir
+	daemonAliveFn = func(pid int) bool { return pid == 777 }
+	daemonVerifyPortFn = nil
+
+	writeDaemonFile(t, dir, "hub_777.json", daemonDiscoveryInfo{
+		PID: 777, HTTPSPort: 0, HTTPPort: port, LSVersion: "2.42.0", CSRFToken: wantToken,
+	}, time.Now())
+
+	got := findFromDaemon(Filter{})
+	if got == nil {
+		t.Fatal("expected HTTP-only daemon instance to be discovered")
+	}
+	if got.PID != 777 || got.Port != port || got.Scheme != "http" || got.CSRFToken != wantToken {
+		t.Fatalf("got %+v, want PID=777 Port=%d Scheme=http CSRFToken=%s", got, port, wantToken)
+	}
+	wantURL := "http://127.0.0.1:" + srv.Listener.Addr().String()[len("127.0.0.1:"):]
+	if got.BaseURL() != wantURL {
+		t.Fatalf("BaseURL() = %q, want %q", got.BaseURL(), wantURL)
+	}
+
+	// Steady state should match without treating the HTTP instance as a replacement.
+	if hasNewerDaemonInstance(got) {
+		t.Fatal("hasNewerDaemonInstance returned true for the same HTTP-only instance")
+	}
+	// Switching scheme with the same PID/Port/Token must count as a replacement.
+	httpsCopy := *got
+	httpsCopy.Scheme = "https"
+	if !hasNewerDaemonInstance(&httpsCopy) {
+		t.Fatal("hasNewerDaemonInstance returned false when scheme changed from https to http")
+	}
+}
+
 func TestWatchInstanceDetectsPIDExitAndReplacement(t *testing.T) {
 	dir := t.TempDir()
 	oldOverride := daemonDirOverride

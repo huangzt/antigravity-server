@@ -90,18 +90,41 @@ func daemonProcessAlive(pid int) bool {
 	return isProcessAlive(pid)
 }
 
+// resolveDaemonEndpoint returns the preferred scheme and port from a daemon
+// discovery file. Antigravity 2.42.0+ desktop instances set httpsPort to 0 and
+// serve strictly over httpPort.
+func resolveDaemonEndpoint(d daemonDiscoveryInfo) (scheme string, port int) {
+	if d.HTTPSPort > 0 {
+		return "https", d.HTTPSPort
+	}
+	if d.HTTPPort > 0 {
+		return "http", d.HTTPPort
+	}
+	return "", 0
+}
+
 func verifyDaemonInstance(port int, csrfToken string) bool {
+	return verifyDaemonInstanceScheme("https", port, csrfToken)
+}
+
+func verifyDaemonInstanceScheme(scheme string, port int, csrfToken string) bool {
 	if daemonVerifyPortFn != nil {
 		return daemonVerifyPortFn(port, csrfToken)
 	}
-	return servesWebUI(port) && verifyGetStatus(port, csrfToken)
+	if scheme == "" {
+		scheme = "https"
+	}
+	return servesWebUIScheme(scheme, port) && verifyGetStatus(scheme, port, csrfToken)
 }
 
-func verifyGetStatus(port int, csrfToken string) bool {
+func verifyGetStatus(scheme string, port int, csrfToken string) bool {
+	if scheme == "" {
+		scheme = "https"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetStatus", port)
+	url := fmt.Sprintf("%s://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetStatus", scheme, port)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBufferString("{}"))
 	if err != nil {
 		return false
@@ -201,7 +224,8 @@ func findFromDaemon(filter Filter) *Instance {
 		if err := json.Unmarshal(data, &d); err != nil {
 			continue
 		}
-		if d.HTTPSPort <= 0 || d.CSRFToken == "" {
+		scheme, port := resolveDaemonEndpoint(d)
+		if port <= 0 || d.CSRFToken == "" {
 			continue
 		}
 		if filter.PID != 0 && d.PID != filter.PID {
@@ -210,11 +234,12 @@ func findFromDaemon(filter Filter) *Instance {
 		if d.PID > 0 && !daemonProcessAlive(d.PID) {
 			continue
 		}
-		if verifyDaemonInstance(d.HTTPSPort, d.CSRFToken) {
+		if verifyDaemonInstanceScheme(scheme, port, d.CSRFToken) {
 			return &Instance{
 				PID:       d.PID,
-				Port:      d.HTTPSPort,
+				Port:      port,
 				CSRFToken: d.CSRFToken,
+				Scheme:    scheme,
 			}
 		}
 	}
@@ -296,16 +321,17 @@ func hasNewerDaemonInstance(current *Instance) bool {
 		if err := json.Unmarshal(data, &d); err != nil {
 			continue
 		}
-		if d.HTTPSPort <= 0 || d.CSRFToken == "" {
+		scheme, port := resolveDaemonEndpoint(d)
+		if port <= 0 || d.CSRFToken == "" {
 			continue
 		}
 		if d.PID > 0 && !daemonProcessAlive(d.PID) {
 			continue
 		}
-		if d.PID == current.PID && d.HTTPSPort == current.Port && d.CSRFToken == current.CSRFToken {
+		if d.PID == current.PID && port == current.Port && scheme == current.EffectiveScheme() && d.CSRFToken == current.CSRFToken {
 			return false
 		}
-		if verifyDaemonInstance(d.HTTPSPort, d.CSRFToken) {
+		if verifyDaemonInstanceScheme(scheme, port, d.CSRFToken) {
 			return true
 		}
 	}

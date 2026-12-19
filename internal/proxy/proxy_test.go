@@ -1710,3 +1710,85 @@ func TestInjectAppConfigCSRFToken(t *testing.T) {
 		t.Fatalf("unexpectedly modified non-empty csrfToken: %s", got)
 	}
 }
+
+func TestProxyHTTPUpstreamAndWSRelay(t *testing.T) {
+	const wantToken = "http-upstream-token"
+	var gotHTTPOrigin, gotHTTPToken string
+	var gotWSOrigin, gotWSToken string
+
+	ls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == relayPath {
+			gotWSOrigin = r.Header.Get("Origin")
+			gotWSToken = r.Header.Get("x-codeium-csrf-token")
+			c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			typ, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			_ = c.Write(r.Context(), typ, data)
+			return
+		}
+		gotHTTPOrigin = r.Header.Get("Origin")
+		gotHTTPToken = r.Header.Get("x-codeium-csrf-token")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(ls.Close)
+
+	port := upstreamPort(t, ls)
+	wantOrigin := ls.URL
+
+	p, err := New(Options{
+		TargetPort:      port,
+		TargetScheme:    "http",
+		TargetCSRFToken: wantToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+
+	front := httptest.NewServer(p.Handler())
+	t.Cleanup(front.Close)
+
+	resp, err := http.Get(front.URL + "/api/ping")
+	if err != nil {
+		t.Fatalf("HTTP proxy request failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != `{"ok":true}` {
+		t.Fatalf("unexpected HTTP response: %d %q", resp.StatusCode, string(body))
+	}
+	if gotHTTPOrigin != wantOrigin || gotHTTPToken != wantToken {
+		t.Fatalf("HTTP upstream saw Origin=%q Token=%q, want Origin=%q Token=%q", gotHTTPOrigin, gotHTTPToken, wantOrigin, wantToken)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	frontHost := strings.TrimPrefix(front.URL, "http://")
+	c, _, err := websocket.Dial(ctx, "ws://"+frontHost+relayPath, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"http://" + frontHost}},
+	})
+	if err != nil {
+		t.Fatalf("WS relay dial failed: %v", err)
+	}
+	defer c.CloseNow()
+	if err := c.Write(ctx, websocket.MessageText, []byte("ping-http")); err != nil {
+		t.Fatalf("WS write failed: %v", err)
+	}
+	_, echo, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("WS read failed: %v", err)
+	}
+	if string(echo) != "ping-http" {
+		t.Fatalf("WS echo = %q, want %q", string(echo), "ping-http")
+	}
+	if gotWSOrigin != wantOrigin || gotWSToken != wantToken {
+		t.Fatalf("WS upstream saw Origin=%q Token=%q, want Origin=%q Token=%q", gotWSOrigin, gotWSToken, wantOrigin, wantToken)
+	}
+}

@@ -39,7 +39,9 @@ type ReportFunc func(target patches.Target, report patches.Report)
 
 // Options configures a Proxy.
 type Options struct {
-	TargetPort      int
+	TargetPort int
+	// TargetScheme is "https" or "http". Empty defaults to "https".
+	TargetScheme    string
 	TargetCSRFToken string
 	// ForbiddenPorts lists local listener ports (such as the public HTTP port
 	// and loopback control panel port) that sidecar routing must never dial.
@@ -109,7 +111,11 @@ type Proxy struct {
 
 // New builds a Proxy targeting the language server on opts.TargetPort.
 func New(opts Options) (*Proxy, error) {
-	target, err := url.Parse(fmt.Sprintf("https://127.0.0.1:%d", opts.TargetPort))
+	scheme := "https"
+	if strings.EqualFold(opts.TargetScheme, "http") {
+		scheme = "http"
+	}
+	target, err := url.Parse(fmt.Sprintf("%s://127.0.0.1:%d", scheme, opts.TargetPort))
 	if err != nil {
 		return nil, err
 	}

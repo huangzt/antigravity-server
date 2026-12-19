@@ -31,12 +31,22 @@ type Instance struct {
 	PID       int
 	Port      int
 	CSRFToken string
+	// Scheme is "https" or "http". Empty defaults to "https".
+	Scheme string
 }
 
-// BaseURL is the local HTTPS origin the instance serves. Its certificate is
-// self-signed, so callers must skip verification.
+// EffectiveScheme returns the instance's URL scheme, defaulting to "https".
+func (i *Instance) EffectiveScheme() string {
+	if i != nil && strings.EqualFold(i.Scheme, "http") {
+		return "http"
+	}
+	return "https"
+}
+
+// BaseURL is the local origin the instance serves. When Scheme is "https", its
+// certificate is self-signed, so callers must skip verification.
 func (i *Instance) BaseURL() string {
-	return fmt.Sprintf("https://127.0.0.1:%d", i.Port)
+	return fmt.Sprintf("%s://127.0.0.1:%d", i.EffectiveScheme(), i.Port)
 }
 
 type process struct {
@@ -147,8 +157,15 @@ func FindMatching(filter Filter) (*Instance, error) {
 			continue
 		}
 		for _, port := range ports {
-			if servesWebUI(port) {
-				return &Instance{PID: p.pid, Port: port, CSRFToken: csrfFromCmdline(p.cmdline)}, nil
+			for _, scheme := range []string{"https", "http"} {
+				if servesWebUIScheme(scheme, port) {
+					return &Instance{
+						PID:       p.pid,
+						Port:      port,
+						CSRFToken: csrfFromCmdline(p.cmdline),
+						Scheme:    scheme,
+					}, nil
+				}
 			}
 		}
 	}
@@ -164,7 +181,14 @@ var probeClient = &http.Client{
 }
 
 func servesWebUI(port int) bool {
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/", port), nil)
+	return servesWebUIScheme("https", port)
+}
+
+func servesWebUIScheme(scheme string, port int) bool {
+	if scheme == "" {
+		scheme = "https"
+	}
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s://127.0.0.1:%d/", scheme, port), nil)
 	if err != nil {
 		return false
 	}

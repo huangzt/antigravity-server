@@ -345,6 +345,14 @@ var hopHeaders = map[string]bool{
 // ordinary loopback client.
 func (p *Proxy) dialUpstreamWebSocket(r *http.Request) (*websocket.Conn, error) {
 	target := fmt.Sprintf("127.0.0.1:%d", p.opts.TargetPort)
+	originScheme := p.target.Scheme
+	if originScheme == "" {
+		originScheme = "https"
+	}
+	wsScheme := "wss"
+	if originScheme == "http" {
+		wsScheme = "ws"
+	}
 
 	header := http.Header{}
 	for name, values := range r.Header {
@@ -354,7 +362,7 @@ func (p *Proxy) dialUpstreamWebSocket(r *http.Request) (*websocket.Conn, error) 
 		header[name] = append([]string(nil), values...)
 	}
 	header.Del("X-Original-Origin")
-	header.Set("Origin", "https://"+target)
+	header.Set("Origin", originScheme+"://"+target)
 	if orig := r.Header.Get("Origin"); orig != "" {
 		header.Set("X-Original-Origin", orig)
 	}
@@ -381,7 +389,7 @@ func (p *Proxy) dialUpstreamWebSocket(r *http.Request) (*websocket.Conn, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	conn, _, err := websocket.Dial(ctx, "wss://"+target+r.URL.RequestURI(), &websocket.DialOptions{
+	conn, _, err := websocket.Dial(ctx, wsScheme+"://"+target+r.URL.RequestURI(), &websocket.DialOptions{
 		HTTPClient:      &http.Client{Transport: p.transport},
 		HTTPHeader:      header,
 		Subprotocols:    subprotocols,
