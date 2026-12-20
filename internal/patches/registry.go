@@ -24,7 +24,7 @@ var (
 	mobileProjectAddButtonRe            = regexp.MustCompile(`if\((\w+)==="project"\|\|(\w+)==="environment"\|\|(\w+)==="status"\)\{let\s+([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)\?void 0:([a-zA-Z0-9_$]+)==="project"\?"New Conversation in Project":([a-zA-Z0-9_$]+)==="environment"\?"New Conversation in Workspace":[\r\n\s]*void 0`)
 	mobileProjectHeaderActionsRe        = regexp.MustCompile(`className:\s*([a-zA-Z0-9_$]+)\(\s*"absolute right-1 top-0 flex h-full items-center gap-1"\s*,\s*([a-zA-Z0-9_$]+)\s*\|\|\s*([a-zA-Z0-9_$]+)\s*\?\s*"opacity-100"\s*:\s*"opacity-0 group-hover\/header:opacity-100 group-focus-within\/header:opacity-100"\s*\)`)
 	mobileProjectKebabMenuRe            = regexp.MustCompile(`,([a-zA-Z0-9_$]+)=\(0,([a-zA-Z0-9_$]+)\.useContext\)\(([a-zA-Z0-9_$]+)\),([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)&&[a-zA-Z0-9_$]+!==null,|(function [a-zA-Z0-9_$]+\(a\)\{var \{isOpen:b,onOpenChange:c,ariaLabel:[de],(?:sortMode:f,onSortModeChange:g,)?size:[hf]="icon"(?:,[^{}]+)?\}=a[,;](?:a=[a-zA-Z0-9_$]+\(a\);)?(?:(?:var\s+)?([a-zA-Z0-9_$]+)=[a-zA-Z0-9_$]+\(\)(?:,[a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\([^()]*\))*;)?return )([a-zA-Z0-9_$]+)(\(\))?\|\|((?:a\.length===0&&!g|![a-zA-Z0-9_$]+\(a\))\?null:)`)
-	mobileProjectAddClickCloseSidebarRe = regexp.MustCompile(`onClick:([a-zA-Z0-9_$]+)=>[\r\n\s]*\{([a-zA-Z0-9_$]+)\.stopPropagation\(\);[\r\n\s]*([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\|\|\([a-zA-Z0-9_$]+\.preventDefault\(\),([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\)\}`)
+	mobileProjectAddClickCloseSidebarRe = regexp.MustCompile(`onClick:([a-zA-Z0-9_$]+)=>[\r\n\s]*\{([a-zA-Z0-9_$]+)\.stopPropagation\(\);[\r\n\s]*([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\)\|\|\([a-zA-Z0-9_$]+\.preventDefault\(\),([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\)\)\}`)
 	mobileProjectSortOrderRe            = regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.length===\s*0\)return\s+([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+,([a-zA-Z0-9_$]+),[a-zA-Z0-9_$]+(?:,[a-zA-Z0-9_$]+)?\)\.map\([a-zA-Z0-9_$]+\));`)
 	mobileProjectSettingsExportRe       = regexp.MustCompile(`((?:export\s+)?)function ([a-zA-Z0-9_$]+)\(\)\{(var a=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\),b=[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\),c=[a-zA-Z0-9_$]+\(\),[de]=[a-zA-Z0-9_$]+\(\),\{logEvent:f\}=[a-zA-Z0-9_$]+\(\),\[g,h\]=)([a-zA-Z0-9_$]+\("main"\))`)
 	// 2.29 to 2.35 in the first form, groups 1 to 14; 2.36 in the second, named. See settings_projects_236.go. Both
@@ -900,7 +900,7 @@ func All() []Patch {
 			Kind:    Regexp,
 			Enabled: mobile,
 			FindRe:  mobileProjectAddClickCloseSidebarRe,
-			Replace: `onClick:${1}=>{${2}.stopPropagation();${3}(${2})||(function(){try{if(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)){var _sb=document.querySelector('[data-testid="sidebar-toggle"], [data-testid="mobile-toggle-sidebar"]');if(_sb&&window.getComputedStyle(_sb).display!=="none"){_sb.click();}window.__agyFocusComposer&&window.__agyFocusComposer()}}catch(e){}}(),${2}.preventDefault(),${4}(${2}))}`,
+			Replace: `onClick:${1}=>{${2}.stopPropagation();${3}(${2})||(function(){try{if(window.innerWidth<=768||(window.matchMedia&&window.matchMedia("(pointer:coarse)").matches)){var _sb=document.querySelector('[data-testid="sidebar-toggle"], [data-testid="mobile-toggle-sidebar"]');if(_sb&&window.getComputedStyle(_sb).display!=="none"){_sb.click();}window.__agyFocusComposer&&window.__agyFocusComposer()}}catch(e){}}(),${2}.preventDefault(),${4}(${5}))}`,
 		},
 		// Antigravity 2.23.0 snapshots projectsOrder into localStorage on mount with
 		// projectsFolderSortBy defaulted to "custom". When projects load before

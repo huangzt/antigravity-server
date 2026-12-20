@@ -1483,3 +1483,33 @@ func TestOptionalPatchPreconditionDetectsDrift(t *testing.T) {
 		t.Fatalf("older bundle without feature: got status %q, want %q", gotOlder.Status, StatusNotNeeded)
 	}
 }
+
+func TestMobileProjectAddClickPreservesArgument(t *testing.T) {
+	opts := Options{MobileUX: true}
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "distinct project id argument (2.42+)",
+			src:  "onClick:va=>{va.stopPropagation();\nupd(va)||(va.preventDefault(),n(h))}",
+			want: ",va.preventDefault(),n(h))}",
+		},
+		{
+			name: "same event argument (legacy)",
+			src:  `onClick:D=>{D.stopPropagation();Skb(D)||(D.preventDefault(),d(D))}`,
+			want: `,D.preventDefault(),d(D))}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, status := applyWithStatus(t, "mobile-project-add-click-close-sidebar", tc.src, opts)
+			if status != StatusApplied {
+				t.Fatalf("got status %v, want %v", status, StatusApplied)
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("patched handler lost callback argument: want %q in %s", tc.want, got)
+			}
+		})
+	}
+}
