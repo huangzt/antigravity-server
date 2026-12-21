@@ -67,8 +67,11 @@ var effectsScript string
 //go:embed files/client.js
 var clientScript string
 
+//go:embed files/orchestrator.js
+var orchestratorScript string
+
 var clientVersion = func() string {
-	sum := sha256.Sum256([]byte(effectsScript + "\n" + clientScript))
+	sum := sha256.Sum256([]byte(effectsScript + "\n" + clientScript + "\n" + orchestratorScript))
 	return hex.EncodeToString(sum[:6])
 }()
 
@@ -479,6 +482,8 @@ func (h *Handler) handleClientScript(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, effectsScript)
 		_, _ = io.WriteString(w, "\n")
 		_, _ = io.WriteString(w, clientScript)
+		_, _ = io.WriteString(w, "\n")
+		_, _ = io.WriteString(w, orchestratorScript)
 	}
 }
 

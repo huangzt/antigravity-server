@@ -773,3 +773,29 @@ console.log("OK");
 		t.Fatalf("unexpected output: %s", string(out))
 	}
 }
+
+func TestClientScriptIncludesOrchestratorExecutorMenu(t *testing.T) {
+	h := &Handler{}
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ClientScriptPath, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("client script status=%d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"__agyPowertoolsOrchestratorLoaded",
+		"agy-orch-executor-section",
+		"agy-orch-executor-submenu",
+		"agy-orch-trigger-label",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("client script missing %q", want)
+		}
+	}
+	if strings.Contains(orchestratorScript, "·") {
+		t.Fatalf("orchestrator.js must not contain middle dot separator")
+	}
+}
