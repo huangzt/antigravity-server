@@ -240,13 +240,14 @@
       ? formatModelShortName(cleaned, groupedModels)
       : (plannerOption ? formatModelShortName(plannerOption, groupedModels) : "");
     var eShort = executorOption ? formatModelShortName(executorOption, groupedModels) : "";
-    var summary = pShort && eShort ? pShort + " / " + eShort : (pShort || eShort);
+    var prefix = pShort || eShort;
+    var summary = pShort && eShort ? "/ " + eShort : "";
     var fullP = cleaned || (plannerOption && plannerOption.label) || "";
     var fullE = (executorOption && executorOption.label) || "";
     var tooltip = fullP && fullE
       ? "Orchestrator: " + fullP + " / " + fullE
       : "Orchestrator: " + (fullP || fullE);
-    return { prefix: "Orchestrator", summary: summary, tooltip: tooltip };
+    return { prefix: prefix, summary: summary, tooltip: tooltip };
   }
 
   function createSvg(size, paths) {
