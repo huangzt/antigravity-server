@@ -497,7 +497,11 @@ class LocalGateway(
                     if (isCacheableCandidate && (lower == "if-none-match" || lower == "if-modified-since")) continue
                     addRequestProperty(name, value)
                 }
-                req.header("Origin")?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }?.let {
+                val rawOrigin = req.header("Origin")?.trim().orEmpty()
+                if (rawOrigin.equals("null", ignoreCase = true)) {
+                    // 保留沙盒 iframe 的 Origin: null，确保 agy-server 回显 Access-Control-Allow-Origin: null
+                    setRequestProperty("Origin", "null")
+                } else if (rawOrigin.isNotEmpty()) {
                     setRequestProperty("Origin", upstreamOrigin)
                 }
                 req.header("Referer")?.takeIf { it.isNotEmpty() }?.let { referer ->
@@ -572,6 +576,10 @@ class LocalGateway(
                 for (v in values) {
                     if (lower == "location") {
                         headerBuilder.append("Location: ").append(rewriteLocation(v, upstreamOrigin)).append("\r\n")
+                    } else if (lower == "access-control-allow-origin") {
+                        headerBuilder.append("Access-Control-Allow-Origin: ").append(rewriteCORSOrigin(v, upstreamOrigin, baseOrigin)).append("\r\n")
+                    } else if (lower == "content-security-policy") {
+                        headerBuilder.append("Content-Security-Policy: ").append(rewriteCSPOrigins(v, upstreamOrigin, baseOrigin)).append("\r\n")
                     } else {
                         headerBuilder.append(key).append(": ").append(v).append("\r\n")
                     }
@@ -752,8 +760,10 @@ class LocalGateway(
             val hostHeader = if ((isTLS && port == 443) || (!isTLS && port == 80)) host else "$host:$port"
             val hs = StringBuilder()
             hs.append("GET ").append(req.target).append(" HTTP/1.1\r\n")
+            val reqOrigin = req.header("Origin")?.trim().orEmpty()
+            val wsOrigin = if (req.isSidecarCapabilityRequest && reqOrigin.equals("null", ignoreCase = true)) "null" else upstreamOrigin
             hs.append("Host: ").append(hostHeader).append("\r\n")
-            hs.append("Origin: ").append(upstreamOrigin).append("\r\n")
+            hs.append("Origin: ").append(wsOrigin).append("\r\n")
             hs.append("Referer: ").append(upstreamOrigin).append("/\r\n")
             hs.append("Connection: Upgrade\r\n")
             hs.append("Upgrade: websocket\r\n")
@@ -924,6 +934,30 @@ class LocalGateway(
         } else {
             location
         }
+    }
+
+    private fun rewriteCORSOrigin(value: String, upstreamOrigin: String, localOrigin: String): String {
+        return if (value.trim().equals(upstreamOrigin.trimEnd('/'), ignoreCase = true)) localOrigin else value
+    }
+
+    private fun rewriteCSPOrigins(value: String, upstreamOrigin: String, localOrigin: String): String {
+        val cleanUp = upstreamOrigin.trimEnd('/')
+        val cleanLocal = localOrigin.trimEnd('/')
+        var out = value.replace(cleanUp, cleanLocal, ignoreCase = true)
+        val upWS = when {
+            cleanUp.startsWith("https://", ignoreCase = true) -> "wss://" + cleanUp.substring("https://".length)
+            cleanUp.startsWith("http://", ignoreCase = true) -> "ws://" + cleanUp.substring("http://".length)
+            else -> null
+        }
+        if (upWS != null) {
+            val localWS = if (cleanLocal.startsWith("https://", ignoreCase = true)) {
+                "wss://" + cleanLocal.substring("https://".length)
+            } else {
+                "ws://" + cleanLocal.substring("http://".length)
+            }
+            out = out.replace(upWS, localWS, ignoreCase = true)
+        }
+        return out
     }
 
     private fun collectHeaderValues(headers: Map<String?, List<String>>, name: String): List<String> {

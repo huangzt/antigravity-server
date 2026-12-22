@@ -915,7 +915,13 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             urlReq.addValue(value, forHTTPHeaderField: name)
         }
 
-        if let orig = req.header("Origin"), !orig.isEmpty, orig.lowercased() != "null" {
+        let rawOrigin = req.header("Origin")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isNullOrigin = rawOrigin.lowercased() == "null"
+        if isNullOrigin {
+            // Preserve opaque sandboxed iframe Origin ("null") so agy-server echoes
+            // Access-Control-Allow-Origin: null for sidecar CORS preflight & fetch requests.
+            urlReq.setValue("null", forHTTPHeaderField: "Origin")
+        } else if !rawOrigin.isEmpty {
             urlReq.setValue(upstreamOrigin, forHTTPHeaderField: "Origin")
         }
         if let referer = req.header("Referer"), !referer.isEmpty {
@@ -1065,6 +1071,16 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             }
             if lower == "location" {
                 raw += "Location: \(Self.rewriteLocation(val, upstreamOrigin: ctx.upstreamOrigin))\r\n"
+                continue
+            }
+            if lower == "access-control-allow-origin" {
+                let rewritten = Self.rewriteCORSOrigin(val, upstreamOrigin: ctx.upstreamOrigin, localOrigin: baseOrigin)
+                raw += "Access-Control-Allow-Origin: \(rewritten)\r\n"
+                continue
+            }
+            if lower == "content-security-policy" {
+                let rewritten = Self.rewriteCSPOrigins(val, upstreamOrigin: ctx.upstreamOrigin, localOrigin: baseOrigin)
+                raw += "Content-Security-Policy: \(rewritten)\r\n"
                 continue
             }
             raw += "\(key): \(val)\r\n"
@@ -1239,8 +1255,10 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             let defaultPort = isTLS ? 443 : 80
             let hostHeader = (portNum == defaultPort) ? host : "\(host):\(portNum)"
             var hs = "GET \(req.target) HTTP/1.1\r\n"
+            let reqOrigin = req.header("Origin")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let wsOrigin = (req.isSidecarCapabilityRequest && reqOrigin.lowercased() == "null") ? "null" : upstreamOrigin
             hs += "Host: \(hostHeader)\r\n"
-            hs += "Origin: \(upstreamOrigin)\r\n"
+            hs += "Origin: \(wsOrigin)\r\n"
             hs += "Upgrade: websocket\r\n"
             hs += "Connection: Upgrade\r\n"
 
@@ -1575,6 +1593,35 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             return rest.hasPrefix("/") ? rest : "/\(rest)"
         }
         return location
+    }
+
+    private static func rewriteCORSOrigin(_ value: String, upstreamOrigin: String, localOrigin: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.caseInsensitiveCompare(upstreamOrigin) == .orderedSame {
+            return localOrigin
+        }
+        return value
+    }
+
+    private static func rewriteCSPOrigins(_ value: String, upstreamOrigin: String, localOrigin: String) -> String {
+        var out = value
+        out = out.replacingOccurrences(of: upstreamOrigin, with: localOrigin, options: [.caseInsensitive])
+        let lowerUp = upstreamOrigin.lowercased()
+        let upWS: String?
+        if lowerUp.hasPrefix("https://") {
+            upWS = "wss://" + upstreamOrigin.dropFirst("https://".count)
+        } else if lowerUp.hasPrefix("http://") {
+            upWS = "ws://" + upstreamOrigin.dropFirst("http://".count)
+        } else {
+            upWS = nil
+        }
+        if let upWS {
+            let localWS = localOrigin.lowercased().hasPrefix("https://")
+                ? "wss://" + localOrigin.dropFirst("https://".count)
+                : "ws://" + localOrigin.dropFirst("http://".count)
+            out = out.replacingOccurrences(of: upWS, with: localWS, options: [.caseInsensitive])
+        }
+        return out
     }
 
     private static func stringHeaderDictionary(from fields: [AnyHashable: Any]) -> [String: String] {
