@@ -901,3 +901,389 @@ func TestMobileManifestEndpoint(t *testing.T) {
 		t.Fatalf("expected bundleVersion change when i18n.js changes: %s", m4.BundleVersion)
 	}
 }
+
+func TestPowertoolsAbsorbedFixes(t *testing.T) {
+	// 1. Go context endpoint accepts Remote Control rc~ conversation IDs.
+	h := &Handler{
+		pluginDir:  t.TempDir(),
+		appDataDir: t.TempDir(),
+		ctxCache:   make(map[string]cachedContext),
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	recRC := httptest.NewRecorder()
+	mux.ServeHTTP(recRC, httptest.NewRequest(http.MethodGet, ContextAPIPath+"?conversationId=rc~abc123_def", nil))
+	if recRC.Code != http.StatusOK || !strings.Contains(recRC.Body.String(), `"available":false`) {
+		t.Fatalf("expected rc~ conversationId to pass validation, got %d %s", recRC.Code, recRC.Body.String())
+	}
+
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+
+	// 2. JS behavioral tests for rc~ IDs, stale notFullyIdle/zombie suppression,
+	//    sidebarProjectLimit retry/resetExpanded, hideLocalMachine, confirmArchive,
+	//    and offscreen/blur beam pausing.
+	script := `
+const vm = require("vm");
+const assert = require("assert");
+const fs = require("fs");
+
+const effectsSrc = fs.readFileSync("files/effects.js", "utf8");
+const clientSrc = fs.readFileSync("files/client.js", "utf8");
+
+let summaries = {};
+let liveSnap = null;
+let docAttrs = {};
+let clickListeners = [];
+let appendedBody = [];
+let sidebarNav = null;
+let timers = [];
+let nextTimerId = 1;
+let docHidden = false;
+let docFocused = true;
+let rafCount = 0;
+let rafQueue = [];
+let blurTimeoutCount = 0;
+let ioCallback = null;
+const lsData = new Map();
+
+const reduxStore = {
+  getState: () => ({ trajectorySummaries: { summaries } }),
+  subscribe: () => () => {}
+};
+
+function makeFakeEl(tag) {
+  return {
+    tagName: (tag || "DIV").toUpperCase(),
+    id: "",
+    textContent: "",
+    innerHTML: "",
+    style: { setProperty() {} },
+    attrs: {},
+    isConnected: true,
+    parentNode: { removeChild(node) { const idx = appendedBody.indexOf(node); if (idx >= 0) appendedBody.splice(idx, 1); } },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    appendChild() {},
+    insertBefore() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    getContext: () => ({
+      createShader: () => ({}),
+      shaderSource() {},
+      compileShader() {},
+      getShaderParameter: () => true,
+      createProgram: () => ({}),
+      attachShader() {},
+      linkProgram() {},
+      getProgramParameter: () => true,
+      createBuffer: () => ({}),
+      bindBuffer() {},
+      bufferData() {},
+      getAttribLocation: () => 0,
+      enableVertexAttribArray() {},
+      vertexAttribPointer() {},
+      getUniformLocation: () => ({}),
+      viewport() {},
+      useProgram() {},
+      uniform2f() {},
+      uniform1f() {},
+      uniform1i() {},
+      uniform4fv() {},
+      clearColor() {},
+      clear() {},
+      drawArrays() {},
+      deleteBuffer() {},
+      deleteProgram() {},
+      deleteShader() {},
+      getExtension: () => null
+    })
+  };
+}
+
+const composerCard = makeFakeEl("DIV");
+composerCard.getBoundingClientRect = () => ({ width: 360, height: 80, top: 400, left: 20, bottom: 480, right: 380 });
+composerCard.checkVisibility = () => true;
+
+const ctx = vm.createContext({
+  console,
+  innerWidth: 400,
+  innerHeight: 800,
+  devicePixelRatio: 1,
+  setTimeout(fn, ms) {
+    const id = nextTimerId++;
+    if (ms === 50) blurTimeoutCount++;
+    timers.push({ id, fn, ms });
+    return id;
+  },
+  clearTimeout(id) { timers = timers.filter(t => t.id !== id); },
+  setInterval: () => 0,
+  clearInterval: () => {},
+  requestAnimationFrame(fn) { rafCount++; rafQueue.push(fn); return rafQueue.length; },
+  cancelAnimationFrame: () => { rafQueue = []; },
+  ResizeObserver: function () { this.observe = () => {}; this.disconnect = () => {}; },
+  IntersectionObserver: function (cb) { ioCallback = cb; this.observe = () => {}; this.disconnect = () => {}; },
+  URL,
+  URLSearchParams,
+  localStorage: { getItem: k => lsData.has(k) ? lsData.get(k) : null, setItem: (k, v) => lsData.set(k, String(v)) },
+  location: { pathname: "/c/rc~abc123", href: "https://example.test/c/rc~abc123", origin: "https://example.test" },
+  navigator: { userAgent: "Mozilla/5.0" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  getComputedStyle: () => ({ position: "relative", borderRadius: "16px", backgroundColor: "rgb(20,20,20)", color: "rgb(66,133,244)" }),
+  fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve({}) }),
+  document: {
+    readyState: "loading",
+    get hidden() { return docHidden; },
+    hasFocus: () => docFocused,
+    documentElement: {
+      clientWidth: 400,
+      clientHeight: 800,
+      classList: { contains: () => true },
+      setAttribute(k, v) { docAttrs[k] = String(v); },
+      removeAttribute(k) { delete docAttrs[k]; },
+      style: { setProperty() {} }
+    },
+    body: {
+      classList: { contains: () => true },
+      appendChild(el) { appendedBody.push(el); },
+      removeChild(el) { const idx = appendedBody.indexOf(el); if (idx >= 0) appendedBody.splice(idx, 1); }
+    },
+    head: { appendChild() {} },
+    getElementById: () => null,
+    querySelector: (sel) => {
+      if (sel === '[role="navigation"][aria-label="Sidebar"]' || sel === '[role="navigation"][data-agy-original-aria-label="Sidebar"]') return sidebarNav;
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      if (sel === ".surface-composer-card") return [composerCard];
+      return [];
+    },
+    createElement: makeFakeEl,
+    addEventListener(ev, fn, cap) { if (ev === "click") clickListeners.push({ fn, cap: Boolean(cap) }); }
+  },
+  addEventListener() {}
+});
+ctx.window = ctx;
+ctx.globalThis = ctx;
+ctx.__agyFiber = {
+  fiber: el => el && el.__rf || null,
+  store: () => reduxStore,
+  agentState: () => liveSnap ? { provider: { getState: () => liveSnap, subscribe: () => () => {} }, state: liveSnap } : null
+};
+
+vm.runInContext(effectsSrc, ctx);
+vm.runInContext(clientSrc, ctx);
+
+const api = ctx.__agyPowertoolsExec;
+
+// A. rc~ and composite conversation IDs
+assert.strictEqual(api.extractConversationIdFromPath("/c/rc~abc123"), "rc~abc123");
+assert.strictEqual(api.extractConversationIdFromPath("/c/rc~abc123+other-1"), "rc~abc123");
+assert.strictEqual(api.extractConversationIdFromPath("/c/rc~abc123+other-1", false), "");
+assert.strictEqual(api.extractConversationIdFromPath("/c/..%2Fescape"), "");
+
+// B. Stale notFullyIdle suppressed after completed real subagent + response-only plannerResponse (#792)
+summaries = {
+  "main-1": { status: 1, notFullyIdle: true, latestExecutorTerminationReason: 4 },
+  "sub-done": { parentConversationId: "main-1", nestingDepth: 1, status: 1, terminationReason: 2 }
+};
+liveSnap = {
+  conversationId: "main-1",
+  status: 1,
+  executorMetadata: { terminationReason: 0 },
+  turns: [{ startStepIndex: 10 }],
+  trajectorySlice: {
+    stepsInSlice: [
+      { status: 3, metadata: { sourceTrajectoryStepInfo: { stepIndex: 10 } }, step: { case: "plannerResponse", value: { response: "All done.", toolCalls: [] } } }
+    ]
+  }
+};
+assert.strictEqual(api.evalComposerRunning("main-1"), false, "stale notFullyIdle after completed subagent + final response must NOT light beam");
+
+// C. Zombie child carrying only stale notFullyIdle under terminally idle parent is suppressed (#792)
+summaries = {
+  "main-term": { status: 1, terminationReason: 2 },
+  "sub-zombie": { parentConversationId: "main-term", nestingDepth: 1, status: 1, notFullyIdle: true, terminationReason: 4 }
+};
+liveSnap = { conversationId: "main-term", status: 1, executorMetadata: { terminationReason: 2 } };
+assert.strictEqual(api.evalComposerRunning("main-term"), false, "zombie child under terminal parent must NOT light beam");
+assert.strictEqual(api.runningSidebarStatus("main-term"), "", "zombie child under terminal parent must NOT light sidebar");
+
+// D. sidebarProjectLimit late-mount retry + resetExpanded (#804 / #674)
+let dispatchedState = null;
+const makeSidebarNode = () => ({
+  __rf: {
+    memoizedState: {
+      memoizedState: { onlyShowFirstFewConvos: { g1: false }, other: 1 },
+      queue: {
+        dispatch(fn) { dispatchedState = fn({ onlyShowFirstFewConvos: { g1: false }, other: 1 }); }
+      }
+    }
+  }
+});
+sidebarNav = null;
+timers = [];
+api.applySidebarProjectLimit(3, true);
+assert.strictEqual(dispatchedState, null, "before sidebar mounts no dispatch occurs");
+assert.ok(timers.some(t => t.ms === 120), "late-mount retry timer must be scheduled");
+sidebarNav = makeSidebarNode();
+const retryTimer = timers.find(t => t.ms === 120);
+retryTimer.fn();
+assert.ok(dispatchedState, "retry must dispatch once sidebar mounts");
+api.applySidebarProjectLimit(5, true);
+assert.strictEqual(JSON.stringify(dispatchedState.onlyShowFirstFewConvos), "{}", "changing limit must reset expanded groups");
+
+// E. hideLocalMachine toggle
+api.applyHideLocalMachine(true);
+assert.strictEqual(docAttrs["data-agy-hide-local-machine"], "1");
+api.applyHideLocalMachine(false);
+assert.strictEqual(docAttrs["data-agy-hide-local-machine"], undefined);
+
+// F. confirmArchive toggle intercepts archive click and allows confirmed re-click
+api.applyConfirmArchive(true);
+let archiveClicked = 0;
+const archiveItem = {
+  isConnected: true,
+  closest: sel => sel === '[data-testid="conversation-archive-menu-item"]' ? archiveItem : null,
+  click() {
+    archiveClicked++;
+    for (const l of clickListeners) l.fn({ target: archiveItem, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+  }
+};
+let prevented = false;
+for (const l of clickListeners) {
+  l.fn({ target: archiveItem, preventDefault() { prevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+}
+assert.strictEqual(prevented, true, "archive click must be intercepted when confirmArchive is on");
+assert.strictEqual(appendedBody.length, 1, "confirm dialog must be mounted");
+assert.strictEqual(archiveClicked, 0, "original archive click must not fire before confirmation");
+
+// G. effects.js offscreen pause & unfocused throttle (#625)
+rafCount = 0;
+rafQueue = [];
+blurTimeoutCount = 0;
+ctx.__agyPowertoolsEffects.setBeamPreview(true);
+assert.strictEqual(rafCount, 1, "visible focused beam schedules RAF");
+docFocused = false;
+rafCount = 0;
+blurTimeoutCount = 0;
+// Drain one focused frame -> next scheduling while unfocused must use 50ms blur timer
+const firstRaf = rafQueue.shift();
+firstRaf(16);
+assert.strictEqual(rafCount, 0, "unfocused visible beam must NOT immediately schedule RAF");
+assert.ok(blurTimeoutCount >= 1, "unfocused visible beam must throttle via 50ms timer");
+composerCard.checkVisibility = () => false;
+if (ioCallback) ioCallback([{ isIntersecting: false }]);
+timers = [];
+rafCount = 0;
+blurTimeoutCount = 0;
+ctx.__agyPowertoolsEffects.sync();
+assert.strictEqual(rafCount, 0, "offscreen beam must NOT schedule RAF");
+assert.strictEqual(blurTimeoutCount, 0, "offscreen beam must NOT schedule blur timer");
+
+// H. Single-tilde strikethrough fix (#618)
+const spans = api.scanMarkdownDelSpans("range ~10~ and ~~deleted~~ and \x60~code~\x60");
+assert.strictEqual(spans.length, 2, "must detect single and double tilde spans while ignoring inline code");
+assert.strictEqual(spans[0].kind, "single");
+assert.strictEqual(spans[0].text, "10");
+assert.strictEqual(spans[1].kind, "double");
+assert.strictEqual(spans[1].text, "deleted");
+
+const singleDel = makeFakeEl("DEL");
+singleDel.textContent = "10";
+singleDel.closest = sel => sel === "[data-markdown-root]" ? mdRoot : null;
+const doubleDel = makeFakeEl("DEL");
+doubleDel.textContent = "deleted";
+doubleDel.closest = sel => sel === "[data-markdown-root]" ? mdRoot : null;
+const mdRoot = makeFakeEl("DIV");
+mdRoot.__rf = { memoizedProps: { markdown: "range ~10~ and ~~deleted~~" } };
+mdRoot.querySelectorAll = sel => sel === "del" ? [singleDel, doubleDel] : [];
+const prevQSA = ctx.document.querySelectorAll;
+ctx.document.querySelectorAll = sel => {
+  if (sel === "[data-markdown-root] del") return [singleDel, doubleDel];
+  return prevQSA(sel);
+};
+api.fixSingleTildeInScope(ctx.document);
+assert.strictEqual(singleDel.getAttribute("data-agy-single-tilde"), "1", "single-tilde del must be marked");
+assert.strictEqual(doubleDel.getAttribute("data-agy-single-tilde"), null, "double-tilde del must stay strikethrough");
+
+// I. Pinned chat subtitle project name (#712)
+summaries = {
+  "pin-1": { annotations: { pinned: true }, projectId: "proj-1", trajectoryMetadata: { projectId: "proj-1" } },
+  "pin-2": { annotations: { pinned: false }, projectId: "proj-1", trajectoryMetadata: { projectId: "proj-1" } }
+};
+const origGetState = reduxStore.getState;
+reduxStore.getState = () => ({
+  trajectorySummaries: { summaries },
+  projects: { projects: [{ id: "proj-1", name: "MyApp" }] }
+});
+const pinSub = makeFakeEl("SPAN");
+pinSub.textContent = "Branch main";
+const pinRow = makeFakeEl("DIV");
+pinRow.setAttribute("data-testid", "conversation-row-sidebar");
+pinRow.setAttribute("data-cascade-id", "pin-1");
+pinRow.closest = () => null;
+pinRow.querySelectorAll = () => [pinSub];
+const unpinSub = makeFakeEl("SPAN");
+unpinSub.textContent = "Branch dev";
+const unpinRow = makeFakeEl("DIV");
+unpinRow.setAttribute("data-testid", "conversation-row-sidebar");
+unpinRow.setAttribute("data-cascade-id", "pin-2");
+unpinRow.closest = () => null;
+unpinRow.querySelectorAll = () => [unpinSub];
+ctx.document.querySelectorAll = sel => {
+  if (sel === '[data-testid="conversation-row-sidebar"][data-cascade-id]') return [pinRow, unpinRow];
+  if (sel === "[data-agy-pinned-project]") return [pinSub].filter(el => el.getAttribute("data-agy-pinned-project"));
+  return prevQSA(sel);
+};
+api.applyPinnedProject(true);
+assert.strictEqual(pinSub.getAttribute("data-agy-pinned-project"), "MyApp", "pinned row subtitle must get project prefix");
+assert.strictEqual(unpinSub.getAttribute("data-agy-pinned-project"), null, "unpinned row subtitle must NOT get prefix");
+api.applyPinnedProject(false);
+assert.strictEqual(pinSub.getAttribute("data-agy-pinned-project"), null, "disabling must clear project prefix");
+reduxStore.getState = origGetState;
+
+// J. Center conversation with open right Overview panel (#760)
+const hostProps = new Map();
+const ovGutter = makeFakeEl("DIV");
+ovGutter.setAttribute("data-testid", "overview-panel-host-gutter");
+ovGutter.hasAttribute = k => Object.prototype.hasOwnProperty.call(ovGutter.attrs, k);
+ovGutter.getBoundingClientRect = () => ({ width: 320, left: 880, right: 1200 });
+const ovHost = makeFakeEl("DIV");
+ovHost.children = [ovGutter];
+ovHost.style = {
+  setProperty(k, v) { hostProps.set(k, v); },
+  removeProperty(k) { hostProps.delete(k); }
+};
+ovHost.getBoundingClientRect = () => ({ width: 1200, left: 0, right: 1200 });
+ctx.document.querySelectorAll = sel => {
+  if (sel === '[data-testid="overview-panel-host"]') return [ovHost];
+  return prevQSA(sel);
+};
+api.applyCenterConversation(true);
+assert.strictEqual(docAttrs["data-agy-center-conversation"], "1");
+assert.strictEqual(hostProps.get("--agy-overview-gutter-reserve"), "320px");
+ovGutter.setAttribute("data-ending-style", "");
+api.syncOverviewGutterReserves();
+assert.strictEqual(hostProps.has("--agy-overview-gutter-reserve"), false, "ending gutter must clear reserve");
+ovGutter.removeAttribute("data-ending-style");
+api.syncOverviewGutterReserves();
+assert.strictEqual(hostProps.get("--agy-overview-gutter-reserve"), "320px");
+api.applyCenterConversation(false);
+assert.strictEqual(docAttrs["data-agy-center-conversation"], undefined);
+assert.strictEqual(hostProps.has("--agy-overview-gutter-reserve"), false, "disabling must clear reserve");
+
+console.log("OK");
+`
+	cmd := exec.Command("node", "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node absorbed fixes test failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "OK") {
+		t.Fatalf("unexpected output: %s", string(out))
+	}
+}

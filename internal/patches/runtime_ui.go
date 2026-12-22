@@ -29,12 +29,19 @@ const runtimeUIAdapterScript = `<script id="agy-runtime-ui">
   }
 
   // ── 1. Shared React Fiber Context Helper (agy-powertools pattern) ──
+  var cachedFiberKey = "";
   function fiberOf(el) {
     if (!el || typeof el !== "object") return null;
     try {
+      if (cachedFiberKey && Object.prototype.hasOwnProperty.call(el, cachedFiberKey)) {
+        return el[cachedFiberKey] || null;
+      }
       var keys = Object.keys(el);
       for (var i = 0; i < keys.length; i++) {
-        if (keys[i].indexOf("__reactFiber$") === 0) return el[keys[i]];
+        if (keys[i].indexOf("__reactFiber$") === 0) {
+          cachedFiberKey = keys[i];
+          return el[keys[i]] || null;
+        }
       }
     } catch (_) {}
     return null;
@@ -87,7 +94,27 @@ const runtimeUIAdapterScript = `<script id="agy-runtime-ui">
     return tree;
   }
 
+  var cachedStoreFiber = null;
+  var cachedStoreRef = null;
   function findStore(el) {
+    if (!el) {
+      var src = pageSource();
+      var srcFiber = fiberOf(src);
+      if (srcFiber && srcFiber === cachedStoreFiber && cachedStoreRef) return cachedStoreRef;
+      var srcList = providers(src);
+      for (var si = 0; si < srcList.length; si++) {
+        var sv = srcList[si].value;
+        var ss = sv && sv.store ? sv.store : sv;
+        if (ss && typeof ss.getState === "function" && typeof ss.dispatch === "function") {
+          if (srcFiber) {
+            cachedStoreFiber = srcFiber;
+            cachedStoreRef = ss;
+          }
+          return ss;
+        }
+      }
+      return null;
+    }
     var list = providers(el);
     for (var i = 0; i < list.length; i++) {
       var v = list[i].value;

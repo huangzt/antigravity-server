@@ -8,6 +8,10 @@
   var KEY_COMPACT = "agy_pt_compact";
   var KEY_HIDE_CLAUDE = "agy_pt_hide_claude";
   var KEY_SIDEBAR_LIMIT = "agy_pt_sidebar_project_limit";
+  var KEY_HIDE_LOCAL_MACHINE = "agy_pt_hide_local_machine";
+  var KEY_CONFIRM_ARCHIVE = "agy_pt_confirm_archive";
+  var KEY_PINNED_PROJECT = "agy_pt_sidebar_pinned_project";
+  var KEY_CENTER_CONVERSATION = "agy_pt_center_conversation";
   var SIDEBAR_LIMIT_OPTIONS = [0, 1, 2, 3, 4, 5, 10, -1];
 
   var LANGUAGE_LABELS = {
@@ -1389,21 +1393,65 @@
   var hideClaudeQuota = hideClaudeLocal !== null ? hideClaudeLocal : false;
   var sidebarLimitLocal = readOptionalSidebarLimit();
   var sidebarProjectLimit = sidebarLimitLocal !== null ? sidebarLimitLocal : 0;
+  var hideLocalMachine = readFlag(KEY_HIDE_LOCAL_MACHINE, false);
+  var confirmArchive = readFlag(KEY_CONFIRM_ARCHIVE, false);
+  var sidebarPinnedProject = readFlag(KEY_PINNED_PROJECT, false);
+  var centerConversation = readFlag(KEY_CENTER_CONVERSATION, true);
 
   // Sidebar / Mobile Home per-project conversation count override (ported from agy-powertools)
-  function refreshSidebarList() {
+  var cachedFallbackFiberKey = "";
+  var sidebarLimitApplied = false;
+  var sidebarLimitRefreshTimer = null;
+  var sidebarLimitRefreshAttempt = 0;
+  var SIDEBAR_LIMIT_RETRY_DELAYS = [120, 300, 700, 1500, 3000];
+
+  function clearSidebarLimitRefreshRetry() {
+    if (sidebarLimitRefreshTimer && typeof clearTimeout === "function") {
+      clearTimeout(sidebarLimitRefreshTimer);
+    }
+    sidebarLimitRefreshTimer = null;
+    sidebarLimitRefreshAttempt = 0;
+  }
+
+  function dispatchSidebarRefreshOnFiber(node, resetExpanded) {
+    for (var h = node && node.memoizedState; h && typeof h === "object"; h = h.next) {
+      if (h.memoizedState && typeof h.memoizedState === "object" && "onlyShowFirstFewConvos" in h.memoizedState && h.queue && typeof h.queue.dispatch === "function") {
+        h.queue.dispatch(function (prev) {
+          if (!prev) return { onlyShowFirstFewConvos: {} };
+          return resetExpanded ? Object.assign({}, prev, { onlyShowFirstFewConvos: {} }) : Object.assign({}, prev);
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function refreshSidebarList(opts) {
+    var resetExpanded = Boolean(opts && opts.resetExpanded);
     try {
       var F = window.__agyFiber;
       var getFiber = F && typeof F.fiber === "function" ? F.fiber : function (el) {
         if (!el || typeof el !== "object") return null;
+        if (cachedFallbackFiberKey && Object.prototype.hasOwnProperty.call(el, cachedFallbackFiberKey)) {
+          return el[cachedFallbackFiberKey] || null;
+        }
         var ks = Object.keys(el);
         for (var i = 0; i < ks.length; i++) {
-          if (ks[i].indexOf("__reactFiber$") === 0) return el[ks[i]];
+          if (ks[i].indexOf("__reactFiber$") === 0) {
+            cachedFallbackFiberKey = ks[i];
+            return el[ks[i]] || null;
+          }
         }
         return null;
       };
       var roots = [];
-      var nav = document.querySelector('[role="navigation"][aria-label="Sidebar"]');
+      var nav = document.querySelector('[role="navigation"][aria-label="Sidebar"]')
+        || document.querySelector('[role="navigation"][data-agy-original-aria-label="Sidebar"]')
+        || document.querySelector('[data-testid="sidebar"]');
+      if (!nav) {
+        var navItems = document.querySelector('[data-testid="sidebar-navigation-items"]');
+        if (navItems && typeof navItems.closest === "function") nav = navItems.closest("aside");
+      }
       if (nav) roots.push(nav);
       var mobileList = document.querySelector('[data-sidebar-scroll-container="true"]');
       if (mobileList) roots.push(mobileList);
@@ -1425,17 +1473,24 @@
           var node = stack.pop();
           if (!node || seen.has(node)) continue;
           seen.add(node);
-          for (var h = node.memoizedState; h && typeof h === "object"; h = h.next) {
-            if (h.memoizedState && typeof h.memoizedState === "object" && "onlyShowFirstFewConvos" in h.memoizedState && h.queue && typeof h.queue.dispatch === "function") {
-              h.queue.dispatch(function (prev) {
-                return prev ? Object.assign({}, prev) : { onlyShowFirstFewConvos: {} };
-              });
+          if (dispatchSidebarRefreshOnFiber(node, resetExpanded)) {
+            dispatched++;
+            break;
+          }
+          if (node.child) stack.push(node.child);
+          if (node !== rootFiber && node.sibling) stack.push(node.sibling);
+        }
+        if (!dispatched) {
+          // Fallback: inspect up to 6 ancestor fibers' own hooks without traversing ancestor siblings.
+          var ancestor = rootFiber.return;
+          for (var depth = 0; depth < 6 && ancestor; depth++, ancestor = ancestor.return) {
+            if (seen.has(ancestor)) continue;
+            seen.add(ancestor);
+            if (dispatchSidebarRefreshOnFiber(ancestor, resetExpanded)) {
               dispatched++;
               break;
             }
           }
-          if (node.child) stack.push(node.child);
-          if (node.sibling) stack.push(node.sibling);
         }
       }
       if (!dispatched && appRoot && appRoot.firstElementChild) {
@@ -1446,20 +1501,36 @@
             var n2 = st2.pop();
             if (!n2 || seen.has(n2)) continue;
             seen.add(n2);
-            for (var h2 = n2.memoizedState; h2 && typeof h2 === "object"; h2 = h2.next) {
-              if (h2.memoizedState && typeof h2.memoizedState === "object" && "onlyShowFirstFewConvos" in h2.memoizedState && h2.queue && typeof h2.queue.dispatch === "function") {
-                h2.queue.dispatch(function (prev) {
-                  return prev ? Object.assign({}, prev) : { onlyShowFirstFewConvos: {} };
-                });
-                break;
-              }
+            if (dispatchSidebarRefreshOnFiber(n2, resetExpanded)) {
+              dispatched++;
+              break;
             }
             if (n2.child) st2.push(n2.child);
             if (n2.sibling) st2.push(n2.sibling);
           }
         }
       }
-    } catch (_) {}
+      return dispatched > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function ensureSidebarLimitApplied(opts) {
+    var resetExpanded = Boolean(opts && opts.resetExpanded);
+    if (refreshSidebarList({ resetExpanded: resetExpanded })) {
+      sidebarLimitApplied = true;
+      clearSidebarLimitRefreshRetry();
+      return true;
+    }
+    if (sidebarProjectLimit !== 0 && !sidebarLimitApplied && !sidebarLimitRefreshTimer && sidebarLimitRefreshAttempt < SIDEBAR_LIMIT_RETRY_DELAYS.length && typeof setTimeout === "function") {
+      var delay = SIDEBAR_LIMIT_RETRY_DELAYS[sidebarLimitRefreshAttempt++];
+      sidebarLimitRefreshTimer = setTimeout(function () {
+        sidebarLimitRefreshTimer = null;
+        ensureSidebarLimitApplied({ resetExpanded: false });
+      }, delay);
+    }
+    return false;
   }
 
   window.__agySidebarItemsWrap = function (origFn, args) {
@@ -1522,7 +1593,9 @@
       try { localStorage.setItem(KEY_SIDEBAR_LIMIT, String(next)); } catch (e) {}
     }
     if (changed) {
-      refreshSidebarList();
+      sidebarLimitApplied = false;
+      clearSidebarLimitRefreshRetry();
+      ensureSidebarLimitApplied({ resetExpanded: true });
       notify();
     }
   }
@@ -1771,9 +1844,246 @@
     '.agy-pt-input{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--border,rgba(128,128,128,0.26));background:var(--card,#18181f);color:var(--foreground,#f4f4f5);font-size:12px;outline:none}',
     '.agy-pt-input:focus{border-color:#3b82f6}',
     '#agy-pt-net-banner{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 74px);transform:translateX(-50%);z-index:9990;display:flex;align-items:center;gap:8px;max-width:min(94vw,420px);padding:8px 10px 8px 13px;border-radius:999px;background:rgba(20,20,26,0.94);color:#f4f4f5;border:1px solid rgba(52,211,153,0.42);box-shadow:0 8px 28px rgba(0,0,0,0.45);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font:500 12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}',
+    /* Markdown single-tilde strikethrough fix */
+    '[data-markdown-root] del[data-agy-single-tilde="1"]{text-decoration:none!important}',
+    '[data-markdown-root] del[data-agy-single-tilde="1"]::before,[data-markdown-root] del[data-agy-single-tilde="1"]::after{content:"~"}',
+    /* Pinned chat subtitle project name prefix */
+    '[data-agy-pinned-project]::before{content:attr(data-agy-pinned-project) " / "}',
+    /* Layout-only conversation centering when right overview panel is open on wide viewports */
+    '@scope (html[data-agy-center-conversation] [data-testid="overview-panel-host"]:has(> [data-testid="overview-panel-host-gutter"]:not([data-ending-style]))) to ([data-testid="overview-panel-host"]) {',
+    '  [data-testid="conversation-view"]{padding-right:var(--agy-overview-gutter-reserve, 0px)!important}',
+    '  [data-testid="conversation-view"] > .sticky.top-0{padding-right:1rem!important}',
+    '  [data-testid="conversation-view"] .md-table-bleed .md-table-host[data-width-mode]{--md-table-end-reserve:0px!important}',
+    '}',
+    /* Confirm archive dialog */
+    '#agy-pt-confirm-backdrop{position:fixed;inset:0;z-index:10020;background:rgba(0,0,0,0.58);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:20px;animation:agyPtFadeIn .14s ease-out}',
+    '#agy-pt-confirm-box{width:100%;max-width:340px;border-radius:16px;padding:18px;background:var(--card,#141419);color:var(--foreground,#f4f4f5);border:1px solid var(--border,rgba(255,255,255,0.14));box-shadow:0 20px 56px rgba(0,0,0,0.52);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif}',
+    '#agy-pt-confirm-title{font-size:15px;font-weight:650;margin-bottom:6px;line-height:1.3}',
+    '#agy-pt-confirm-desc{font-size:12.5px;color:var(--muted-foreground,#9ca3af);line-height:1.5;word-break:break-word;margin-bottom:14px}',
+    '#agy-pt-confirm-actions{display:flex;justify-content:flex-end;gap:8px}',
     '.agy-pt-footer{text-align:center;font-size:11px;color:var(--muted-foreground,#71717a);opacity:0.75;padding-top:4px}'
   ].join("\n");
   (document.head || document.documentElement).appendChild(styleEl);
+
+  var localMachineStyleEl = null;
+  function buildHideLocalMachineCss() {
+    var labels = ["This computer", "这台电脑", "這台電腦", "このコンピューター", "이 컴퓨터"];
+    try {
+      var localized = window.chrome && window.chrome.i18n && typeof window.chrome.i18n.getMessage === "function"
+        ? String(window.chrome.i18n.getMessage("7003307161657259458") || "").trim()
+        : "";
+      if (localized && localized.length <= 64 && !/[\u0000-\u001f\u007f"\\]/.test(localized) && labels.indexOf(localized) < 0) {
+        labels.push(localized);
+      }
+    } catch (_) {}
+    var rules = [
+      'html[data-agy-hide-local-machine] [data-testid="project-header"][data-location-id="local"] [data-testid="project-header-machine"]{display:none!important}',
+      'html[data-agy-hide-local-machine] [data-testid="project-header"][data-location-id="local"] [data-testid="project-header-name"]{max-width:none!important;flex-shrink:1!important}'
+    ];
+    for (var i = 0; i < labels.length; i++) {
+      var escLabel = labels[i].replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      var sel = '[data-testid="conversation-row-sidebar"][data-subtext="' + escLabel + '" i]';
+      var tailSel = '[data-testid="conversation-row-sidebar"][data-subtext$=" / ' + escLabel + '" i]';
+      rules.push("html[data-agy-hide-local-machine] " + sel + " > div > div.flex-col > span.text-muted-foreground.select-none:has(> span.flex-1.min-w-0.truncate:only-child){display:none!important}");
+      rules.push("html[data-agy-hide-local-machine] " + sel + ":has(> div > div.flex-col > span.text-muted-foreground.select-none > span.flex-1.min-w-0.truncate:only-child){align-items:center!important}");
+      rules.push("html[data-agy-hide-local-machine] " + tailSel + " > div > div.flex-col > span.text-muted-foreground.select-none > span.flex-1.min-w-0.truncate:last-child{display:none!important}");
+    }
+    return rules.join("\n");
+  }
+
+  function applyHideLocalMachine(on) {
+    hideLocalMachine = !!on;
+    saveFlag(KEY_HIDE_LOCAL_MACHINE, hideLocalMachine);
+    if (hideLocalMachine) {
+      if (!localMachineStyleEl) {
+        localMachineStyleEl = document.createElement("style");
+        localMachineStyleEl.id = "agy-pt-hide-local-machine-style";
+        localMachineStyleEl.textContent = buildHideLocalMachineCss();
+        (document.head || document.documentElement).appendChild(localMachineStyleEl);
+      }
+      document.documentElement.setAttribute("data-agy-hide-local-machine", "1");
+    } else {
+      document.documentElement.removeAttribute("data-agy-hide-local-machine");
+    }
+    notify();
+  }
+
+  function hideLocalMachineTitle() {
+    if (currentLang === "zh-CN") return "隐藏“这台电脑”标签";
+    if (currentLang === "zh-TW") return "隱藏「這台電腦」標籤";
+    if (currentLang === "ja") return "「このコンピューター」表示を隠す";
+    if (currentLang === "ko") return "「이 컴퓨터」 라벨 숨기기";
+    return 'Hide "This computer" label';
+  }
+  function hideLocalMachineDesc() {
+    if (currentLang === "zh-CN") return "在侧栏项目标题和会话副标题中隐藏本机来源提示。";
+    if (currentLang === "zh-TW") return "在側欄專案標題和會話副標題中隱藏本機來源提示。";
+    if (currentLang === "ja") return "サイドバーのプロジェクト見出しと会話の補足からローカル表示を隠します。";
+    if (currentLang === "ko") return "사이드바 프로젝트 헤더 및 대화 부제목에서 로컬 컴퓨터 표시를 숨깁니다.";
+    return "Hide the local machine tag from sidebar project headers and row subtitles.";
+  }
+
+  function confirmArchiveTitle() {
+    if (currentLang === "zh-CN") return "归档前二次确认";
+    if (currentLang === "zh-TW") return "封存前二次確認";
+    if (currentLang === "ja") return "アーカイブ前に確認する";
+    if (currentLang === "ko") return "보관하기 전 확인";
+    return "Confirm before archiving";
+  }
+  function confirmArchiveDesc() {
+    if (currentLang === "zh-CN") return "归档会话或项目前弹出确认框，避免手机端误触。";
+    if (currentLang === "zh-TW") return "封存會話或專案前彈出確認框，避免手機端誤觸。";
+    if (currentLang === "ja") return "会話やプロジェクトをアーカイブする前に確認ダイアログを表示します。";
+    if (currentLang === "ko") return "대화나 프로젝트를 보관하기 전에 확인 창을 표시합니다.";
+    return "Show a confirmation dialog before archiving conversations or projects.";
+  }
+  function archiveDialogText(kind, name) {
+    var isProject = kind === "project";
+    if (currentLang === "zh-CN") {
+      return {
+        title: isProject ? "确认归档此项目？" : "确认归档此会话？",
+        desc: name ? ("即将归档「" + name + "」，归档后可在已归档列表中找回。") : (isProject ? "归档后可在已归档列表中找回。" : "归档后可在已归档列表中找回。"),
+        cancel: "取消",
+        ok: "确认归档"
+      };
+    }
+    if (currentLang === "zh-TW") {
+      return {
+        title: isProject ? "確認封存此專案？" : "確認封存此會話？",
+        desc: name ? ("即將封存「" + name + "」，封存後可在已封存列表中找回。") : "封存後可在已封存列表中找回。",
+        cancel: "取消",
+        ok: "確認封存"
+      };
+    }
+    if (currentLang === "ja") {
+      return {
+        title: isProject ? "プロジェクトをアーカイブしますか？" : "会話をアーカイブしますか？",
+        desc: name ? ("「" + name + "」をアーカイブします。") : "アーカイブ後も一覧から復元できます。",
+        cancel: "キャンセル",
+        ok: "アーカイブ"
+      };
+    }
+    if (currentLang === "ko") {
+      return {
+        title: isProject ? "프로젝트를 보관할까요?" : "대화를 보관할까요?",
+        desc: name ? ("「" + name + "」을(를) 보관합니다.") : "보관함에서 다시 복원할 수 있습니다.",
+        cancel: "취소",
+        ok: "보관"
+      };
+    }
+    return {
+      title: isProject ? "Archive this project?" : "Archive this conversation?",
+      desc: name ? ('"' + name + '" will be moved to archived.') : "You can restore it later from archived items.",
+      cancel: "Cancel",
+      ok: "Archive"
+    };
+  }
+
+  var archiveBypassTarget = null;
+  var archiveConfirmEl = null;
+  function closeArchiveConfirm() {
+    if (archiveConfirmEl && archiveConfirmEl.parentNode) {
+      archiveConfirmEl.parentNode.removeChild(archiveConfirmEl);
+    }
+    archiveConfirmEl = null;
+  }
+
+  function openArchiveConfirm(kind, name, targetEl) {
+    closeArchiveConfirm();
+    var copy = archiveDialogText(kind, name);
+    var backdrop = document.createElement("div");
+    backdrop.id = "agy-pt-confirm-backdrop";
+    backdrop.setAttribute("role", "alertdialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.innerHTML =
+      '<div id="agy-pt-confirm-box">'
+      + '<div id="agy-pt-confirm-title">' + esc(copy.title) + "</div>"
+      + '<div id="agy-pt-confirm-desc">' + esc(copy.desc) + "</div>"
+      + '<div id="agy-pt-confirm-actions">'
+      + '<button type="button" class="agy-pt-btn sm" id="agy-pt-confirm-cancel">' + esc(copy.cancel) + "</button>"
+      + '<button type="button" class="agy-pt-btn sm ghost-danger" id="agy-pt-confirm-ok">' + esc(copy.ok) + "</button>"
+      + "</div></div>";
+    backdrop.addEventListener("click", function (ev) {
+      if (ev.target === backdrop) closeArchiveConfirm();
+    });
+    (document.body || document.documentElement).appendChild(backdrop);
+    archiveConfirmEl = backdrop;
+    var cancelBtn = backdrop.querySelector("#agy-pt-confirm-cancel");
+    var okBtn = backdrop.querySelector("#agy-pt-confirm-ok");
+    if (cancelBtn) cancelBtn.onclick = closeArchiveConfirm;
+    if (okBtn) {
+      okBtn.onclick = function () {
+        closeArchiveConfirm();
+        if (targetEl && targetEl.isConnected && typeof targetEl.click === "function") {
+          archiveBypassTarget = targetEl;
+          try { targetEl.click(); } finally {
+            setTimeout(function () { if (archiveBypassTarget === targetEl) archiveBypassTarget = null; }, 0);
+          }
+        }
+      };
+    }
+  }
+
+  function resolveArchiveTargetInfo(el) {
+    if (!el || !el.closest) return null;
+    var projItem = el.closest('[data-testid="project-archive-menu-item"]');
+    if (projItem) {
+      var projHeader = null;
+      try {
+        projHeader = document.querySelector('[data-testid="project-header-container"]:has([aria-expanded="true"]) [data-testid="project-header"]');
+      } catch (_) {}
+      if (!projHeader) {
+        projHeader = document.querySelector('[data-testid="project-header"][data-project-label]');
+      }
+      var pLabel = projHeader && projHeader.getAttribute ? (projHeader.getAttribute("data-project-label") || "") : "";
+      return { el: projItem, kind: "project", name: pLabel.trim() };
+    }
+    var convItem = el.closest('[data-testid="conversation-archive-menu-item"]');
+    if (convItem) {
+      var row = convItem.closest('[data-testid^="conversation-row-"]');
+      var link = row && row.querySelector ? row.querySelector('a[aria-label]') : null;
+      var cLabel = link && link.getAttribute ? (link.getAttribute("aria-label") || "") : "";
+      return { el: convItem, kind: "conversation", name: cLabel.trim() };
+    }
+    var btn = el.closest('button,[role="button"]');
+    if (btn) {
+      var testId = String(btn.getAttribute("data-testid") || "");
+      var aria = String(btn.getAttribute("aria-label") || "");
+      var isArchiveBtn = /archive/i.test(testId) && !/unarchive/i.test(testId)
+        || (/(^|\s)(archive|归档|封存|アーカイブ|보관)(\s|$)/i.test(aria) && !/unarchive|取消归档|取消封存|已归档/i.test(aria));
+      if (isArchiveBtn) {
+        var isProj = Boolean(btn.closest('[data-testid="project-header-container"]'));
+        var pHdr = isProj ? btn.closest('[data-testid="project-header-container"]').querySelector('[data-testid="project-header"]') : null;
+        var cRow = !isProj ? btn.closest('[data-testid^="conversation-row-"]') : null;
+        var cLink = cRow && cRow.querySelector ? cRow.querySelector('a[aria-label]') : null;
+        var name = isProj
+          ? (pHdr ? String(pHdr.getAttribute("data-project-label") || "").trim() : "")
+          : (cLink ? String(cLink.getAttribute("aria-label") || "").trim() : "");
+        return { el: btn, kind: isProj ? "project" : "conversation", name: name };
+      }
+    }
+    return null;
+  }
+
+  function applyConfirmArchive(on) {
+    confirmArchive = !!on;
+    saveFlag(KEY_CONFIRM_ARCHIVE, confirmArchive);
+    if (!confirmArchive) closeArchiveConfirm();
+    notify();
+  }
+
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("click", function (ev) {
+      if (!confirmArchive) return;
+      var info = resolveArchiveTargetInfo(ev.target);
+      if (!info) return;
+      if (archiveBypassTarget === info.el) return;
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+      if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+      openArchiveConfirm(info.kind, info.name, info.el);
+    }, true);
+  }
 
   function applyCompact(on) {
     compactEnabled = !!on;
@@ -1782,7 +2092,619 @@
     else document.documentElement.removeAttribute("data-agy-compact");
     notify();
   }
+
+  // ── Markdown single-tilde strikethrough fix (ported from agy-powertools #618) ──
+  var singleTildeCache = new WeakMap();
+  function normalizeSingleTildeText(raw) {
+    return String(raw || "")
+      .replace(/\\([\\`*_{}[\]()#+\-.!~<>])/g, "$1")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/(\*\*|__|\*|_)([\s\S]*?)\1/g, "$2")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  function scanMarkdownDelSpans(markdown) {
+    var src = String(markdown || "");
+    if (src.indexOf("~") === -1 && !/<del\b/i.test(src)) return [];
+    var spans = [];
+    var stack = [];
+    var n = src.length;
+    var isSpace = function (ch) { return !ch || /\s/.test(ch); };
+    var isPunct = function (ch) { return Boolean(ch && /[\p{P}\p{S}]/u.test(ch)); };
+    var isCjk = function (ch) { return Boolean(ch && /[\u3000-\u9fff\uf900-\ufaff\uac00-\ud7af]/u.test(ch)); };
+    var isTableDelimLine = function (line) { return /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)+\|?\s*$/.test(line); };
+    var i = 0;
+    var atLineStart = true;
+    var fenceChar = "";
+    var fenceLen = 0;
+    var quoteDepth = 0;
+    var lineIsHeading = false;
+    var inTableRow = false;
+    while (i < n) {
+      var ch = src[i];
+      if (atLineStart) {
+        var j = i;
+        var qDepth = 0;
+        while (j < n && (src[j] === " " || src[j] === "\t" || src[j] === ">")) {
+          if (src[j] === ">") qDepth++;
+          j++;
+        }
+        if (fenceChar) {
+          var fk = j;
+          while (fk < n && src[fk] === fenceChar) fk++;
+          var frest = fk;
+          while (frest < n && (src[frest] === " " || src[frest] === "\t")) frest++;
+          if (fk - j >= fenceLen && (frest === n || src[frest] === "\n" || src[frest] === "\r")) {
+            fenceChar = "";
+            fenceLen = 0;
+          }
+          var fnl = src.indexOf("\n", i);
+          i = fnl === -1 ? n : fnl + 1;
+          continue;
+        }
+        if (src[j] === "`" || src[j] === "~") {
+          var ok = j;
+          while (ok < n && src[ok] === src[j]) ok++;
+          if (ok - j >= 3) {
+            var onl = src.indexOf("\n", ok);
+            var info = src.slice(ok, onl === -1 ? n : onl);
+            if (src[j] === "~" || info.indexOf("`") === -1) {
+              fenceChar = src[j];
+              fenceLen = ok - j;
+              stack.length = 0;
+              lineIsHeading = false;
+              inTableRow = false;
+              i = onl === -1 ? n : onl + 1;
+              continue;
+            }
+          }
+        }
+        var nl = src.indexOf("\n", j);
+        var lineRest = src.slice(j, nl === -1 ? n : nl).replace(/\r$/, "");
+        if (qDepth !== quoteDepth) {
+          stack.length = 0;
+          quoteDepth = qDepth;
+        }
+        if (!lineRest.trim()) {
+          stack.length = 0;
+          lineIsHeading = false;
+          inTableRow = false;
+        } else if (/^#{1,6}(?:\s|$)/.test(lineRest)) {
+          stack.length = 0;
+          lineIsHeading = true;
+          inTableRow = false;
+        } else if (/^(?:[-*+]\s|\d{1,9}[.)]\s)/.test(lineRest)) {
+          stack.length = 0;
+          lineIsHeading = false;
+          inTableRow = false;
+        } else if (/^([-*_])(?:\s*\1){2,}\s*$/.test(lineRest)) {
+          stack.length = 0;
+          lineIsHeading = false;
+          inTableRow = false;
+        } else if (lineRest.charAt(0) === "|" || (inTableRow && lineRest.indexOf("|") !== -1)) {
+          stack.length = 0;
+          lineIsHeading = false;
+          inTableRow = true;
+        } else if (lineRest.indexOf("|") !== -1 && nl !== -1) {
+          var nextNl = src.indexOf("\n", nl + 1);
+          var nextLine = src.slice(nl + 1, nextNl === -1 ? n : nextNl).replace(/\r$/, "").replace(/^[\s>]+/, "");
+          if (isTableDelimLine(nextLine)) {
+            stack.length = 0;
+            lineIsHeading = false;
+            inTableRow = true;
+          } else if (lineIsHeading || inTableRow) {
+            stack.length = 0;
+            lineIsHeading = false;
+            inTableRow = false;
+          }
+        } else if (lineIsHeading || inTableRow) {
+          stack.length = 0;
+          lineIsHeading = false;
+          inTableRow = false;
+        }
+        atLineStart = false;
+      }
+      if (fenceChar) {
+        var cnl = src.indexOf("\n", i);
+        i = cnl === -1 ? n : cnl + 1;
+        atLineStart = true;
+        continue;
+      }
+      if (ch === "\n") {
+        if (lineIsHeading || inTableRow) stack.length = 0;
+        var sk = i + 1;
+        while (sk < n && (src[sk] === " " || src[sk] === "\t" || src[sk] === "\r")) sk++;
+        if (sk < n && src[sk] === "\n") stack.length = 0;
+        atLineStart = true;
+        i++;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < n) { i += 2; continue; }
+      if (inTableRow && ch === "|") { stack.length = 0; i++; continue; }
+      if (ch === "`") {
+        var tk = i;
+        while (tk < n && src[tk] === "`") tk++;
+        var tickLen = tk - i;
+        var tclose = tk;
+        var tfound = -1;
+        while (tclose < n) {
+          if (src[tclose] === "`") {
+            var tend = tclose;
+            while (tend < n && src[tend] === "`") tend++;
+            if (tend - tclose === tickLen) { tfound = tend; break; }
+            tclose = tend;
+          } else {
+            tclose++;
+          }
+        }
+        i = tfound !== -1 ? tfound : tk;
+        continue;
+      }
+      if (ch === "$") {
+        var dk = i;
+        while (dk < n && src[dk] === "$") dk++;
+        var dollarLen = dk - i;
+        if (dollarLen === 1 || dollarLen === 2) {
+          var dclose = dk;
+          var dfound = -1;
+          while (dclose < n) {
+            if (src[dclose] === "\\" && dclose + 1 < n) { dclose += 2; continue; }
+            if (dollarLen === 1 && src[dclose] === "\n") {
+              var dbn = dclose + 1;
+              while (dbn < n && (src[dbn] === " " || src[dbn] === "\t" || src[dbn] === "\r")) dbn++;
+              if (dbn < n && src[dbn] === "\n") break;
+            }
+            if (src[dclose] === "$") {
+              var dend = dclose;
+              while (dend < n && src[dend] === "$") dend++;
+              if (dend - dclose === dollarLen) { dfound = dend; break; }
+              dclose = dend;
+            } else {
+              dclose++;
+            }
+          }
+          i = dfound !== -1 ? dfound : dk;
+          continue;
+        }
+        i = dk;
+        continue;
+      }
+      if (ch === "]" && src[i + 1] === "(") {
+        var p = i + 2;
+        var pdepth = 1;
+        while (p < n && pdepth > 0) {
+          if (src[p] === "\\" && p + 1 < n) { p += 2; continue; }
+          if (src[p] === "\n") {
+            var pbn = p + 1;
+            while (pbn < n && (src[pbn] === " " || src[pbn] === "\t" || src[pbn] === "\r")) pbn++;
+            if (pbn < n && src[pbn] === "\n") break;
+          }
+          if (src[p] === "(") pdepth++;
+          else if (src[p] === ")") pdepth--;
+          p++;
+        }
+        if (pdepth === 0) { i = p; continue; }
+      }
+      if (ch === "<") {
+        if (/^<del(?:\s[^>]*)?>/i.test(src.slice(i, i + 64))) {
+          var openMatch = /^<del(?:\s[^>]*)?>/i.exec(src.slice(i));
+          var closeIdx = openMatch ? src.slice(i + openMatch[0].length).search(/<\/del\s*>/i) : -1;
+          if (openMatch && closeIdx !== -1) {
+            var hinner = src.slice(i + openMatch[0].length, i + openMatch[0].length + closeIdx);
+            var closeEnd = src.indexOf(">", i + openMatch[0].length + closeIdx) + 1;
+            spans.push({ kind: "html", text: normalizeSingleTildeText(hinner) });
+            i = closeEnd > i ? closeEnd : i + openMatch[0].length;
+            continue;
+          }
+        } else {
+          var autoMatch = /^<[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*>/.exec(src.slice(i, i + 512));
+          if (autoMatch) { i += autoMatch[0].length; continue; }
+        }
+      }
+      if (ch === "~") {
+        var wk = i;
+        while (wk < n && src[wk] === "~") wk++;
+        var runLen = wk - i;
+        if (runLen === 1 || runLen === 2) {
+          var prev = i > 0 ? src[i - 1] : "";
+          var next = wk < n ? src[wk] : "";
+          var allowCjk = runLen === 2;
+          var canOpen = !isSpace(next) && (!isPunct(next) || isSpace(prev) || isPunct(prev) || (allowCjk && isCjk(prev)));
+          var canClose = !isSpace(prev) && (!isPunct(prev) || isSpace(next) || isPunct(next) || (allowCjk && isCjk(next)));
+          var matchedIdx = -1;
+          if (canClose) {
+            for (var s = stack.length - 1; s >= 0; s--) {
+              if (stack[s].len === runLen && i > stack[s].bodyStart) { matchedIdx = s; break; }
+            }
+          }
+          if (matchedIdx !== -1) {
+            var opener = stack[matchedIdx];
+            stack.length = matchedIdx;
+            spans.push({ kind: runLen === 1 ? "single" : "double", text: normalizeSingleTildeText(src.slice(opener.bodyStart, i)) });
+          } else if (canOpen) {
+            stack.push({ len: runLen, bodyStart: wk });
+          }
+        }
+        i = wk;
+        continue;
+      }
+      i++;
+    }
+    return spans;
+  }
+  function getFiberNode(el) {
+    if (!el || typeof el !== "object") return null;
+    if (window.__agyFiber && typeof window.__agyFiber.fiber === "function") {
+      return window.__agyFiber.fiber(el);
+    }
+    if (cachedFallbackFiberKey && Object.prototype.hasOwnProperty.call(el, cachedFallbackFiberKey)) {
+      return el[cachedFallbackFiberKey] || null;
+    }
+    try {
+      var ks = Object.keys(el);
+      for (var i = 0; i < ks.length; i++) {
+        if (ks[i].indexOf("__reactFiber$") === 0) {
+          cachedFallbackFiberKey = ks[i];
+          return el[ks[i]] || null;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+  function readMarkdownSourceForRoot(root) {
+    if (!root) return null;
+    try {
+      var fiber = getFiberNode(root);
+      for (var depth = 0; fiber && depth < 8; depth++, fiber = fiber.return) {
+        if (fiber.memoizedProps && typeof fiber.memoizedProps.markdown === "string") {
+          return fiber.memoizedProps.markdown;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+  function fixSingleTildeInRoot(root) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    var rawDels = root.querySelectorAll("del");
+    var dels = [];
+    for (var di = 0; di < rawDels.length; di++) {
+      var delEl = rawDels[di];
+      if (!delEl.closest || !delEl.closest("code, pre")) dels.push(delEl);
+    }
+    if (!dels.length) {
+      var prevEmpty = singleTildeCache.get(root);
+      if (prevEmpty) prevEmpty.applied = false;
+      return;
+    }
+    var markdown = readMarkdownSourceForRoot(root);
+    if (typeof markdown !== "string") return;
+    var cached = singleTildeCache.get(root);
+    if (cached && cached.markdown === markdown && cached.applied && cached.dels && cached.dels.length === dels.length) {
+      var same = true;
+      for (var ci = 0; ci < dels.length; ci++) {
+        if (dels[ci] !== cached.dels[ci]) { same = false; break; }
+      }
+      if (same) return;
+    }
+    var spans = (cached && cached.markdown === markdown) ? cached.spans : scanMarkdownDelSpans(markdown);
+    cached = { markdown: markdown, spans: spans, dels: dels, applied: true };
+    singleTildeCache.set(root, cached);
+    var cursor = 0;
+    var exactCount = spans.length === dels.length;
+    for (var idx = 0; idx < dels.length; idx++) {
+      var del = dels[idx];
+      var domText = normalizeSingleTildeText(del.textContent);
+      var matched = null;
+      for (var sp = cursor; sp < spans.length; sp++) {
+        if (spans[sp].text === domText) {
+          matched = spans[sp];
+          cursor = sp + 1;
+          break;
+        }
+      }
+      if (!matched && exactCount && cursor === idx) {
+        matched = spans[idx];
+        cursor = idx + 1;
+      }
+      if (matched && matched.kind === "single") del.setAttribute("data-agy-single-tilde", "1");
+      else if (del.removeAttribute) del.removeAttribute("data-agy-single-tilde");
+    }
+  }
+  function fixSingleTildeInScope(scope) {
+    var target = scope || document;
+    if (!target || typeof target.querySelectorAll !== "function") return;
+    var delNodes = target.querySelectorAll("[data-markdown-root] del");
+    if (!delNodes || !delNodes.length) return;
+    var rootsSet = new Set();
+    for (var i = 0; i < delNodes.length; i++) {
+      var mdRoot = delNodes[i].closest ? delNodes[i].closest("[data-markdown-root]") : null;
+      if (mdRoot) rootsSet.add(mdRoot);
+    }
+    rootsSet.forEach(function (mdRoot) { fixSingleTildeInRoot(mdRoot); });
+  }
+
+  // ── Pinned chat subtitle project name prefix (ported from agy-powertools #712) ──
+  var pinnedProjectEls = new Set();
+  var PINNED_PROJECT_ATTR = "data-agy-pinned-project";
+  var PINNED_REL_TIME_RE = /^(?:now|just now|\d+\s*(?:s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|w|wk|wks|mo|y|yr|yrs)(?:\s+ago)?|刚刚|剛剛|\d+\s*(?:秒|分钟|分鐘|小时|小時|天|周|週|个月|個月|年)(?:前)?)$/i;
+
+  function pinnedProjectTitle() {
+    if (currentLang === "zh-CN") return "置顶会话显示项目名";
+    if (currentLang === "zh-TW") return "置頂會話顯示專案名";
+    if (currentLang === "ja") return "ピン留め会話にプロジェクト名を表示";
+    if (currentLang === "ko") return "고정 대화에 프로젝트명 표시";
+    return "Show project name on pinned chats";
+  }
+  function pinnedProjectDesc() {
+    if (currentLang === "zh-CN") return "在侧栏置顶区的会话副标题前加上所属项目名。";
+    if (currentLang === "zh-TW") return "在側欄置頂區的會話副標題前加上所屬專案名。";
+    if (currentLang === "ja") return "サイドバーのピン留め欄のサブタイトルにプロジェクト名を表示します。";
+    if (currentLang === "ko") return "사이드바 고정 영역의 대화 부제목 앞에 프로젝트 이름을 표시합니다.";
+    return "Prefix pinned conversation subtitles in the sidebar with their project name.";
+  }
+
+  function workspaceBasenameFromUri(uri) {
+    if (!uri || typeof uri !== "string") return "";
+    var clean = uri.replace(/[?#].*$/, "").replace(/\/+$/, "");
+    var parts = clean.split("/");
+    var last = parts[parts.length - 1] || "";
+    try { return decodeURIComponent(last).trim(); } catch (_) { return last.trim(); }
+  }
+  function resolvePinnedProjectsMap(ids) {
+    var out = new Map();
+    if (!ids || !ids.length) return out;
+    var F = window.__agyFiber;
+    var store = F && typeof F.store === "function" ? F.store() : null;
+    var state = store && typeof store.getState === "function" ? store.getState() : null;
+    var summaries = state && state.trajectorySummaries && state.trajectorySummaries.summaries;
+    if (!summaries) return out;
+    var storeProjects = (state.projects && state.projects.projects) || (state.workspaces && state.workspaces.workspaces) || null;
+    var serviceProjects = null;
+    var getServiceProjects = function () {
+      if (serviceProjects) return serviceProjects;
+      serviceProjects = new Map();
+      try {
+        var svc = F && typeof F.projectService === "function" ? F.projectService() : null;
+        var list = svc && svc.projectsStateProvider && typeof svc.projectsStateProvider.getState === "function"
+          ? svc.projectsStateProvider.getState()
+          : null;
+        if (Array.isArray(list)) {
+          for (var i = 0; i < list.length; i++) {
+            var p = list[i] && list[i].project;
+            var pid = String((p && p.id) || "").trim();
+            if (pid) serviceProjects.set(pid, p);
+          }
+        }
+      } catch (_) {}
+      return serviceProjects;
+    };
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      var summary = summaries[id];
+      if (!summary || isAutoCommitTrajectory(summary)) continue;
+      if (!summary.annotations || !summary.annotations.pinned) continue;
+      var meta = summary.trajectoryMetadata || {};
+      var projectId = String(meta.projectId || summary.projectId || "").trim();
+      var name = "";
+      if (projectId && storeProjects) {
+        var sp = Array.isArray(storeProjects)
+          ? storeProjects.find(function (x) { return x && x.id === projectId; })
+          : storeProjects[projectId];
+        if (sp) name = String(sp.name || sp.title || "").trim();
+      }
+      if (!name && projectId) {
+        var svcP = getServiceProjects().get(projectId);
+        if (svcP) name = String(svcP.name || svcP.title || "").trim();
+      }
+      if (!name) {
+        var uris = (meta.workspaceUris || summary.workspaceUris || []);
+        var firstUri = Array.isArray(uris) && uris.length ? uris[0] : (meta.workspaces && meta.workspaces[0] && meta.workspaces[0].workspaceFolderAbsoluteUri) || "";
+        name = workspaceBasenameFromUri(firstUri);
+      }
+      if (name) out.set(id, name.slice(0, 32));
+    }
+    return out;
+  }
+  function isRowInsideProjectGroup(row) {
+    if (!row) return false;
+    if (row.closest && row.closest('[data-testid="project-header-container"],[data-project-id]')) return true;
+    var parent = row.parentElement;
+    if (parent && parent.previousElementSibling) {
+      var prev = parent.previousElementSibling;
+      if (prev.getAttribute && (prev.getAttribute("data-testid") === "project-header-container" || prev.getAttribute("data-testid") === "project-header")) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function findPinnedSubtitleTarget(row) {
+    if (!row || !row.querySelectorAll) return null;
+    var spans = row.querySelectorAll("span.text-muted-foreground, [data-subtext] span.truncate");
+    for (var i = 0; i < spans.length; i++) {
+      var el = spans[i];
+      if (!el || el.closest && el.closest("[data-agy-powertools-root]")) continue;
+      var txt = String(el.textContent || "").trim();
+      if (!txt || PINNED_REL_TIME_RE.test(txt)) continue;
+      if (el.children && el.children.length === 1 && String(el.children[0].textContent || "").trim() === txt) {
+        return el.children[0];
+      }
+      return el;
+    }
+    return null;
+  }
+  function clearPinnedProjects() {
+    pinnedProjectEls.forEach(function (el) {
+      if (el && el.removeAttribute) el.removeAttribute(PINNED_PROJECT_ATTR);
+    });
+    pinnedProjectEls.clear();
+    if (typeof document.querySelectorAll === "function") {
+      var stale = document.querySelectorAll("[" + PINNED_PROJECT_ATTR + "]");
+      for (var i = 0; i < stale.length; i++) stale[i].removeAttribute(PINNED_PROJECT_ATTR);
+    }
+  }
+  function syncPinnedProjects() {
+    if (!sidebarPinnedProject) {
+      if (pinnedProjectEls.size) clearPinnedProjects();
+      return;
+    }
+    if (typeof document.querySelectorAll !== "function") return;
+    var rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+    var candidates = [];
+    var ids = [];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (isRowInsideProjectGroup(row)) continue;
+      var cid = row.getAttribute("data-cascade-id");
+      if (cid) {
+        candidates.push({ id: cid, row: row });
+        ids.push(cid);
+      }
+    }
+    var map = resolvePinnedProjectsMap(ids);
+    var next = new Set();
+    for (var j = 0; j < candidates.length; j++) {
+      var item = candidates[j];
+      var project = map.get(item.id);
+      if (!project) continue;
+      var subEl = findPinnedSubtitleTarget(item.row);
+      if (!subEl) continue;
+      var curText = String(subEl.textContent || "").trim();
+      if (curText === project || curText.indexOf(project + " ") === 0 || curText.indexOf(project + "/") === 0 || curText.indexOf(project + "·") === 0 || curText.indexOf(project + " ·") === 0) {
+        continue;
+      }
+      if (subEl.getAttribute(PINNED_PROJECT_ATTR) !== project) {
+        subEl.setAttribute(PINNED_PROJECT_ATTR, project);
+      }
+      next.add(subEl);
+    }
+    pinnedProjectEls.forEach(function (el) {
+      if (!next.has(el) && el && el.removeAttribute) el.removeAttribute(PINNED_PROJECT_ATTR);
+    });
+    pinnedProjectEls = next;
+  }
+  function applyPinnedProject(on) {
+    sidebarPinnedProject = !!on;
+    saveFlag(KEY_PINNED_PROJECT, sidebarPinnedProject);
+    syncPinnedProjects();
+    notify();
+  }
+
+  // ── Center conversation with open right Overview panel (ported from agy-powertools #760) ──
+  var observedOverviewHosts = new Set();
+  var measuredOverviewReserves = new Map();
+  var overviewGutterRO = null;
+
+  function centerConversationTitle() {
+    if (currentLang === "zh-CN") return "展开概览时居中对话区";
+    if (currentLang === "zh-TW") return "展開概覽時置中對話區";
+    if (currentLang === "ja") return "概要展開時に会話を中央寄せ";
+    if (currentLang === "ko") return "개요 펼침 시 대화 영역 가운데 정렬";
+    return "Center conversation with overview";
+  }
+  function centerConversationDesc() {
+    if (currentLang === "zh-CN") return "宽窗口展开右侧概览面板时，按实际可用宽度居中对话内容与输入框。";
+    if (currentLang === "zh-TW") return "寬視窗展開右側概覽面板時，依實際可用寬度置中對話內容與輸入框。";
+    if (currentLang === "ja") return "広い画面で右側の概要パネルを開いた際、有効幅の中央に会話と入力欄を配置します。";
+    if (currentLang === "ko") return "넓은 화면에서 오른쪽 개요 패널을 열 때 사용 가능한 너비 기준으로 대화를 가운데 정렬합니다.";
+    return "Center messages and composer within the remaining width when the right Overview panel is open.";
+  }
+
+  function clearOverviewGutterReserves() {
+    if (overviewGutterRO) {
+      try { overviewGutterRO.disconnect(); } catch (_) {}
+      overviewGutterRO = null;
+    }
+    observedOverviewHosts.forEach(function (host) {
+      try { host.style.removeProperty("--agy-overview-gutter-reserve"); } catch (_) {}
+    });
+    observedOverviewHosts.clear();
+    measuredOverviewReserves.clear();
+  }
+  function findDirectOverviewGutter(host) {
+    var list = host && (host.children || host.childNodes);
+    if (!list) return null;
+    for (var i = 0; i < list.length; i++) {
+      var child = list[i];
+      if (child && child.getAttribute && child.getAttribute("data-testid") === "overview-panel-host-gutter") {
+        return child;
+      }
+    }
+    return null;
+  }
+  function measureOverviewGutterReserve(host, gutter) {
+    var hostRect = host && host.getBoundingClientRect ? host.getBoundingClientRect() : null;
+    var gutterRect = gutter && gutter.getBoundingClientRect ? gutter.getBoundingClientRect() : null;
+    if (!gutterRect || !(gutterRect.width > 0)) return 0;
+    if (hostRect && hostRect.width > 0) {
+      var rightGap = Math.max(0, hostRect.right - gutterRect.right);
+      var occupied = Math.max(gutterRect.width, hostRect.right - gutterRect.left + rightGap);
+      return Math.max(0, Math.min(Math.round(occupied), Math.floor(hostRect.width / 2)));
+    }
+    return Math.max(0, Math.round(gutterRect.width));
+  }
+  function syncOverviewGutterReserves() {
+    if (!centerConversation) {
+      if (observedOverviewHosts.size || overviewGutterRO) clearOverviewGutterReserves();
+      return;
+    }
+    if (typeof document.querySelectorAll !== "function") return;
+    var hosts = document.querySelectorAll('[data-testid="overview-panel-host"]');
+    if (!hosts || !hosts.length) {
+      if (observedOverviewHosts.size || overviewGutterRO) clearOverviewGutterReserves();
+      return;
+    }
+    var nextHosts = new Set();
+    var hasRO = typeof ResizeObserver === "function";
+    if (hasRO && !overviewGutterRO) {
+      overviewGutterRO = new ResizeObserver(function () {
+        syncOverviewGutterReserves();
+      });
+    }
+    for (var i = 0; i < hosts.length; i++) {
+      var host = hosts[i];
+      var gutter = findDirectOverviewGutter(host);
+      if (!gutter || (gutter.hasAttribute && gutter.hasAttribute("data-ending-style"))) {
+        if (observedOverviewHosts.has(host)) {
+          try { host.style.removeProperty("--agy-overview-gutter-reserve"); } catch (_) {}
+          observedOverviewHosts.delete(host);
+        }
+        measuredOverviewReserves.delete(host);
+        continue;
+      }
+      var px = measureOverviewGutterReserve(host, gutter);
+      if (measuredOverviewReserves.get(host) !== px) {
+        measuredOverviewReserves.set(host, px);
+        try { host.style.setProperty("--agy-overview-gutter-reserve", px + "px"); } catch (_) {}
+      }
+      nextHosts.add(host);
+      if (overviewGutterRO && !observedOverviewHosts.has(host)) {
+        try { overviewGutterRO.observe(host); overviewGutterRO.observe(gutter); } catch (_) {}
+      }
+    }
+    observedOverviewHosts.forEach(function (oldHost) {
+      if (!nextHosts.has(oldHost)) {
+        try { oldHost.style.removeProperty("--agy-overview-gutter-reserve"); } catch (_) {}
+        measuredOverviewReserves.delete(oldHost);
+      }
+    });
+    observedOverviewHosts = nextHosts;
+  }
+  function applyCenterConversation(on) {
+    centerConversation = !!on;
+    saveFlag(KEY_CENTER_CONVERSATION, centerConversation);
+    if (centerConversation) document.documentElement.setAttribute("data-agy-center-conversation", "1");
+    else document.documentElement.removeAttribute("data-agy-center-conversation");
+    syncOverviewGutterReserves();
+    notify();
+  }
+  applyCenterConversation(centerConversation);
   applyCompact(compactEnabled);
+  applyHideLocalMachine(hideLocalMachine);
+  if (sidebarProjectLimit !== 0) {
+    ensureSidebarLimitApplied({ resetExpanded: false });
+  }
 
   // 3. Localization Loader (reusing installed agy-powertools native-i18n.js + all 12 locale packs)
   var i18nLoaded = false;
@@ -1885,7 +2807,9 @@
       if (sidebarLimitLocal === null && d && typeof d.sidebarProjectLimit === "number" && SIDEBAR_LIMIT_OPTIONS.indexOf(d.sidebarProjectLimit) >= 0) {
         if (sidebarProjectLimit !== d.sidebarProjectLimit) {
           sidebarProjectLimit = d.sidebarProjectLimit;
-          refreshSidebarList();
+          sidebarLimitApplied = false;
+          clearSidebarLimitRefreshRetry();
+          ensureSidebarLimitApplied({ resetExpanded: true });
         }
       }
       return d;
@@ -1968,9 +2892,43 @@
 
   function terminationReasonOf(entry) {
     if (!entry || typeof entry !== "object") return undefined;
-    if (entry.executorMetadata && entry.executorMetadata.terminationReason != null) return entry.executorMetadata.terminationReason;
+    var execTerm = entry.executorMetadata ? entry.executorMetadata.terminationReason : undefined;
+    if (execTerm != null && execTerm !== 0) return execTerm;
     if (entry.latestExecutorTerminationReason != null) return entry.latestExecutorTerminationReason;
-    return entry.terminationReason;
+    if (entry.terminationReason != null) return entry.terminationReason;
+    return execTerm;
+  }
+
+  function isLiveTurnResponseComplete(snap) {
+    if (!snap || typeof snap !== "object") return false;
+    var turns = Array.isArray(snap.turns) ? snap.turns : null;
+    var slice = snap.trajectorySlice;
+    var steps = (slice && Array.isArray(slice.stepsInSlice)) ? slice.stepsInSlice : null;
+    if (!turns || !turns.length || !steps || !steps.length) return false;
+    var lastTurn = turns[turns.length - 1];
+    var startIdx = lastTurn ? lastTurn.startStepIndex : null;
+    if (!Number.isInteger(startIdx)) return false;
+    var tail = [];
+    for (var i = 0; i < steps.length; i++) {
+      var step = steps[i];
+      var sIdx = step && step.metadata && step.metadata.sourceTrajectoryStepInfo ? step.metadata.sourceTrajectoryStepInfo.stepIndex : -1;
+      if (Number.isInteger(sIdx) && sIdx >= startIdx) tail.push(step);
+    }
+    if (!tail.length) return false;
+    for (var j = 0; j < tail.length; j++) {
+      var st = Number(tail[j] && tail[j].status || 0);
+      if (st === 2 || st === 9) return false;
+    }
+    var last = tail[tail.length - 1];
+    var lastCase = String(last && last.step && last.step.case || "");
+    if (lastCase !== "plannerResponse") return false;
+    var val = (last && last.step && last.step.value) || {};
+    var toolCalls = Array.isArray(val.toolCalls) ? val.toolCalls : [];
+    if (toolCalls.length > 0) return false;
+    var respText = (typeof val.modifiedResponse === "string" && val.modifiedResponse.trim())
+      ? val.modifiedResponse
+      : (typeof val.response === "string" ? val.response : "");
+    return Boolean(respText.trim());
   }
 
   function inspectTrajectorySummary(entry, waitingOverride) {
@@ -2064,8 +3022,8 @@
     }
 
     var st = snap ? normalizeRunStatus(snap.status) : normalizeRunStatus(summary && summary.status);
-    var tr = snap ? terminationReasonOf(snap) : terminationReasonOf(summary);
-    if (tr === undefined && summary) tr = terminationReasonOf(summary);
+    var snapTr = snap ? terminationReasonOf(snap) : undefined;
+    var tr = (snapTr != null && snapTr !== 0) ? snapTr : (summary ? terminationReasonOf(summary) : snapTr);
 
     // 1. Direct active states on the conversation itself (RUNNING / WAITING_FOR_USER / waitingSteps)
     var waitingSteps = (snap && Array.isArray(snap.waitingSteps) && snap.waitingSteps.length > 0)
@@ -2077,16 +3035,29 @@
     // 2. Scan active child trajectories (real subagents vs /btw side questions)
     var hasActiveRealSubagent = false;
     var hasActiveSideQuestion = false;
+    var hasCompletedRealSubagent = false;
     if (cid && summaries) {
+      var parentIsTerminalIdle = (st === 1 && isTerminalExecReason(tr));
       var keys = Object.keys(summaries);
       for (var i = 0; i < keys.length; i++) {
         var childId = keys[i];
         if (!childId || childId === cid) continue;
         var entry = summaries[childId];
         if (!entry || isAutoCommitTrajectory(entry) || !belongsToConversation(summaries, childId, cid)) continue;
+        var isSq = isSideQuestionSummary(entry);
         var childStatus = inspectTrajectorySummary(entry);
-        if (!childStatus || !childStatus.active) continue;
-        if (isSideQuestionSummary(entry)) hasActiveSideQuestion = true;
+        if (!childStatus || !childStatus.active) {
+          if (!isSq) hasCompletedRealSubagent = true;
+          continue;
+        }
+        // Ignore zombie child carrying only stale notFullyIdle when parent already ended terminally.
+        var childSt = normalizeRunStatus(entry.status);
+        var childWaiting = Array.isArray(entry.waitingSteps) && entry.waitingSteps.length > 0;
+        if (parentIsTerminalIdle && childSt === 1 && !childWaiting && Boolean(entry.notFullyIdle)) {
+          if (!isSq) hasCompletedRealSubagent = true;
+          continue;
+        }
+        if (isSq) hasActiveSideQuestion = true;
         else hasActiveRealSubagent = true;
       }
     }
@@ -2099,10 +3070,20 @@
     // 3. Background task with notFullyIdle on either Redux summary or live snapshot (matches agy-powertools):
     //    - Must NOT fire on terminal terminationReason (guards stale notFullyIdle)
     //    - Must NOT fire when ONLY /btw side questions are running
-    var notFullyIdle = Boolean((summary && summary.notFullyIdle) || (snap && snap.notFullyIdle));
+    //    - Suppress stale notFullyIdle left behind after subagents finish when the main turn
+    //      is idle, has no live steps, and ended with a response-only plannerResponse (#792).
+    var rawNotFullyIdle = Boolean((summary && summary.notFullyIdle) || (snap && snap.notFullyIdle));
+    var staleNotFullyIdle = Boolean(
+      rawNotFullyIdle
+      && st === 1
+      && !hasActiveRealSubagent
+      && hasCompletedRealSubagent
+      && isLiveTurnResponseComplete(snap)
+    );
+    var notFullyIdle = rawNotFullyIdle && !staleNotFullyIdle;
     var onlySideQuestions = hasActiveSideQuestion && !hasActiveRealSubagent;
     var running = Boolean(st === 1 && !isTerminalExecReason(tr) && notFullyIdle && !onlySideQuestions);
-    return { known: true, running: running, provider: found ? found.provider : null, snap: snap };
+    return { known: true, running: running, provider: found ? found.provider : null, snap: snap, staleNotFullyIdle: staleNotFullyIdle };
   }
 
   function getSidebarConversationRunStatus(convId) {
@@ -2111,9 +3092,17 @@
     if (!summaries) return "";
     var own = summaries[convId];
     var status = "";
+    var ownStNum = own ? normalizeRunStatus(own.status) : 0;
+    var ownTerminalIdle = Boolean(own && ownStNum === 1 && isTerminalExecReason(terminationReasonOf(own)));
+    var activeCid = currentRouteConversationId();
+    var staleOwnIdle = false;
+    if (own && ownStNum === 1 && own.notFullyIdle && !ownTerminalIdle && convId === activeCid) {
+      var activeEv = evaluateComposerRunning(convId);
+      staleOwnIdle = Boolean(activeEv && activeEv.staleNotFullyIdle);
+    }
     if (own && !isAutoCommitTrajectory(own)) {
       var ownSt = inspectTrajectorySummary(own);
-      if (ownSt && ownSt.active) {
+      if (ownSt && ownSt.active && !(staleOwnIdle && ownStNum === 1 && !ownSt.waiting && !ownSt.stopping)) {
         status = ownSt.waiting ? "waiting" : "running";
       }
     }
@@ -2126,6 +3115,12 @@
       if (rootIdOfSummary(summaries, id) !== convId && !belongsToConversation(summaries, id, convId)) continue;
       var chSt = inspectTrajectorySummary(entry);
       if (!chSt || !chSt.active) continue;
+      // Suppress zombie child entries that only have stale notFullyIdle under a terminally idle parent.
+      var chStNum = normalizeRunStatus(entry.status);
+      var chWaiting = Array.isArray(entry.waitingSteps) && entry.waitingSteps.length > 0;
+      if (ownTerminalIdle && chStNum === 1 && !chWaiting && !chSt.stopping && Boolean(entry.notFullyIdle)) {
+        continue;
+      }
       if (chSt.waiting) return "waiting";
       status = "running";
     }
@@ -2138,7 +3133,18 @@
       return r.known ? r.running : null;
     },
     runningSidebarStatus: getSidebarConversationRunStatus,
-    discoverSubagents: discoverConversationSubagents
+    discoverSubagents: discoverConversationSubagents,
+    extractConversationIdFromPath: extractConversationIdFromPath,
+    ensureSidebarLimitApplied: ensureSidebarLimitApplied,
+    applySidebarProjectLimit: applySidebarProjectLimit,
+    applyHideLocalMachine: applyHideLocalMachine,
+    applyConfirmArchive: applyConfirmArchive,
+    applyPinnedProject: applyPinnedProject,
+    applyCenterConversation: applyCenterConversation,
+    fixSingleTildeInScope: fixSingleTildeInScope,
+    scanMarkdownDelSpans: scanMarkdownDelSpans,
+    syncPinnedProjects: syncPinnedProjects,
+    syncOverviewGutterReserves: syncOverviewGutterReserves
   };
 
   function fetchContext(convId, fresh) {
@@ -3212,9 +4218,26 @@
   // 5b. Runtime Composer Slot Mount (2.38+ zero-regex mount beside native context indicator / send button)
   var runtimeComposerHosts = new Set();
 
+  var SAFE_CONVERSATION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_~-]{0,127}$/;
+
+  function extractConversationIdFromPath(raw, allowComposite) {
+    if (typeof raw !== "string" || !raw) return "";
+    var match = /^\/c\/([^/?#]+)(?:[/?#]|$)/.exec(raw);
+    if (!match) return "";
+    var parts = allowComposite === false ? [match[1]] : match[1].split("+");
+    var first = "";
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) return "";
+      var decoded = "";
+      try { decoded = decodeURIComponent(parts[i]); } catch (_) { return ""; }
+      if (!SAFE_CONVERSATION_ID_RE.test(decoded)) return "";
+      if (i === 0) first = decoded;
+    }
+    return first;
+  }
+
   function currentRouteConversationId() {
-    var m = /^\/c\/([^/?#]+)/.exec(window.location.pathname || "");
-    return m ? decodeURIComponent(m[1]) : "";
+    return extractConversationIdFromPath(window.location.pathname || "", true);
   }
 
   function extractComposerAgentMetrics(inputBox, convId) {
@@ -3914,7 +4937,7 @@
     html += "</div>";
 
     // Sidebar Per-Project Visible Conversation Limit (ported from agy-powertools)
-    html += '<div class="agy-pt-setting-row" style="padding-bottom:2px">';
+    html += '<div class="agy-pt-setting-row">';
     html += '<div style="min-width:0"><div style="font-size:13px;font-weight:550">' + esc(sidebarLimitTitle()) + '</div><div class="agy-pt-sub">' + esc(sidebarLimitDesc()) + "</div></div>";
     html += '<div class="agy-pt-select-wrap"><select id="agy-pt-sidebar-limit-select" class="agy-pt-select" aria-label="' + esc(sidebarLimitTitle()) + '">';
     for (var si = 0; si < SIDEBAR_LIMIT_OPTIONS.length; si++) {
@@ -3924,6 +4947,30 @@
     html += "</select>";
     html += '<span class="agy-pt-select-chevron" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>';
     html += "</div></div>";
+
+    // Hide Local "This computer" Label Toggle Switch
+    html += '<div class="agy-pt-setting-row">';
+    html += '<div style="min-width:0"><div style="font-size:13px;font-weight:550">' + esc(hideLocalMachineTitle()) + '</div><div class="agy-pt-sub">' + esc(hideLocalMachineDesc()) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-switch-hide-local" class="agy-pt-switch" aria-checked="' + (hideLocalMachine ? "true" : "false") + '" aria-label="' + esc(hideLocalMachineTitle()) + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
+
+    // Confirm Before Archiving Toggle Switch
+    html += '<div class="agy-pt-setting-row">';
+    html += '<div style="min-width:0"><div style="font-size:13px;font-weight:550">' + esc(confirmArchiveTitle()) + '</div><div class="agy-pt-sub">' + esc(confirmArchiveDesc()) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-switch-confirm-archive" class="agy-pt-switch" aria-checked="' + (confirmArchive ? "true" : "false") + '" aria-label="' + esc(confirmArchiveTitle()) + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
+
+    // Show Project Name on Pinned Chats Toggle Switch
+    html += '<div class="agy-pt-setting-row">';
+    html += '<div style="min-width:0"><div style="font-size:13px;font-weight:550">' + esc(pinnedProjectTitle()) + '</div><div class="agy-pt-sub">' + esc(pinnedProjectDesc()) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-switch-pinned-project" class="agy-pt-switch" aria-checked="' + (sidebarPinnedProject ? "true" : "false") + '" aria-label="' + esc(pinnedProjectTitle()) + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
+
+    // Center Conversation When Right Overview Panel Is Open Toggle Switch
+    html += '<div class="agy-pt-setting-row" style="padding-bottom:2px">';
+    html += '<div style="min-width:0"><div style="font-size:13px;font-weight:550">' + esc(centerConversationTitle()) + '</div><div class="agy-pt-sub">' + esc(centerConversationDesc()) + "</div></div>";
+    html += '<button type="button" role="switch" id="agy-pt-switch-center-conv" class="agy-pt-switch" aria-checked="' + (centerConversation ? "true" : "false") + '" aria-label="' + esc(centerConversationTitle()) + '"><span class="agy-pt-switch-knob"></span></button>';
+    html += "</div>";
     html += "</div>";
 
     // Card 3: Network Route Switcher (Domain <-> Wi-Fi / Ethernet LAN IP)
@@ -4665,6 +5712,14 @@
     if (compactSwitch) compactSwitch.onclick = function () { applyCompact(!compactEnabled); };
     var limitSel = document.getElementById("agy-pt-sidebar-limit-select");
     if (limitSel) limitSel.onchange = function () { applySidebarProjectLimit(Number(limitSel.value), true); };
+    var hideLocalSwitch = document.getElementById("agy-pt-switch-hide-local");
+    if (hideLocalSwitch) hideLocalSwitch.onclick = function () { applyHideLocalMachine(!hideLocalMachine); };
+    var confirmArchiveSwitch = document.getElementById("agy-pt-switch-confirm-archive");
+    if (confirmArchiveSwitch) confirmArchiveSwitch.onclick = function () { applyConfirmArchive(!confirmArchive); };
+    var pinnedProjectSwitch = document.getElementById("agy-pt-switch-pinned-project");
+    if (pinnedProjectSwitch) pinnedProjectSwitch.onclick = function () { applyPinnedProject(!sidebarPinnedProject); };
+    var centerConvSwitch = document.getElementById("agy-pt-switch-center-conv");
+    if (centerConvSwitch) centerConvSwitch.onclick = function () { applyCenterConversation(!centerConversation); };
 
     // Network Switcher Card bindings
     var netProbeBtn = document.getElementById("agy-pt-net-probe");
@@ -5875,6 +6930,9 @@
       uiSyncRaf = 0;
       ensureHeaderButton();
       ensureRuntimeComposerSlot();
+      fixSingleTildeInScope(document);
+      syncPinnedProjects();
+      syncOverviewGutterReserves();
     });
   }
 
@@ -5886,6 +6944,9 @@
     installProjectPathMenuFeature();
     ensureHeaderButton();
     ensureRuntimeComposerSlot();
+    fixSingleTildeInScope(document);
+    syncPinnedProjects();
+    syncOverviewGutterReserves();
     if (typeof MutationObserver === "function" && document.body) {
       var uiObs = new MutationObserver(scheduleUiMounts);
       uiObs.observe(document.body, { childList: true, subtree: true });

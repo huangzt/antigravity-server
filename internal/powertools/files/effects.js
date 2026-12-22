@@ -608,7 +608,9 @@
 
   function destroyCardState(card, st) {
     if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
+    if (st.blurTimer) { clearTimeout(st.blurTimer); st.blurTimer = 0; }
     if (st.ro) { try { st.ro.disconnect(); } catch (e) {} st.ro = null; }
+    if (st.io) { try { st.io.disconnect(); } catch (e) {} st.io = null; }
     if (st.glState) {
       try {
         var gl = st.glState.gl;
@@ -652,13 +654,16 @@
       fade: 0,
       lastTs: 0,
       raf: 0,
+      blurTimer: 0,
       glState: null,
       glFailed: false,
       active: false,
+      inViewport: true,
       paletteKey: "gemini",
       quotaTone: "",
       speedScale: 1,
       ro: null,
+      io: null,
       lastHaloSig: ""
     };
 
@@ -675,6 +680,17 @@
     if (typeof ResizeObserver === "function") {
       st.ro = new ResizeObserver(measure);
       st.ro.observe(card);
+    }
+    if (typeof IntersectionObserver === "function") {
+      st.io = new IntersectionObserver(function (entries) {
+        var entry = entries && entries.length ? entries[entries.length - 1] : null;
+        if (!entry) return;
+        st.inViewport = Boolean(entry.isIntersecting);
+        if (st.inViewport && (st.active || st.fade > 0.001) && opts.composerWorkingBeam && !st.glFailed) {
+          startBeamLoop(st);
+        }
+      });
+      st.io.observe(card);
     }
 
     cardStates.set(card, st);
@@ -760,6 +776,26 @@
     st.beamFallbackSvg = nextSvg;
   }
 
+  function isBeamTargetVisible(st) {
+    if (document.hidden || !st || !st.card || !st.card.isConnected) return false;
+    if (st.inViewport === false) return false;
+    if (typeof st.card.checkVisibility === "function") {
+      try {
+        if (!st.card.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+      } catch (e) {}
+    }
+    var rect = st.card.getBoundingClientRect ? st.card.getBoundingClientRect() : null;
+    if (rect) {
+      if (rect.width < 20 || rect.height < 20) return false;
+      var vw = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
+      var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+      if (vw > 0 && vh > 0 && isFinite(rect.top) && isFinite(rect.left) && isFinite(rect.bottom) && isFinite(rect.right) && (rect.bottom <= 0 || rect.right <= 0 || rect.top >= vh || rect.left >= vw)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function startBeamLoop(st) {
     if (st.glFailed) {
       renderFallbackBeamSvg(st);
@@ -767,9 +803,16 @@
     }
     if (!opts.composerWorkingBeam || st.box.w < 20 || st.box.h < 20) {
       if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
+      if (st.blurTimer) { clearTimeout(st.blurTimer); st.blurTimer = 0; }
       return;
     }
     if (!st.active && st.fade <= 0.001) return;
+    if (!isBeamTargetVisible(st)) {
+      if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
+      if (st.blurTimer) { clearTimeout(st.blurTimer); st.blurTimer = 0; }
+      st.lastTs = 0;
+      return;
+    }
     if (!st.beamCanvas || !st.beamCanvas.isConnected) {
       var canvas = document.createElement("canvas");
       canvas.className = "agy-beam-canvas";
@@ -788,13 +831,30 @@
         return;
       }
     }
-    if (st.raf) return;
+    if (st.raf || st.blurTimer) return;
 
+    var BLUR_FRAME_MS = 50;
     var pad = 6;
     var flat = new Float32Array(32);
+    function scheduleNext() {
+      if (!isBeamTargetVisible(st) || !(st.active || st.fade > 0.001)) {
+        st.lastTs = 0;
+        return;
+      }
+      var focused = typeof document.hasFocus !== "function" || document.hasFocus() !== false;
+      if (focused) {
+        st.raf = requestAnimationFrame(draw);
+      } else {
+        st.blurTimer = setTimeout(function () {
+          st.blurTimer = 0;
+          if (!isBeamTargetVisible(st)) { st.lastTs = 0; return; }
+          st.raf = requestAnimationFrame(draw);
+        }, BLUR_FRAME_MS);
+      }
+    }
     function draw(now) {
       st.raf = 0;
-      if (document.hidden || !st.card.isConnected) { st.lastTs = 0; return; }
+      if (!isBeamTargetVisible(st)) { st.lastTs = 0; return; }
       var dt = st.lastTs ? Math.min(0.05, Math.max(0, (now - st.lastTs) / 1000)) : 0.016;
       st.lastTs = now;
       if (st.active) st.fade = Math.min(1, st.fade + dt / 0.32);
@@ -846,10 +906,10 @@
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-      if (st.active || st.fade > 0.001) st.raf = requestAnimationFrame(draw);
+      if (st.active || st.fade > 0.001) scheduleNext();
       else st.lastTs = 0;
     }
-    st.raf = requestAnimationFrame(draw);
+    scheduleNext();
   }
 
   function updateCardVisuals(st) {
@@ -869,6 +929,7 @@
       else if (working || st.fade > 0.001) startBeamLoop(st);
     } else {
       if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
+      if (st.blurTimer) { clearTimeout(st.blurTimer); st.blurTimer = 0; }
       if (st.beamCanvas && st.beamCanvas.parentNode) st.beamCanvas.parentNode.removeChild(st.beamCanvas);
       st.beamCanvas = null;
       if (st.beamFallbackSvg && st.beamFallbackSvg.parentNode) st.beamFallbackSvg.parentNode.removeChild(st.beamFallbackSvg);
@@ -1133,6 +1194,9 @@
       mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label", "class", "data-testid"] });
     }
     document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) syncAll();
+    });
+    window.addEventListener("focus", function () {
       if (!document.hidden) syncAll();
     });
     window.addEventListener("resize", scheduleSync);
