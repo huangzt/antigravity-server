@@ -349,8 +349,9 @@ final class OfflineBundleStore: @unchecked Sendable {
         let curCSRF = checkSnapshot.curCSRF
         saveMeta(checkSnapshot.metaAfterCheck)
 
-        // Active version matches: only patch CSRF token in-place if rotated.
+        // Active version matches: backfill any missing stylesheets and patch CSRF token if rotated.
         if curActive == manifest.bundleVersion, fm.fileExists(atPath: indexHTMLURL(for: manifest.bundleVersion).path) {
+            await backfillMissingStylesheets(version: manifest.bundleVersion, upstreamOrigin: upstreamOrigin, sessionToken: sessionToken)
             if !manifest.csrfToken.isEmpty && manifest.csrfToken != curCSRF {
                 if patchCSRFToken(version: manifest.bundleVersion, token: manifest.csrfToken) {
                     let updated: OfflineBundleMeta = lock.withLock {
@@ -383,11 +384,15 @@ final class OfflineBundleStore: @unchecked Sendable {
             return .failed("mkdir_failed")
         }
 
-        let paths = manifest.preloadPaths.isEmpty ? ["/", manifest.mainJsPath] : manifest.preloadPaths
+        var paths = manifest.preloadPaths.isEmpty ? ["/", manifest.mainJsPath] : manifest.preloadPaths
+        var seenPaths = Set(paths)
         var gotHTML = false
         var gotMainJS = false
+        var idx = 0
 
-        for path in paths {
+        while idx < paths.count {
+            let path = paths[idx]
+            idx += 1
             guard path.hasPrefix("/"), !path.hasPrefix("//"),
                   let url = URL(string: upstreamOrigin + path) else {
                 continue
@@ -427,6 +432,12 @@ final class OfflineBundleStore: @unchecked Sendable {
                     let htmlFile = stagingURL.appendingPathComponent("index.html", isDirectory: false)
                     try data.write(to: htmlFile, options: .atomic)
                     gotHTML = true
+                    // Dynamically preload all same-origin stylesheets referenced by index.html
+                    // so cold launches never render unstyled HTML during weak network or switches.
+                    for cssPath in Self.extractStylesheetPaths(from: htmlStr) where !seenPaths.contains(cssPath) {
+                        seenPaths.insert(cssPath)
+                        paths.append(cssPath)
+                    }
                 } else {
                     let isMain = (path == manifest.mainJsPath || path.hasPrefix("/main.js"))
                     if isMain {
@@ -542,6 +553,40 @@ final class OfflineBundleStore: @unchecked Sendable {
         }
     }
 
+    private func backfillMissingStylesheets(version: String, upstreamOrigin: String, sessionToken: String?) async {
+        guard let htmlData = try? Data(contentsOf: indexHTMLURL(for: version)),
+              let htmlStr = String(data: htmlData, encoding: .utf8) else {
+            return
+        }
+        let dir = filesDirURL(for: version)
+        for cssPath in Self.extractStylesheetPaths(from: htmlStr) {
+            let hash = Self.sha256Hex(Self.assetCacheKey(for: cssPath))
+            let bodyURL = dir.appendingPathComponent("\(hash).body", isDirectory: false)
+            if fm.fileExists(atPath: bodyURL.path) {
+                continue
+            }
+            guard let url = URL(string: upstreamOrigin + cssPath) else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 20
+            req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
+            req.setValue("text/css,*/*;q=0.1", forHTTPHeaderField: "Accept")
+            if let sessionToken, !sessionToken.isEmpty {
+                req.setValue("agy_session=\(sessionToken)", forHTTPHeaderField: "Cookie")
+            }
+            guard let (data, resp) = try? await urlSession.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  http.statusCode == 200,
+                  !data.isEmpty,
+                  data.count <= Self.maxWriteThroughBytes else {
+                continue
+            }
+            let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? Self.guessContentType(for: cssPath)
+            guard !contentType.lowercased().contains("text/html") else { continue }
+            writeAsset(version: version, pathAndQuery: cssPath, body: data, contentType: contentType)
+        }
+    }
+
     private func writeAsset(version: String, pathAndQuery: String, body: Data, contentType: String) {
         let dir = filesDirURL(for: version)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -597,6 +642,48 @@ final class OfflineBundleStore: @unchecked Sendable {
         guard !version.isEmpty, version.count <= 64 else { return false }
         return version.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil
             && !version.contains("..")
+    }
+
+    static func extractStylesheetPaths(from html: String) -> [String] {
+        guard let linkRegex = try? NSRegularExpression(pattern: #"<link\b[^>]*>"#, options: [.caseInsensitive]),
+              let relRegex = try? NSRegularExpression(pattern: #"\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#, options: [.caseInsensitive]),
+              let hrefRegex = try? NSRegularExpression(pattern: #"\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#, options: [.caseInsensitive]) else {
+            return []
+        }
+        let fullRange = NSRange(html.startIndex..<html.endIndex, in: html)
+        var seen = Set<String>()
+        var result: [String] = []
+        for match in linkRegex.matches(in: html, range: fullRange) {
+            guard let tagRange = Range(match.range, in: html) else { continue }
+            let tag = String(html[tagRange])
+            let tr = NSRange(tag.startIndex..<tag.endIndex, in: tag)
+            guard let relMatch = relRegex.firstMatch(in: tag, range: tr),
+                  let hrefMatch = hrefRegex.firstMatch(in: tag, range: tr) else {
+                continue
+            }
+            let relVal = Self.firstCapture(in: tag, match: relMatch).lowercased()
+            let relTokens = relVal.split(whereSeparator: { $0.isWhitespace })
+            guard relTokens.contains("stylesheet") else { continue }
+            let href = Self.firstCapture(in: tag, match: hrefMatch).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard href.hasPrefix("/"), !href.hasPrefix("//"), !href.hasPrefix("/__agy/api/") else {
+                continue
+            }
+            if !seen.contains(href) {
+                seen.insert(href)
+                result.append(href)
+            }
+        }
+        return result
+    }
+
+    private static func firstCapture(in text: String, match: NSTextCheckingResult) -> String {
+        for idx in 1..<match.numberOfRanges {
+            let r = match.range(at: idx)
+            if r.location != NSNotFound, let sr = Range(r, in: text) {
+                return String(text[sr])
+            }
+        }
+        return ""
     }
 
     private static func assetCacheKey(for pathAndQuery: String) -> String {

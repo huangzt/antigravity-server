@@ -241,6 +241,7 @@ private final class ProxyTaskContext: @unchecked Sendable {
     let closeAfter: Bool
     let isCacheableCandidate: Bool
     let trackFirstLiveHTML: Bool
+    let startedAt = Date()
     let completion: OnceContinuation<Bool, Never> // returns true if keep-alive can continue
 
     private let flagLock = NSLock()
@@ -559,14 +560,25 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
     }
 
-    /// Drops zombie WebSocket tunnels and flushes pooled HTTP keep-alive
-    /// connections without changing the active upstream origin or reloading WKWebView.
-    func resetConnectionsForReconnect() {
-        let snapshot: (wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
+    /// Drops zombie WebSocket tunnels and cancels stale/non-static HTTP tasks
+    /// without changing the active upstream origin, killing fresh CSS/JS fetches,
+    /// or reloading WKWebView.
+    func resetConnectionsForReconnect(minTaskAge: TimeInterval = 0, includeStaticAssets: Bool = false) {
+        let now = Date()
+        let snapshot: (wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)], hasRemainingTasks: Bool) = lock.withLock {
             let ws = Array(activeWebSockets.values)
             activeWebSockets.removeAll()
-            let tasks = Array(activeTasks.values)
-            return (ws, tasks)
+            var tasks: [(task: URLSessionDataTask, ctx: ProxyTaskContext)] = []
+            for (_, entry) in activeTasks {
+                if !includeStaticAssets && entry.ctx.isCacheableCandidate {
+                    continue
+                }
+                if now.timeIntervalSince(entry.ctx.startedAt) >= minTaskAge {
+                    tasks.append(entry)
+                }
+            }
+            let remaining = activeTasks.count > tasks.count
+            return (ws, tasks, remaining)
         }
         for pair in snapshot.wsToClose {
             pair.client.cancel()
@@ -578,7 +590,9 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             entry.ctx.clientConnection.cancel()
             entry.task.cancel()
         }
-        streamingSession.reset {}
+        if !snapshot.hasRemainingTasks {
+            streamingSession.reset {}
+        }
     }
 
     func waitForUpstream(timeout: TimeInterval = 5.0) async -> String? {
@@ -732,7 +746,9 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     // MARK: - Streaming HTTP Proxy
 
     private func proxyHTTPRequest(_ req: ParsedHTTPRequest, body: Data, clientConn: NWConnection, closeAfter: Bool) async -> Bool {
-        guard let upstreamOrigin = await waitForUpstream(timeout: 3.5) else {
+        let isCacheableCandidate = (req.method == "GET") && bundleStore.shouldCacheStaticAsset(path: req.pathOnly)
+        let waitTimeout: TimeInterval = isCacheableCandidate ? 6.0 : 3.5
+        guard let upstreamOrigin = await waitForUpstream(timeout: waitTimeout) else {
             await Self.sendSimpleResponse(
                 on: clientConn,
                 status: 503,
@@ -770,6 +786,9 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             if strippedHeaders.contains(lower) || lower.hasPrefix("sec-fetch-") {
                 continue
             }
+            if isCacheableCandidate && (lower == "if-none-match" || lower == "if-modified-since") {
+                continue
+            }
             urlReq.addValue(value, forHTTPHeaderField: name)
         }
 
@@ -790,7 +809,6 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             urlReq.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
-        let isCacheableCandidate = (req.method == "GET") && bundleStore.shouldCacheStaticAsset(path: req.pathOnly)
         let trackFirstLiveHTML = (req.method == "GET")
             && (req.pathOnly == "/")
             && (req.header("Accept")?.contains("text/html") ?? false)

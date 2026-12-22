@@ -204,6 +204,27 @@ final class WebViewControllerBridge {
         let script = """
         try { window.dispatchEvent(new Event('online')); } catch (e) {}
         try {
+          var links = document.querySelectorAll('link[rel~="stylesheet"]');
+          for (var i = 0; i < links.length; i++) {
+            var l = links[i];
+            if (!l.href || l.href.indexOf(location.origin) !== 0 || l.sheet) continue;
+            if (l.dataset && l.dataset.agyRetrying === '1') continue;
+            if (l.dataset) l.dataset.agyRetrying = '1';
+            (function(orig) {
+              var clone = orig.cloneNode(false);
+              clone.removeAttribute('data-agy-retrying');
+              clone.addEventListener('load', function() {
+                if (orig.parentNode) orig.parentNode.removeChild(orig);
+              }, { once: true });
+              clone.addEventListener('error', function() {
+                if (orig.dataset) orig.dataset.agyRetrying = '';
+                if (clone.parentNode) clone.parentNode.removeChild(clone);
+              }, { once: true });
+              if (orig.parentNode) orig.parentNode.insertBefore(clone, orig.nextSibling);
+            })(l);
+          }
+        } catch (e) {}
+        try {
           var root = document.getElementById('root');
           if (location.pathname.indexOf('/__agy/') !== 0 && root && root.children.length === 0) {
             window.location.reload();
@@ -803,6 +824,8 @@ struct WebViewContainer: UIViewRepresentable {
 
       var _lastThemeKey = "";
       var _readySent = false;
+      var _bootObserver = null;
+      var _themeObserver = null;
       function emitTheme() {
         var info = detectTheme();
         if (!info.bgHex) return;
@@ -811,9 +834,33 @@ struct WebViewContainer: UIViewRepresentable {
         _lastThemeKey = key;
         post({ action: "themeChanged", bgHex: info.bgHex, isDark: info.isDark });
       }
+      function stylesheetsReady() {
+        var links = document.querySelectorAll('link[rel~="stylesheet"]');
+        for (var i = 0; i < links.length; i++) {
+          var l = links[i];
+          if (l.href && l.href.indexOf(location.origin) === 0 && !l.sheet && !(l.dataset && l.dataset.agyFailed === "1")) {
+            return false;
+          }
+        }
+        return true;
+      }
+      function detachBootObserver() {
+        if (_bootObserver) {
+          try { _bootObserver.disconnect(); } catch (e) {}
+          _bootObserver = null;
+        }
+        if (!_themeObserver && typeof MutationObserver === "function" && document.documentElement) {
+          _themeObserver = new MutationObserver(scheduleThemeCheck);
+          _themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["class", "style", "data-theme"]
+          });
+        }
+      }
       function emitReady() {
         if (_readySent) return;
         _readySent = true;
+        detachBootObserver();
         var info = detectTheme();
         if (info.bgHex) _lastThemeKey = info.bgHex + "|" + (info.isDark ? "1" : "0");
         post({ action: "appReady", bgHex: info.bgHex || "", isDark: info.isDark });
@@ -825,7 +872,7 @@ struct WebViewContainer: UIViewRepresentable {
           return;
         }
         var root = document.getElementById("root");
-        if (root && root.children && root.children.length > 0) {
+        if (root && root.children && root.children.length > 0 && stylesheetsReady()) {
           requestAnimationFrame(function () {
             requestAnimationFrame(function () {
               emitReady();
@@ -842,21 +889,24 @@ struct WebViewContainer: UIViewRepresentable {
         }, 180);
       }
       function startObservers() {
+        var links = document.querySelectorAll('link[rel~="stylesheet"]');
+        for (var i = 0; i < links.length; i++) {
+          (function (l) {
+            l.addEventListener("load", function () { checkReady(); scheduleThemeCheck(); }, { once: true });
+            l.addEventListener("error", function () { if (l.dataset) l.dataset.agyFailed = "1"; checkReady(); }, { once: true });
+          })(links[i]);
+        }
         checkReady();
-        if (typeof MutationObserver === "function" && document.documentElement) {
-          var obs = new MutationObserver(function () {
+        if (typeof MutationObserver === "function" && document.documentElement && !_readySent) {
+          _bootObserver = new MutationObserver(function () {
             if (!_readySent) checkReady();
-            scheduleThemeCheck();
           });
-          obs.observe(document.documentElement, {
+          _bootObserver.observe(document.documentElement, {
             childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ["class", "style", "data-theme"]
+            subtree: true
           });
         }
-        setTimeout(emitTheme, 600);
-        setTimeout(emitTheme, 1800);
+        setTimeout(function () { detachBootObserver(); emitTheme(); }, 2500);
       }
       if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", startObservers, { once: true });

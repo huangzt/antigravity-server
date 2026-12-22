@@ -35,8 +35,10 @@ final class AppViewModel: ObservableObject {
     private var gatewayReady = false
     private var lastBoundGatewayPort: UInt16 = 0
     private var isInForeground = true
+    private var lastPathSatisfied = true
     private var enteredBackgroundAt: Date?
     private var needsReconnectRecovery = false
+    private var shouldResetConnectionsOnRecovery = false
     private var reconnectRetryTask: Task<Void, Never>?
     private var launchOverlayTimeoutTask: Task<Void, Never>?
     private var lastAPNSReady = false
@@ -169,10 +171,12 @@ final class AppViewModel: ObservableObject {
                 }
             }
         }
-        gateway.onUpstreamFailed = { [weak self] _ in
+        gateway.onUpstreamFailed = { [weak self] failedOrigin in
             Task { @MainActor in
                 guard let self, self.config.hasAnyRoute else { return }
-                self.needsReconnectRecovery = true
+                if self.activeOrigin == nil || self.activeOrigin == failedOrigin {
+                    self.needsReconnectRecovery = true
+                }
                 if self.isInForeground {
                     self.scheduleReconnectRetryLoop()
                 }
@@ -190,12 +194,19 @@ final class AppViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.config.hasAnyRoute else { return }
                 if isSatisfied {
-                    self.needsReconnectRecovery = true
+                    let recoveredFromOffline = !self.lastPathSatisfied
+                    self.lastPathSatisfied = true
+                    if recoveredFromOffline {
+                        self.needsReconnectRecovery = true
+                        self.shouldResetConnectionsOnRecovery = true
+                    }
                     if self.isInForeground {
                         await self.evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
                     }
                 } else {
+                    self.lastPathSatisfied = false
                     self.needsReconnectRecovery = true
+                    self.shouldResetConnectionsOnRecovery = true
                     if self.activeOrigin != nil {
                         self.showToast("网络已断开，等待恢复连接…")
                     }
@@ -403,8 +414,9 @@ final class AppViewModel: ObservableObject {
 
             // Returning from background / weak network: proactively mark recovery so stale
             // half-open TCP/WebSocket tunnels get flushed instead of staying frozen.
-            if awayDuration >= 10.0 && gateway.needsReconnectAfterBackground(awayDuration: awayDuration) {
+            if hasLoadedInitialPage && activeOrigin != nil && awayDuration >= 10.0 && gateway.needsReconnectAfterBackground(awayDuration: awayDuration) {
                 needsReconnectRecovery = true
+                shouldResetConnectionsOnRecovery = true
             }
 
             // Warm resume: jump deep link in-place and re-probe routes if stale or recovering.
@@ -496,8 +508,10 @@ final class AppViewModel: ObservableObject {
 
         let wasOffline = isOffline
         let wasRecovering = needsReconnectRecovery || wasOffline
+        let shouldReset = shouldResetConnectionsOnRecovery || wasOffline
         isOffline = false
         needsReconnectRecovery = false
+        shouldResetConnectionsOnRecovery = false
         cancelReconnectRetryLoop()
         let current = activeOrigin
 
@@ -539,9 +553,11 @@ final class AppViewModel: ObservableObject {
             if gateway.activeUpstream != target.origin {
                 gateway.setUpstream(target.origin)
             } else if wasRecovering {
-                gateway.resetConnectionsForReconnect()
+                if shouldReset {
+                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false)
+                }
                 bridge.notifyNetworkRecovered()
-                if showToastOnSwitch, let ms = target.latencyMs {
+                if showToastOnSwitch, shouldReset, let ms = target.latencyMs {
                     showToast("已恢复连接\(target.kind.displayName) · \(ms)ms")
                 }
             }
@@ -568,9 +584,11 @@ final class AppViewModel: ObservableObject {
             await switchToRoute(target.origin, kind: target.kind, latencyMs: target.latencyMs, currentReachable: currentStillAlive, showToast: showToastOnSwitch)
         } else {
             if wasRecovering {
-                gateway.resetConnectionsForReconnect()
+                if shouldReset {
+                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false)
+                }
                 bridge.notifyNetworkRecovered()
-                if showToastOnSwitch {
+                if showToastOnSwitch, shouldReset {
                     showToast("已恢复连接\(activeKind.displayName)")
                 }
             }
