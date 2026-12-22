@@ -998,7 +998,7 @@ struct WebViewContainer: UIViewRepresentable {
                 case "appReady":
                     let hex = body["bgHex"] as? String
                     let isDark = body["isDark"] as? Bool
-                    viewModel.markWebAppReady(bgHex: hex, isDark: isDark)
+                    viewModel.updateSavedTheme(bgHex: hex, isDark: isDark)
                 default:
                     break
                 }
@@ -1033,7 +1033,6 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             // Automatically recover if iOS reclaims the background WebContent process.
-            viewModel.onWebContentTerminated()
             webView.reload()
         }
 

@@ -18,8 +18,6 @@ final class AppViewModel: ObservableObject {
     @Published var offlineBundleSizeBytes: Int64 = 0
     @Published var pendingUpdateVersion: String?
     @Published var isCheckingBundleUpdate: Bool = false
-    @Published var showLaunchOverlay: Bool = false
-    @Published var isReconnectingAfterWeakNet: Bool = false
     @Published var savedThemeBgHex: String?
     @Published var savedThemeIsDark: Bool?
 
@@ -39,8 +37,8 @@ final class AppViewModel: ObservableObject {
     private var enteredBackgroundAt: Date?
     private var needsReconnectRecovery = false
     private var shouldResetConnectionsOnRecovery = false
+    private var isReconnectingAfterWeakNet = false
     private var reconnectRetryTask: Task<Void, Never>?
-    private var launchOverlayTimeoutTask: Task<Void, Never>?
     private var lastAPNSReady = false
     private var lastAPNSHint: String?
     private var dismissedPendingVersion: String?
@@ -53,7 +51,6 @@ final class AppViewModel: ObservableObject {
     init() {
         let loaded = ServerConfig.load()
         self.config = loaded
-        self.showLaunchOverlay = loaded.hasAnyRoute
         self.savedThemeBgHex = UserDefaults.standard.string(forKey: Self.themeBgHexKey)
         if UserDefaults.standard.object(forKey: Self.themeIsDarkKey) != nil {
             self.savedThemeIsDark = UserDefaults.standard.bool(forKey: Self.themeIsDarkKey)
@@ -62,9 +59,6 @@ final class AppViewModel: ObservableObject {
         setupObservers()
         setupGatewayCallbacks()
         pathWatcher.start()
-        if self.showLaunchOverlay {
-            scheduleLaunchOverlayTimeout()
-        }
         Task {
             await ensureGatewayStartedAndRecoverIfNeeded()
         }
@@ -88,13 +82,6 @@ final class AppViewModel: ObservableObject {
         Color(uiColor: launchBackgroundUIColor)
     }
 
-    var launchIsDark: Bool {
-        if let isDark = savedThemeIsDark {
-            return isDark
-        }
-        return UITraitCollection.current.userInterfaceStyle == .dark
-    }
-
     func updateSavedTheme(bgHex: String?, isDark: Bool?) {
         var changed = false
         if let hex = bgHex?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -111,36 +98,6 @@ final class AppViewModel: ObservableObject {
         }
         if changed {
             bridge.applyBackgroundColor(launchBackgroundUIColor)
-        }
-    }
-
-    func markWebAppReady(bgHex: String?, isDark: Bool?) {
-        updateSavedTheme(bgHex: bgHex, isDark: isDark)
-        dismissLaunchOverlay()
-    }
-
-    func onWebContentTerminated() {
-        showLaunchOverlay = true
-        scheduleLaunchOverlayTimeout()
-    }
-
-    private func scheduleLaunchOverlayTimeout() {
-        launchOverlayTimeoutTask?.cancel()
-        launchOverlayTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_800_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self?.dismissLaunchOverlay()
-            }
-        }
-    }
-
-    private func dismissLaunchOverlay() {
-        launchOverlayTimeoutTask?.cancel()
-        launchOverlayTimeoutTask = nil
-        guard showLaunchOverlay else { return }
-        withAnimation(.easeOut(duration: 0.22)) {
-            showLaunchOverlay = false
         }
     }
 
@@ -651,7 +608,6 @@ final class AppViewModel: ObservableObject {
 
         // Skip post-auth sync while on login page; clear stale saved session cookie if redirected to login
         if url.path.hasPrefix("/__agy/login") {
-            dismissLaunchOverlay()
             LiveActivityManager.shared.clearSavedSession()
             if let tok = pendingAutoEnrollToken {
                 pendingAutoEnrollToken = nil
