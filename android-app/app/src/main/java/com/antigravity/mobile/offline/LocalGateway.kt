@@ -58,6 +58,7 @@ class LocalGateway(
     @Volatile private var boundPort: Int = 0
     @Volatile private var activeUpstreamOrigin: String? = null
     private val upstreamWaiters = LinkedHashMap<UUID, CompletableDeferred<String?>>()
+    private val routeChangeWaiters = LinkedHashMap<UUID, Pair<String, CompletableDeferred<String?>>>()
     private val activeTasks = ConcurrentHashMap<Int, ActiveHttpTask>()
     private val activeWebSockets = ConcurrentHashMap<UUID, WebSocketTunnelPair>()
     private val lastUpstreamFailureAtMs = AtomicLong(0L)
@@ -71,6 +72,7 @@ class LocalGateway(
     val port: Int get() = boundPort
     val baseOrigin: String get() = "http://127.0.0.1:$boundPort"
     val activeUpstream: String? get() = activeUpstreamOrigin
+    val hasActiveWebSocket: Boolean get() = activeWebSockets.isNotEmpty()
 
     fun url(path: String): String {
         val p = if (path.startsWith("/")) path else "/$path"
@@ -106,6 +108,7 @@ class LocalGateway(
 
     fun stop() {
         val waiters: List<CompletableDeferred<String?>>
+        val routeWaiters: List<CompletableDeferred<String?>>
         val wsToClose: List<WebSocketTunnelPair>
         val tasksToCancel: List<ActiveHttpTask>
         val ss: ServerSocket?
@@ -116,12 +119,15 @@ class LocalGateway(
             activeUpstreamOrigin = null
             waiters = upstreamWaiters.values.toList()
             upstreamWaiters.clear()
+            routeWaiters = routeChangeWaiters.values.map { it.second }
+            routeChangeWaiters.clear()
             wsToClose = activeWebSockets.values.toList()
             activeWebSockets.clear()
             tasksToCancel = activeTasks.values.toList()
         }
         runCatching { ss?.close() }
         waiters.forEach { it.complete(null) }
+        routeWaiters.forEach { it.complete(null) }
         wsToClose.forEach { it.close() }
         tasksToCancel.forEach { cancelHttpTask(it) }
     }
@@ -129,24 +135,38 @@ class LocalGateway(
     // ---- 路由管理 ----
 
     fun failAllWaiters() {
-        val waiters = synchronized(lock) {
-            upstreamWaiters.values.toList().also { upstreamWaiters.clear() }
+        val (waiters, routeWaiters) = synchronized(lock) {
+            val w = upstreamWaiters.values.toList().also { upstreamWaiters.clear() }
+            val rw = routeChangeWaiters.values.map { it.second }.also { routeChangeWaiters.clear() }
+            w to rw
         }
         waiters.forEach { it.complete(null) }
+        routeWaiters.forEach { it.complete(null) }
     }
 
     fun setUpstream(origin: String?) {
         val norm = origin?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
-        val waiters = synchronized(lock) {
+        val (waiters, routeWaiters) = synchronized(lock) {
             activeUpstreamOrigin = norm
             if (norm != null) {
-                upstreamWaiters.values.toList().also { upstreamWaiters.clear() }
+                val w: List<CompletableDeferred<String?>> = upstreamWaiters.values.toList().also { upstreamWaiters.clear() }
+                val rw: MutableList<CompletableDeferred<String?>> = mutableListOf()
+                val iter = routeChangeWaiters.entries.iterator()
+                while (iter.hasNext()) {
+                    val e = iter.next()
+                    if (!e.value.first.equals(norm, ignoreCase = true)) {
+                        rw.add(e.value.second)
+                        iter.remove()
+                    }
+                }
+                w to (rw as List<CompletableDeferred<String?>>)
             } else {
-                emptyList()
+                emptyList<CompletableDeferred<String?>>() to emptyList<CompletableDeferred<String?>>()
             }
         }
         if (norm != null) {
             waiters.forEach { it.complete(norm) }
+            routeWaiters.forEach { it.complete(norm) }
         }
     }
 
@@ -154,6 +174,7 @@ class LocalGateway(
     fun switchUpstream(origin: String) {
         val norm = origin.trim().trimEnd('/')
         val waiters: List<CompletableDeferred<String?>>
+        val routeWaiters: List<CompletableDeferred<String?>>
         val wsToClose: List<WebSocketTunnelPair>
         val tasksToCancel: List<ActiveHttpTask>
         synchronized(lock) {
@@ -161,6 +182,16 @@ class LocalGateway(
             activeUpstreamOrigin = norm
             waiters = upstreamWaiters.values.toList()
             upstreamWaiters.clear()
+            routeWaiters = mutableListOf<CompletableDeferred<String?>>().also { rw ->
+                val iter = routeChangeWaiters.entries.iterator()
+                while (iter.hasNext()) {
+                    val e = iter.next()
+                    if (!e.value.first.equals(norm, ignoreCase = true)) {
+                        rw.add(e.value.second)
+                        iter.remove()
+                    }
+                }
+            }
             if (changed) {
                 wsToClose = activeWebSockets.values.toList()
                 activeWebSockets.clear()
@@ -171,6 +202,7 @@ class LocalGateway(
             }
         }
         waiters.forEach { it.complete(norm) }
+        routeWaiters.forEach { it.complete(norm) }
         wsToClose.forEach { it.close() }
         tasksToCancel.forEach { cancelHttpTask(it) }
     }
@@ -190,10 +222,12 @@ class LocalGateway(
     /**
      * 清理僵死 WebSocket 隧道与超时非静态 HTTP 请求，不切换 upstream、不误杀新鲜 CSS/JS 下载。
      */
-    fun resetConnectionsForReconnect(minTaskAgeMs: Long = 0L, includeStaticAssets: Boolean = false) {
+    fun resetConnectionsForReconnect(minTaskAgeMs: Long = 0L, includeStaticAssets: Boolean = false, forceCloseWebSockets: Boolean = true) {
         val now = System.currentTimeMillis()
         val wsToClose = synchronized(lock) {
-            activeWebSockets.values.toList().also { activeWebSockets.clear() }
+            val lastWs = lastInboundWSActivityAtMs.get()
+            val shouldCloseWS = forceCloseWebSockets || lastWs == 0L || now - lastWs >= 5_000L
+            if (shouldCloseWS) activeWebSockets.values.toList().also { activeWebSockets.clear() } else emptyList()
         }
         val tasksToCancel = activeTasks.values.filter { task ->
             if (!includeStaticAssets && task.isCacheableCandidate) return@filter false
@@ -220,6 +254,27 @@ class LocalGateway(
         val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
         if (result == null) {
             synchronized(lock) { upstreamWaiters.remove(waiterId) }
+        }
+        return result
+    }
+
+    suspend fun waitForDifferentUpstream(excludedOrigin: String, timeoutMs: Long = 1_800L): String? {
+        activeUpstreamOrigin?.takeIf { it.isNotEmpty() && !it.equals(excludedOrigin, ignoreCase = true) }?.let { return it }
+        val waiterId = UUID.randomUUID()
+        val deferred = CompletableDeferred<String?>()
+        val immediate = synchronized(lock) {
+            val cur = activeUpstreamOrigin?.takeIf { it.isNotEmpty() && !it.equals(excludedOrigin, ignoreCase = true) }
+            if (cur != null) {
+                cur
+            } else {
+                routeChangeWaiters[waiterId] = excludedOrigin to deferred
+                null
+            }
+        }
+        if (immediate != null) return immediate
+        val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
+        if (result == null) {
+            synchronized(lock) { routeChangeWaiters.remove(waiterId) }
         }
         return result
     }
@@ -569,149 +624,202 @@ class LocalGateway(
     // ---- WebSocket 原始字节双向透传 ----
 
     private fun handleWebSocketUpgrade(req: ParsedHTTPRequest, clientSocket: Socket, clientOutput: OutputStream) {
-        val upstreamOrigin = runCatching {
-            kotlinx.coroutines.runBlocking { waitForUpstream(5_000L) }
-        }.getOrNull()
-        if (upstreamOrigin.isNullOrEmpty()) {
-            sendSimpleResponse(clientOutput, 503, "Service Unavailable", "Upstream unavailable", close = true)
-            runCatching { clientSocket.close() }
-            return
-        }
-        if (!ServerConfig.isCleartextAllowed(upstreamOrigin)) {
-            sendSimpleResponse(clientOutput, 502, "Bad Gateway", "Cleartext upstream disallowed", close = true)
-            runCatching { clientSocket.close() }
-            return
-        }
-        val uri = try { URI(upstreamOrigin) } catch (_: Exception) {
-            sendSimpleResponse(clientOutput, 502, "Bad Gateway", "Invalid upstream", close = true)
-            runCatching { clientSocket.close() }
-            return
-        }
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host.orEmpty()
-        if (host.isEmpty()) {
-            sendSimpleResponse(clientOutput, 502, "Bad Gateway", "Invalid upstream", close = true)
-            runCatching { clientSocket.close() }
-            return
-        }
-        val isTLS = scheme == "https"
-        val port = if (uri.port != -1) uri.port else if (isTLS) 443 else 80
-
-        val upstreamSocket = try {
-            val raw = Socket()
-            raw.tcpNoDelay = true
-            raw.connect(InetSocketAddress(host, port), 8_000)
-            raw.soTimeout = 8_000
-            if (isTLS) {
-                val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
-                (sslFactory.createSocket(raw, host, port, true) as SSLSocket).apply {
-                    val params = sslParameters
-                    params.serverNames = listOf(SNIHostName(host))
-                    // 强制 ALPN http/1.1，避免 HTTP/2 导致 Upgrade: websocket 失效
-                    params.applicationProtocols = arrayOf("http/1.1")
-                    sslParameters = params
-                    startHandshake()
+        // 控制初始等待/建连/握手在 main.js 的 4s dialTimeoutMs 内，并支持一次透明的故障转移重试。
+        var failedOrigin: String? = null
+        var attempt = 0
+        while (attempt < 2) {
+            val upstreamOrigin = runCatching {
+                kotlinx.coroutines.runBlocking {
+                    if (attempt == 0) waitForUpstream(3_200L)
+                    else failedOrigin?.let { waitForDifferentUpstream(it, 1_800L) }
                 }
-            } else {
-                raw
+            }.getOrNull()
+            attempt += 1
+
+            if (upstreamOrigin.isNullOrEmpty()) {
+                sendSimpleResponse(clientOutput, 503, "Service Unavailable", "Upstream unavailable", close = true)
+                runCatching { clientSocket.close() }
+                return
             }
-        } catch (_: Throwable) {
-            emitUpstreamFailure(upstreamOrigin)
-            sendSimpleResponse(clientOutput, 502, "Bad Gateway", "WebSocket upstream unreachable", close = true)
-            runCatching { clientSocket.close() }
-            return
-        }
+            if (!ServerConfig.isCleartextAllowed(upstreamOrigin)) {
+                sendSimpleResponse(clientOutput, 502, "Bad Gateway", "Cleartext upstream disallowed", close = true)
+                runCatching { clientSocket.close() }
+                return
+            }
+            val uri = try { URI(upstreamOrigin) } catch (_: Exception) {
+                sendSimpleResponse(clientOutput, 502, "Bad Gateway", "Invalid upstream", close = true)
+                runCatching { clientSocket.close() }
+                return
+            }
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host.orEmpty()
+            if (host.isEmpty()) {
+                sendSimpleResponse(clientOutput, 502, "Bad Gateway", "Invalid upstream", close = true)
+                runCatching { clientSocket.close() }
+                return
+            }
+            val isTLS = scheme == "https"
+            val port = if (uri.port != -1) uri.port else if (isTLS) 443 else 80
+            val isLAN = ServerConfig.isLANOrigin(upstreamOrigin)
+            val dialTimeoutMs = if (isLAN) 800 else 2_200
+            val hsTimeoutMs = if (isLAN) 1_200 else 2_200
 
-        if (!activeUpstreamOrigin.equals(upstreamOrigin, ignoreCase = true)) {
-            runCatching { upstreamSocket.close() }
-            runCatching { clientSocket.close() }
-            return
-        }
-
-        val hostHeader = if ((isTLS && port == 443) || (!isTLS && port == 80)) host else "$host:$port"
-        val hs = StringBuilder()
-        hs.append("GET ").append(req.target).append(" HTTP/1.1\r\n")
-        hs.append("Host: ").append(hostHeader).append("\r\n")
-        hs.append("Origin: ").append(upstreamOrigin).append("\r\n")
-        hs.append("Referer: ").append(upstreamOrigin).append("/\r\n")
-        hs.append("Connection: Upgrade\r\n")
-        hs.append("Upgrade: websocket\r\n")
-        val skipWs = setOf("host", "origin", "referer", "connection", "upgrade", "cookie")
-        for ((name, value) in req.headers) {
-            val lower = name.lowercase()
-            if (lower in skipWs || lower.startsWith("sec-fetch-")) continue
-            hs.append(name).append(": ").append(value).append("\r\n")
-        }
-        buildUpstreamCookieHeader(req.headerValues("Cookie"), req.isSidecarCapabilityRequest)?.let {
-            hs.append("Cookie: ").append(it).append("\r\n")
-        }
-        hs.append("\r\n")
-
-        val upIn: InputStream
-        val upOut: OutputStream
-        val headerResult = try {
-            upOut = upstreamSocket.getOutputStream()
-            upOut.write(hs.toString().toByteArray(Charsets.UTF_8))
-            upOut.flush()
-            upIn = upstreamSocket.getInputStream()
-            BufferedSocketReader(upIn, ByteArray(0)).readHeaders(MAX_HEADER_BYTES)
-        } catch (_: Throwable) {
-            runCatching { upstreamSocket.close() }
-            runCatching { clientSocket.close() }
-            emitUpstreamFailure(upstreamOrigin)
-            return
-        }
-
-        if (headerResult == null) {
-            runCatching { upstreamSocket.close() }
-            sendSimpleResponse(clientOutput, 502, "Bad Gateway", "WebSocket handshake failed", close = true)
-            runCatching { clientSocket.close() }
-            emitUpstreamFailure(upstreamOrigin)
-            return
-        }
-
-        if (!activeUpstreamOrigin.equals(upstreamOrigin, ignoreCase = true)) {
-            runCatching { upstreamSocket.close() }
-            runCatching { clientSocket.close() }
-            return
-        }
-
-        val statusLine = String(headerResult.headerBytes, Charsets.ISO_8859_1).substringBefore("\r\n")
-        try {
-            synchronized(clientOutput) {
-                clientOutput.write(headerResult.headerBytes)
-                clientOutput.write(HEADER_END)
-                if (headerResult.leftover.isNotEmpty()) {
-                    clientOutput.write(headerResult.leftover)
+            val upstreamSocket = try {
+                val raw = Socket()
+                raw.tcpNoDelay = true
+                raw.connect(InetSocketAddress(host, port), dialTimeoutMs)
+                raw.soTimeout = hsTimeoutMs
+                if (isTLS) {
+                    val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                    (sslFactory.createSocket(raw, host, port, true) as SSLSocket).apply {
+                        val params = sslParameters
+                        params.serverNames = listOf(SNIHostName(host))
+                        // 强制 ALPN http/1.1，避免 HTTP/2 导致 Upgrade: websocket 失效
+                        params.applicationProtocols = arrayOf("http/1.1")
+                        sslParameters = params
+                        startHandshake()
+                    }
+                } else {
+                    raw
                 }
-                clientOutput.flush()
+            } catch (_: Throwable) {
+                emitUpstreamFailure(upstreamOrigin)
+                if (attempt < 2) {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                sendSimpleResponse(clientOutput, 502, "Bad Gateway", "WebSocket upstream unreachable", close = true)
+                runCatching { clientSocket.close() }
+                return
             }
-        } catch (_: Throwable) {
-            runCatching { upstreamSocket.close() }
-            runCatching { clientSocket.close() }
+
+            val curAfterDial = activeUpstreamOrigin
+            if (curAfterDial != null && !curAfterDial.equals(upstreamOrigin, ignoreCase = true)) {
+                runCatching { upstreamSocket.close() }
+                if (attempt < 2) {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                runCatching { clientSocket.close() }
+                return
+            }
+
+            val hostHeader = if ((isTLS && port == 443) || (!isTLS && port == 80)) host else "$host:$port"
+            val hs = StringBuilder()
+            hs.append("GET ").append(req.target).append(" HTTP/1.1\r\n")
+            hs.append("Host: ").append(hostHeader).append("\r\n")
+            hs.append("Origin: ").append(upstreamOrigin).append("\r\n")
+            hs.append("Referer: ").append(upstreamOrigin).append("/\r\n")
+            hs.append("Connection: Upgrade\r\n")
+            hs.append("Upgrade: websocket\r\n")
+            val skipWs = setOf("host", "origin", "referer", "connection", "upgrade", "cookie")
+            for ((name, value) in req.headers) {
+                val lower = name.lowercase()
+                if (lower in skipWs || lower.startsWith("sec-fetch-")) continue
+                hs.append(name).append(": ").append(value).append("\r\n")
+            }
+            buildUpstreamCookieHeader(req.headerValues("Cookie"), req.isSidecarCapabilityRequest)?.let {
+                hs.append("Cookie: ").append(it).append("\r\n")
+            }
+            hs.append("\r\n")
+
+            val upIn: InputStream
+            val upOut: OutputStream
+            val headerResult = try {
+                upOut = upstreamSocket.getOutputStream()
+                upOut.write(hs.toString().toByteArray(Charsets.UTF_8))
+                upOut.flush()
+                upIn = upstreamSocket.getInputStream()
+                BufferedSocketReader(upIn, ByteArray(0)).readHeaders(MAX_HEADER_BYTES)
+            } catch (_: Throwable) {
+                runCatching { upstreamSocket.close() }
+                emitUpstreamFailure(upstreamOrigin)
+                if (attempt < 2) {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                runCatching { clientSocket.close() }
+                return
+            }
+
+            if (headerResult == null) {
+                runCatching { upstreamSocket.close() }
+                emitUpstreamFailure(upstreamOrigin)
+                if (attempt < 2) {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                sendSimpleResponse(clientOutput, 502, "Bad Gateway", "WebSocket handshake failed", close = true)
+                runCatching { clientSocket.close() }
+                return
+            }
+
+            val curAfterHs = activeUpstreamOrigin
+            if (curAfterHs != null && !curAfterHs.equals(upstreamOrigin, ignoreCase = true)) {
+                runCatching { upstreamSocket.close() }
+                if (attempt < 2) {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                runCatching { clientSocket.close() }
+                return
+            }
+
+            val statusLine = String(headerResult.headerBytes, Charsets.ISO_8859_1).substringBefore("\r\n")
+            if (statusLine.contains(" 401 ") && !req.isSidecarCapabilityRequest) {
+                sessionDeleter()
+                onAuthExpired?.invoke()
+            }
+            val isServerError = statusLine.contains(" 500 ") ||
+                statusLine.contains(" 502 ") ||
+                statusLine.contains(" 503 ") ||
+                statusLine.contains(" 504 ")
+            if (isServerError) {
+                emitUpstreamFailure(upstreamOrigin)
+                if (attempt < 2) {
+                    runCatching { upstreamSocket.close() }
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+            }
+
+            try {
+                synchronized(clientOutput) {
+                    clientOutput.write(headerResult.headerBytes)
+                    clientOutput.write(HEADER_END)
+                    if (headerResult.leftover.isNotEmpty()) {
+                        clientOutput.write(headerResult.leftover)
+                    }
+                    clientOutput.flush()
+                }
+            } catch (_: Throwable) {
+                runCatching { upstreamSocket.close() }
+                runCatching { clientSocket.close() }
+                return
+            }
+
+            if (!statusLine.contains(" 101 ")) {
+                runCatching { upstreamSocket.close() }
+                runCatching { clientSocket.close() }
+                return
+            }
+
+            runCatching { upstreamSocket.soTimeout = 0 }
+            runCatching { clientSocket.soTimeout = 0 }
+
+            val tunnelId = UUID.randomUUID()
+            val pair = WebSocketTunnelPair(clientSocket, upstreamSocket)
+            activeWebSockets[tunnelId] = pair
+            lastInboundWSActivityAtMs.set(System.currentTimeMillis())
+
+            val cleanup = {
+                activeWebSockets.remove(tunnelId)?.close() ?: pair.close()
+            }
+
+            executor.execute { pumpRaw(clientSocket.getInputStream(), upOut, isInbound = false, cleanup) }
+            executor.execute { pumpRaw(upIn, clientOutput, isInbound = true, cleanup) }
             return
         }
-
-        if (!statusLine.contains(" 101 ")) {
-            runCatching { upstreamSocket.close() }
-            runCatching { clientSocket.close() }
-            return
-        }
-
-        runCatching { upstreamSocket.soTimeout = 0 }
-        runCatching { clientSocket.soTimeout = 0 }
-
-        val tunnelId = UUID.randomUUID()
-        val pair = WebSocketTunnelPair(clientSocket, upstreamSocket)
-        activeWebSockets[tunnelId] = pair
-        lastInboundWSActivityAtMs.set(System.currentTimeMillis())
-
-        val cleanup = {
-            activeWebSockets.remove(tunnelId)?.close() ?: pair.close()
-        }
-
-        executor.execute { pumpRaw(clientSocket.getInputStream(), upOut, isInbound = false, cleanup) }
-        executor.execute { pumpRaw(upIn, clientOutput, isInbound = true, cleanup) }
     }
 
     private fun pumpRaw(src: InputStream, dst: OutputStream, isInbound: Boolean, onDone: () -> Unit) {
@@ -739,7 +847,7 @@ class LocalGateway(
     private fun emitUpstreamFailure(origin: String) {
         val now = System.currentTimeMillis()
         val prev = lastUpstreamFailureAtMs.get()
-        if (now - prev >= 2_000L && lastUpstreamFailureAtMs.compareAndSet(prev, now)) {
+        if (now - prev >= 800L && lastUpstreamFailureAtMs.compareAndSet(prev, now)) {
             onUpstreamFailed?.invoke(origin)
         }
     }

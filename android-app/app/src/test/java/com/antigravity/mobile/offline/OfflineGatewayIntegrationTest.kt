@@ -506,6 +506,21 @@ class OfflineGatewayIntegrationTest {
             val (slowCode, slowBody) = slowCss.await()
             assertEquals(200, slowCode)
             assertTrue(slowBody.contains(".ok{opacity:1}"))
+
+            // 15. Transparent in-call WebSocket failover retry (dead origin -> onUpstreamFailed -> switchUpstream(B))
+            gateway.setUpstream("http://127.0.0.1:1")
+            gateway.onUpstreamFailed = { failedOrigin ->
+                if (failedOrigin == "http://127.0.0.1:1") {
+                    thread(isDaemon = true) {
+                        Thread.sleep(80)
+                        gateway.switchUpstream(srvB.origin)
+                    }
+                }
+            }
+            val (wsF, msgF) = wsExchange(localPort, gateway.gateToken, "failover")
+            assertTrue("expected B:failover in: $msgF", msgF.startsWith("B:failover|"))
+            gateway.onUpstreamFailed = null
+            wsF.close()
         } finally {
             gateway.stop()
             srvA.close()

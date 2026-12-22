@@ -81,7 +81,7 @@ final class AppViewModel: ObservableObject {
                 if self.isInForeground {
                     self.scheduleReconnectRetryLoop()
                 }
-                guard !self.isRouting, Date().timeIntervalSince(self.lastRouteCheckAt) >= 2.0 else { return }
+                guard !self.isRouting, Date().timeIntervalSince(self.lastRouteCheckAt) >= 0.8 else { return }
                 await self.evaluateAndConnect(forceSwitch: true, showToastOnSwitch: true)
             }
         }
@@ -400,8 +400,13 @@ final class AppViewModel: ObservableObject {
                 isOffline = true
             } else if activeOrigin == nil {
                 isOffline = true
-            } else if !wasAlreadyRetrying {
-                showToast("当前网络暂不可达，正在自动重试…")
+            } else {
+                if !gateway.hasActiveWebSocket {
+                    gateway.failAllWaiters()
+                }
+                if !wasAlreadyRetrying {
+                    showToast("当前网络暂不可达，正在自动重试…")
+                }
             }
             scheduleReconnectRetryLoop()
             return
@@ -455,7 +460,7 @@ final class AppViewModel: ObservableObject {
                 gateway.setUpstream(target.origin)
             } else if wasRecovering {
                 if shouldReset {
-                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false)
+                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false, forceCloseWebSockets: false)
                 }
                 bridge.notifyNetworkRecovered()
                 if showToastOnSwitch, shouldReset, let ms = target.latencyMs {
@@ -486,7 +491,7 @@ final class AppViewModel: ObservableObject {
         } else {
             if wasRecovering {
                 if shouldReset {
-                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false)
+                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false, forceCloseWebSockets: false)
                 }
                 bridge.notifyNetworkRecovered()
                 if showToastOnSwitch, shouldReset {

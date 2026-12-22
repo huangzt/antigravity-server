@@ -163,7 +163,7 @@ class AppViewModel(private val app: Application) {
                 if (isInForeground) {
                     scheduleReconnectRetryLoop()
                 }
-                if (!s.isRouting && now() - lastRouteCheckAtMs >= 2_000L) {
+                if (!s.isRouting && now() - lastRouteCheckAtMs >= 800L) {
                     evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true)
                 }
             }
@@ -467,7 +467,10 @@ class AppViewModel(private val app: Application) {
                     }
                     !hasLoadedInitialPage && !bundleStore.hasActiveBundle -> _state.update { it.copy(isOffline = true) }
                     active == null -> _state.update { it.copy(isOffline = true) }
-                    !wasAlreadyRetrying -> showToast("当前网络暂不可达，正在自动重试…")
+                    else -> {
+                        if (!gateway.hasActiveWebSocket) gateway.failAllWaiters()
+                        if (!wasAlreadyRetrying) showToast("当前网络暂不可达，正在自动重试…")
+                    }
                 }
                 scheduleReconnectRetryLoop()
                 return
@@ -513,7 +516,7 @@ class AppViewModel(private val app: Application) {
                     gateway.setUpstream(target.origin)
                 } else if (wasRecovering) {
                     if (shouldReset) {
-                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false)
+                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
                     }
                     send(WebCommand.NotifyNetworkRecovered)
                     if (showToastOnSwitch && shouldReset && target.latencyMs != null) {
@@ -539,7 +542,7 @@ class AppViewModel(private val app: Application) {
             } else {
                 if (wasRecovering) {
                     if (shouldReset) {
-                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false)
+                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
                     }
                     send(WebCommand.NotifyNetworkRecovered)
                     if (showToastOnSwitch && shouldReset) {

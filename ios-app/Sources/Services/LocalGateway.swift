@@ -324,6 +324,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private var boundPort: UInt16 = 0
     private var activeUpstreamOrigin: String?
     private var upstreamWaiters: [UUID: OnceContinuation<String?, Never>] = [:]
+    private var routeChangeWaiters: [UUID: (excluded: String, cont: OnceContinuation<String?, Never>)] = [:]
     private var activeTasks: [Int: (task: URLSessionDataTask, ctx: ProxyTaskContext)] = [:]
     private var activeWebSockets: [UUID: WebSocketTunnelPair] = [:]
     private var lastUpstreamFailureAt: Date = .distantPast
@@ -359,6 +360,10 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 
     var activeUpstream: String? {
         lock.withLock { activeUpstreamOrigin }
+    }
+
+    var hasActiveWebSocket: Bool {
+        lock.withLock { !activeWebSockets.isEmpty }
     }
 
     func url(forPath path: String) -> URL? {
@@ -433,6 +438,12 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                         }
                     }
                     once.resume(throwing: LocalGatewayError.invalidPort)
+                case .waiting:
+                    self.lock.withLock {
+                        if self.listener === newListener {
+                            self.isListenerReady = false
+                        }
+                    }
                 default:
                     break
                 }
@@ -442,20 +453,23 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     }
 
     func stop() {
-        let snapshot: (listener: NWListener?, waiters: [OnceContinuation<String?, Never>], wsPairs: [WebSocketTunnelPair], tasks: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
+        let snapshot: (listener: NWListener?, waiters: [OnceContinuation<String?, Never>], routeWaiters: [OnceContinuation<String?, Never>], wsPairs: [WebSocketTunnelPair], tasks: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
             let l = listener
             listener = nil
             isListenerReady = false
             let waiters = Array(upstreamWaiters.values)
             upstreamWaiters.removeAll()
+            let routeWaiters = routeChangeWaiters.values.map(\.cont)
+            routeChangeWaiters.removeAll()
             let wsPairs = Array(activeWebSockets.values)
             activeWebSockets.removeAll()
             let tasks = Array(activeTasks.values)
-            return (l, waiters, wsPairs, tasks)
+            return (l, waiters, routeWaiters, wsPairs, tasks)
         }
 
         snapshot.listener?.cancel()
         for w in snapshot.waiters { w.resume(returning: nil) }
+        for w in snapshot.routeWaiters { w.resume(returning: nil) }
         for pair in snapshot.wsPairs {
             pair.client.cancel()
             pair.upstream.cancel()
@@ -471,32 +485,37 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     // MARK: - Upstream Route Management
 
     func failAllWaiters() {
-        let waiters: [OnceContinuation<String?, Never>] = lock.withLock {
+        let snapshot: (waiters: [OnceContinuation<String?, Never>], routeWaiters: [OnceContinuation<String?, Never>]) = lock.withLock {
             let w = Array(upstreamWaiters.values)
             upstreamWaiters.removeAll()
-            return w
+            let rw = routeChangeWaiters.values.map(\.cont)
+            routeChangeWaiters.removeAll()
+            return (w, rw)
         }
-        for w in waiters {
-            w.resume(returning: nil)
-        }
+        for w in snapshot.waiters { w.resume(returning: nil) }
+        for w in snapshot.routeWaiters { w.resume(returning: nil) }
     }
 
     func setUpstream(_ origin: String?) {
         let normalized = origin.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
-        let waiters: [OnceContinuation<String?, Never>] = lock.withLock {
+        let snapshot: (waiters: [OnceContinuation<String?, Never>], routeWaiters: [OnceContinuation<String?, Never>]) = lock.withLock {
             activeUpstreamOrigin = normalized
-            if normalized != nil {
-                let w = Array(upstreamWaiters.values)
-                upstreamWaiters.removeAll()
-                return w
+            guard let normalized, !normalized.isEmpty else {
+                return ([], [])
             }
-            return []
+            let w = Array(upstreamWaiters.values)
+            upstreamWaiters.removeAll()
+            var rw: [OnceContinuation<String?, Never>] = []
+            for (id, entry) in routeChangeWaiters where entry.excluded.caseInsensitiveCompare(normalized) != .orderedSame {
+                rw.append(entry.cont)
+                routeChangeWaiters.removeValue(forKey: id)
+            }
+            return (w, rw)
         }
 
-        if let normalized {
-            for w in waiters {
-                w.resume(returning: normalized)
-            }
+        if let normalized, !normalized.isEmpty {
+            for w in snapshot.waiters { w.resume(returning: normalized) }
+            for w in snapshot.routeWaiters { w.resume(returning: normalized) }
         }
     }
 
@@ -505,11 +524,16 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     /// transparently over the new route without reloading the page.
     func switchUpstream(to origin: String) {
         let normalized = origin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let snapshot: (waiters: [OnceContinuation<String?, Never>], wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
+        let snapshot: (waiters: [OnceContinuation<String?, Never>], routeWaiters: [OnceContinuation<String?, Never>], wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
             let changed = (activeUpstreamOrigin?.caseInsensitiveCompare(normalized) != .orderedSame)
             activeUpstreamOrigin = normalized
             let waiters = Array(upstreamWaiters.values)
             upstreamWaiters.removeAll()
+            var routeWaiters: [OnceContinuation<String?, Never>] = []
+            for (id, entry) in routeChangeWaiters where entry.excluded.caseInsensitiveCompare(normalized) != .orderedSame {
+                routeWaiters.append(entry.cont)
+                routeChangeWaiters.removeValue(forKey: id)
+            }
 
             var wsToClose: [WebSocketTunnelPair] = []
             var tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)] = []
@@ -520,12 +544,11 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                     tasksToCancel.append(entry)
                 }
             }
-            return (waiters, wsToClose, tasksToCancel)
+            return (waiters, routeWaiters, wsToClose, tasksToCancel)
         }
 
-        for w in snapshot.waiters {
-            w.resume(returning: normalized)
-        }
+        for w in snapshot.waiters { w.resume(returning: normalized) }
+        for w in snapshot.routeWaiters { w.resume(returning: normalized) }
         for pair in snapshot.wsToClose {
             pair.client.cancel()
             pair.upstream.cancel()
@@ -563,11 +586,14 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     /// Drops zombie WebSocket tunnels and cancels stale/non-static HTTP tasks
     /// without changing the active upstream origin, killing fresh CSS/JS fetches,
     /// or reloading WKWebView.
-    func resetConnectionsForReconnect(minTaskAge: TimeInterval = 0, includeStaticAssets: Bool = false) {
+    func resetConnectionsForReconnect(minTaskAge: TimeInterval = 0, includeStaticAssets: Bool = false, forceCloseWebSockets: Bool = true) {
         let now = Date()
         let snapshot: (wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)], hasRemainingTasks: Bool) = lock.withLock {
-            let ws = Array(activeWebSockets.values)
-            activeWebSockets.removeAll()
+            let shouldCloseWS = forceCloseWebSockets || now.timeIntervalSince(lastInboundWSActivityAt) >= 5.0
+            let ws = shouldCloseWS ? Array(activeWebSockets.values) : []
+            if shouldCloseWS {
+                activeWebSockets.removeAll()
+            }
             var tasks: [(task: URLSessionDataTask, ctx: ProxyTaskContext)] = []
             for (_, entry) in activeTasks {
                 if !includeStaticAssets && entry.ctx.isCacheableCandidate {
@@ -618,6 +644,37 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             connectionQueue.asyncAfter(deadline: .now() + timeout) { [weak self] in
                 _ = self?.lock.withLock {
                     self?.upstreamWaiters.removeValue(forKey: waiterId)
+                }
+                once.resume(returning: nil)
+            }
+        }
+    }
+
+    func waitForDifferentUpstream(than excludedOrigin: String, timeout: TimeInterval = 1.8) async -> String? {
+        if let cur = lock.withLock({ activeUpstreamOrigin }),
+           !cur.isEmpty,
+           cur.caseInsensitiveCompare(excludedOrigin) != .orderedSame {
+            return cur
+        }
+        return await withCheckedContinuation { cont in
+            let once = OnceContinuation<String?, Never>(cont)
+            let waiterId = UUID()
+            let immediate: String? = lock.withLock {
+                if let cur = activeUpstreamOrigin,
+                   !cur.isEmpty,
+                   cur.caseInsensitiveCompare(excludedOrigin) != .orderedSame {
+                    return cur
+                }
+                routeChangeWaiters[waiterId] = (excludedOrigin, once)
+                return nil
+            }
+            if let immediate {
+                once.resume(returning: immediate)
+                return
+            }
+            connectionQueue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                _ = self?.lock.withLock {
+                    self?.routeChangeWaiters.removeValue(forKey: waiterId)
                 }
                 once.resume(returning: nil)
             }
@@ -683,10 +740,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 
             // Offline fast-path for GET / HEAD.
             if req.method == "GET" || req.method == "HEAD" {
-                let accept = req.header("Accept") ?? ""
-                if accept.contains("text/html"),
-                   !req.pathOnly.hasPrefix("/__agy/"),
-                   !Self.hasStaticExtension(req.pathOnly),
+                if Self.isOfflineHTMLCandidate(req),
                    bundleStore.hasActiveBundle,
                    SessionCookieStore.shared.load() != nil,
                    let html = bundleStore.cachedHTML() {
@@ -1036,151 +1090,206 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     // MARK: - Raw Byte-Stream WebSocket Tunnel
 
     private func handleWebSocketUpgrade(_ req: ParsedHTTPRequest, clientConn: NWConnection) async {
-        guard let upstreamOrigin = await waitForUpstream(timeout: 5.0) else {
-            await Self.sendSimpleResponse(on: clientConn, status: 503, reason: "Service Unavailable", body: "Upstream unavailable", close: true)
-            clientConn.cancel()
-            return
-        }
-        guard let comps = URLComponents(string: upstreamOrigin),
-              let scheme = comps.scheme?.lowercased(),
-              let host = comps.host, !host.isEmpty else {
-            await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "Invalid upstream", close: true)
-            clientConn.cancel()
-            return
-        }
+        // Keep initial wait + dial + handshake inside main.js's 4s dialTimeoutMs, and
+        // allow one transparent in-call failover retry if AppViewModel switches routes.
+        var failedOrigin: String?
+        var attempt = 0
 
-        let isTLS = (scheme == "https")
-        let portNum = comps.port ?? (isTLS ? 443 : 80)
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(portNum)) else {
-            await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "Invalid port", close: true)
-            clientConn.cancel()
-            return
-        }
-
-        let params: NWParameters
-        if isTLS {
-            let tlsOpts = NWProtocolTLS.Options()
-            // Force HTTP/1.1 ALPN so WebSocket Upgrade never negotiates HTTP/2.
-            sec_protocol_options_add_tls_application_protocol(tlsOpts.securityProtocolOptions, "http/1.1")
-            params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
-        } else {
-            params = NWParameters.tcp
-        }
-
-        let upstreamConn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
-        do {
-            try await connectUpstream(upstreamConn, timeout: 8.0)
-        } catch {
-            upstreamConn.cancel()
-            emitUpstreamFailure(upstreamOrigin)
-            await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "WebSocket upstream unreachable", close: true)
-            clientConn.cancel()
-            return
-        }
-
-        // Abort stale tunnel if route switched while TCP/TLS handshake was in flight.
-        if activeUpstream?.caseInsensitiveCompare(upstreamOrigin) != .orderedSame {
-            upstreamConn.cancel()
-            clientConn.cancel()
-            return
-        }
-
-        let defaultPort = isTLS ? 443 : 80
-        let hostHeader = (portNum == defaultPort) ? host : "\(host):\(portNum)"
-        var hs = "GET \(req.target) HTTP/1.1\r\n"
-        hs += "Host: \(hostHeader)\r\n"
-        hs += "Origin: \(upstreamOrigin)\r\n"
-        hs += "Upgrade: websocket\r\n"
-        hs += "Connection: Upgrade\r\n"
-
-        for name in ["Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions", "User-Agent"] {
-            if let val = req.header(name), !val.isEmpty {
-                hs += "\(name): \(val)\r\n"
-            }
-        }
-        if let cookieHeader = buildUpstreamCookieHeader(from: req.headerValues("Cookie"), isSidecar: req.isSidecarCapabilityRequest) {
-            hs += "Cookie: \(cookieHeader)\r\n"
-        }
-        hs += "\r\n"
-
-        do {
-            try await Self.sendAll(Data(hs.utf8), on: upstreamConn)
-        } catch {
-            upstreamConn.cancel()
-            clientConn.cancel()
-            emitUpstreamFailure(upstreamOrigin)
-            return
-        }
-
-        let handshakeTimeout = DispatchWorkItem {
-            upstreamConn.cancel()
-        }
-        connectionQueue.asyncAfter(deadline: .now() + 8.0, execute: handshakeTimeout)
-        let reader = BufferedNWReader(connection: upstreamConn)
-        let headerResult = (try? await reader.readHeaders()) ?? nil
-        handshakeTimeout.cancel()
-
-        guard let (respHeaderData, trailingBytes) = headerResult else {
-            upstreamConn.cancel()
-            await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "WebSocket handshake failed", close: true)
-            clientConn.cancel()
-            emitUpstreamFailure(upstreamOrigin)
-            return
-        }
-
-        if activeUpstream?.caseInsensitiveCompare(upstreamOrigin) != .orderedSame {
-            upstreamConn.cancel()
-            clientConn.cancel()
-            return
-        }
-
-        let headerText = String(decoding: respHeaderData, as: UTF8.self)
-        let statusLine = headerText.split(separator: "\r\n", maxSplits: 1).first.map(String.init) ?? ""
-        if statusLine.contains(" 401 ") && !req.isSidecarCapabilityRequest {
-            SessionCookieStore.shared.delete()
-            onAuthExpired?()
-        }
-
-        var rawResp = respHeaderData
-        rawResp.append(Data("\r\n\r\n".utf8))
-        if !trailingBytes.isEmpty {
-            rawResp.append(trailingBytes)
-        }
-        do {
-            try await Self.sendAll(rawResp, on: clientConn)
-        } catch {
-            upstreamConn.cancel()
-            clientConn.cancel()
-            return
-        }
-
-        guard statusLine.contains(" 101 ") else {
-            upstreamConn.cancel()
-            clientConn.cancel()
-            return
-        }
-
-        let tunnelId = UUID()
-        lock.withLock {
-            activeWebSockets[tunnelId] = WebSocketTunnelPair(client: clientConn, upstream: upstreamConn)
-            lastInboundWSActivityAt = Date()
-        }
-
-        let cleanup: @Sendable () -> Void = { [weak self] in
-            let pair = self?.lock.withLock {
-                self?.activeWebSockets.removeValue(forKey: tunnelId)
-            }
-            if let pair {
-                pair.client.cancel()
-                pair.upstream.cancel()
+        while attempt < 2 {
+            let upstreamOrigin: String?
+            if attempt == 0 {
+                upstreamOrigin = await waitForUpstream(timeout: 3.2)
+            } else if let failed = failedOrigin {
+                upstreamOrigin = await waitForDifferentUpstream(than: failed, timeout: 1.8)
             } else {
+                upstreamOrigin = nil
+            }
+            attempt += 1
+
+            guard let upstreamOrigin, !upstreamOrigin.isEmpty else {
+                await Self.sendSimpleResponse(on: clientConn, status: 503, reason: "Service Unavailable", body: "Upstream unavailable", close: true)
                 clientConn.cancel()
+                return
+            }
+            guard let comps = URLComponents(string: upstreamOrigin),
+                  let scheme = comps.scheme?.lowercased(),
+                  let host = comps.host, !host.isEmpty else {
+                await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "Invalid upstream", close: true)
+                clientConn.cancel()
+                return
+            }
+
+            let isTLS = (scheme == "https")
+            let portNum = comps.port ?? (isTLS ? 443 : 80)
+            guard let nwPort = NWEndpoint.Port(rawValue: UInt16(portNum)) else {
+                await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "Invalid port", close: true)
+                clientConn.cancel()
+                return
+            }
+
+            let isLAN = Self.isLANHost(host)
+            let dialTimeout: TimeInterval = isLAN ? 0.8 : 2.2
+            let hsTimeout: TimeInterval = isLAN ? 1.2 : 2.2
+
+            let params: NWParameters
+            if isTLS {
+                let tlsOpts = NWProtocolTLS.Options()
+                // Force HTTP/1.1 ALPN so WebSocket Upgrade never negotiates HTTP/2.
+                sec_protocol_options_add_tls_application_protocol(tlsOpts.securityProtocolOptions, "http/1.1")
+                params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
+            } else {
+                params = NWParameters.tcp
+            }
+
+            let upstreamConn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
+            do {
+                try await connectUpstream(upstreamConn, timeout: dialTimeout)
+            } catch {
+                upstreamConn.cancel()
+                emitUpstreamFailure(upstreamOrigin)
+                if attempt < 2 {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "WebSocket upstream unreachable", close: true)
+                clientConn.cancel()
+                return
+            }
+
+            // If route switched while TCP/TLS handshake was in flight, retry once on the new origin.
+            if let cur = activeUpstream, cur.caseInsensitiveCompare(upstreamOrigin) != .orderedSame {
+                upstreamConn.cancel()
+                if attempt < 2 {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                clientConn.cancel()
+                return
+            }
+
+            let defaultPort = isTLS ? 443 : 80
+            let hostHeader = (portNum == defaultPort) ? host : "\(host):\(portNum)"
+            var hs = "GET \(req.target) HTTP/1.1\r\n"
+            hs += "Host: \(hostHeader)\r\n"
+            hs += "Origin: \(upstreamOrigin)\r\n"
+            hs += "Upgrade: websocket\r\n"
+            hs += "Connection: Upgrade\r\n"
+
+            for name in ["Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions", "User-Agent"] {
+                if let val = req.header(name), !val.isEmpty {
+                    hs += "\(name): \(val)\r\n"
+                }
+            }
+            if let cookieHeader = buildUpstreamCookieHeader(from: req.headerValues("Cookie"), isSidecar: req.isSidecarCapabilityRequest) {
+                hs += "Cookie: \(cookieHeader)\r\n"
+            }
+            hs += "\r\n"
+
+            do {
+                try await Self.sendAll(Data(hs.utf8), on: upstreamConn)
+            } catch {
+                upstreamConn.cancel()
+                emitUpstreamFailure(upstreamOrigin)
+                if attempt < 2 {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                clientConn.cancel()
+                return
+            }
+
+            let handshakeTimeout = DispatchWorkItem {
                 upstreamConn.cancel()
             }
-        }
+            connectionQueue.asyncAfter(deadline: .now() + hsTimeout, execute: handshakeTimeout)
+            let reader = BufferedNWReader(connection: upstreamConn)
+            let headerResult = (try? await reader.readHeaders()) ?? nil
+            handshakeTimeout.cancel()
 
-        pumpRaw(from: clientConn, to: upstreamConn, isInbound: false, onDone: cleanup)
-        pumpRaw(from: upstreamConn, to: clientConn, isInbound: true, onDone: cleanup)
+            guard let (respHeaderData, trailingBytes) = headerResult else {
+                upstreamConn.cancel()
+                emitUpstreamFailure(upstreamOrigin)
+                if attempt < 2 {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "WebSocket handshake failed", close: true)
+                clientConn.cancel()
+                return
+            }
+
+            if let cur = activeUpstream, cur.caseInsensitiveCompare(upstreamOrigin) != .orderedSame {
+                upstreamConn.cancel()
+                if attempt < 2 {
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+                clientConn.cancel()
+                return
+            }
+
+            let headerText = String(decoding: respHeaderData, as: UTF8.self)
+            let statusLine = headerText.split(separator: "\r\n", maxSplits: 1).first.map(String.init) ?? ""
+            if statusLine.contains(" 401 ") && !req.isSidecarCapabilityRequest {
+                SessionCookieStore.shared.delete()
+                onAuthExpired?()
+            }
+
+            let isServerError = statusLine.contains(" 500 ")
+                || statusLine.contains(" 502 ")
+                || statusLine.contains(" 503 ")
+                || statusLine.contains(" 504 ")
+            if isServerError {
+                emitUpstreamFailure(upstreamOrigin)
+                if attempt < 2 {
+                    upstreamConn.cancel()
+                    failedOrigin = upstreamOrigin
+                    continue
+                }
+            }
+
+            var rawResp = respHeaderData
+            rawResp.append(Data("\r\n\r\n".utf8))
+            if !trailingBytes.isEmpty {
+                rawResp.append(trailingBytes)
+            }
+            do {
+                try await Self.sendAll(rawResp, on: clientConn)
+            } catch {
+                upstreamConn.cancel()
+                clientConn.cancel()
+                return
+            }
+
+            guard statusLine.contains(" 101 ") else {
+                upstreamConn.cancel()
+                clientConn.cancel()
+                return
+            }
+
+            let tunnelId = UUID()
+            lock.withLock {
+                activeWebSockets[tunnelId] = WebSocketTunnelPair(client: clientConn, upstream: upstreamConn)
+                lastInboundWSActivityAt = Date()
+            }
+
+            let cleanup: @Sendable () -> Void = { [weak self] in
+                let pair = self?.lock.withLock {
+                    self?.activeWebSockets.removeValue(forKey: tunnelId)
+                }
+                if let pair {
+                    pair.client.cancel()
+                    pair.upstream.cancel()
+                } else {
+                    clientConn.cancel()
+                    upstreamConn.cancel()
+                }
+            }
+
+            pumpRaw(from: clientConn, to: upstreamConn, isInbound: false, onDone: cleanup)
+            pumpRaw(from: upstreamConn, to: clientConn, isInbound: true, onDone: cleanup)
+            return
+        }
     }
 
     private func connectUpstream(_ conn: NWConnection, timeout: TimeInterval) async throws {
@@ -1243,7 +1352,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private func emitUpstreamFailure(_ origin: String) {
         let shouldFire: Bool = lock.withLock {
             let now = Date()
-            if now.timeIntervalSince(lastUpstreamFailureAt) >= 2.0 {
+            if now.timeIntervalSince(lastUpstreamFailureAt) >= 0.8 {
                 lastUpstreamFailureAt = now
                 return true
             }
@@ -1329,6 +1438,34 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             map[k] = v
         }
         return map
+    }
+
+    private static func isOfflineHTMLCandidate(_ req: ParsedHTTPRequest) -> Bool {
+        let path = req.pathOnly
+        if path.hasPrefix("/__agy/") || path.hasPrefix("/api/") || path.hasPrefix("/exa.") || hasStaticExtension(path) {
+            return false
+        }
+        if let dest = req.header("Sec-Fetch-Dest")?.lowercased(), dest != "document" {
+            return false
+        }
+        if let mode = req.header("Sec-Fetch-Mode")?.lowercased(), mode != "navigate" {
+            return false
+        }
+        return (req.header("Accept") ?? "").lowercased().contains("text/html")
+    }
+
+    private static func isLANHost(_ rawHost: String) -> Bool {
+        let host = rawHost.lowercased()
+        if host.hasPrefix("192.168.") || host.hasPrefix("10.") || host == "localhost" || host == "127.0.0.1" || host.hasSuffix(".local") {
+            return true
+        }
+        if host.hasPrefix("172.") {
+            let parts = host.split(separator: ".")
+            if parts.count == 4, let second = Int(parts[1]), (16...31).contains(second) {
+                return true
+            }
+        }
+        return false
     }
 
     private static func hasStaticExtension(_ path: String) -> Bool {
