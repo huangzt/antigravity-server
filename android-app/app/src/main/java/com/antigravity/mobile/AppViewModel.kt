@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -130,6 +131,7 @@ class AppViewModel(private val app: Application) {
     private var gatewayEnsureDeferred: Deferred<Boolean>? = null
     private var gatewayEnsureIncludesProbe = false
     private var reconnectRetryJob: Job? = null
+    private var bundleCheckLoopJob: Job? = null
     private var lastApnsReady = false
     private var lastApnsHint = ""
     private var dismissedPendingVersion: String? = null
@@ -398,6 +400,7 @@ class AppViewModel(private val app: Application) {
         PushManager.clearBadge(app)
         PushManager.refreshPermissionStatus(app)
         if (!config.hasAnyRoute) return
+        startBundleCheckLoop()
         val s = _state.value
         val syncOrigin = s.activeOrigin ?: config.lastActiveOrigin
         if (config.liveActivityEnabled && syncOrigin != null) {
@@ -418,7 +421,7 @@ class AppViewModel(private val app: Application) {
                     send(WebCommand.Load(gateway.url(initialPath)))
                     scope.launch {
                         evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
-                        checkOfflineBundleUpdate(force = false)
+                        checkOfflineBundleUpdate(force = false, autoApply = true)
                     }
                     return@launch
                 }
@@ -445,8 +448,11 @@ class AppViewModel(private val app: Application) {
             }
             if (cur.activeOrigin != null && !cur.isOffline && !needsReconnectRecovery) {
                 openPendingDeepLinkIfPossible()
-                if (now() - lastBundleCheckAtMs >= 300_000L) {
-                    scope.launch { checkOfflineBundleUpdate(force = false) }
+                val shouldAutoApply = awayMs >= 10_000L
+                if (shouldAutoApply && bundleStore.pendingVersion != null) {
+                    applyPendingBundleUpdate(preservePath = true, toast = "已自动更新到最新界面")
+                } else if (shouldAutoApply || now() - lastBundleCheckAtMs >= 15_000L) {
+                    scope.launch { checkOfflineBundleUpdate(force = false, autoApply = shouldAutoApply) }
                 }
                 if (now() - lastRouteCheckAtMs < FOREGROUND_RECHECK_THROTTLE_MS && awayMs < 8_000L) return@launch
             }
@@ -459,9 +465,31 @@ class AppViewModel(private val app: Application) {
         isInForeground = false
         enteredBackgroundAtMs = now()
         cancelReconnectRetryLoop()
+        cancelBundleCheckLoop()
         if (!config.hasAnyRoute || !config.liveActivityEnabled) return
         val origin = _state.value.activeOrigin ?: return
         scope.launch { AgentStatusNotifier.syncActiveFromServer(app, origin, force = true) }
+    }
+
+    private fun startBundleCheckLoop() {
+        if (!isInForeground || !config.hasAnyRoute || bundleCheckLoopJob != null) return
+        bundleCheckLoopJob = scope.launch {
+            while (isActive && isInForeground) {
+                delay(60_000L)
+                if (!isActive || !isInForeground) break
+                val cur = _state.value
+                if (cur.activeOrigin != null && !cur.isOffline && !needsReconnectRecovery) {
+                    checkOfflineBundleUpdate(force = false, autoApply = false)
+                }
+            }
+        }.also { job ->
+            job.invokeOnCompletion { if (bundleCheckLoopJob === job) bundleCheckLoopJob = null }
+        }
+    }
+
+    private fun cancelBundleCheckLoop() {
+        bundleCheckLoopJob?.cancel()
+        bundleCheckLoopJob = null
     }
 
     private fun scheduleReconnectRetryLoop() {
@@ -745,10 +773,10 @@ class AppViewModel(private val app: Application) {
         }
     }
 
-    suspend fun checkOfflineBundleUpdate(force: Boolean) {
+    suspend fun checkOfflineBundleUpdate(force: Boolean, autoApply: Boolean = false) {
         val upstream = _state.value.activeOrigin ?: gateway.activeUpstream ?: return
         val session = SessionCookieStore.load()?.takeIf { it.isNotEmpty() } ?: return
-        if (!force && now() - lastBundleCheckAtMs < 60_000L) return
+        if (!force && now() - lastBundleCheckAtMs < 15_000L) return
         if (_state.value.isCheckingBundleUpdate) return
         _state.update { it.copy(isCheckingBundleUpdate = true) }
         lastBundleCheckAtMs = now()
@@ -762,11 +790,13 @@ class AppViewModel(private val app: Application) {
                 }
                 BundleSyncResult.CsrfUpdated -> if (force) showToast("已是最新界面版本")
                 is BundleSyncResult.UpdateReady -> {
-                    if (dismissedPendingVersion != result.version || force) {
+                    if (dismissedPendingVersion != result.version || force || autoApply) {
                         dismissedPendingVersion = null
                     }
                     refreshOfflineCacheStats()
-                    if (force) showToast("发现新版本界面，点击顶部提示即可更新")
+                    if (autoApply || force) {
+                        applyPendingBundleUpdate(preservePath = true, toast = "已自动更新到最新界面")
+                    }
                 }
                 BundleSyncResult.UpToDate -> if (force) showToast("已是最新界面版本")
                 BundleSyncResult.UnsupportedServer -> if (force) showToast("电脑端 agy-server 需升级以支持离线缓存")
@@ -779,13 +809,17 @@ class AppViewModel(private val app: Application) {
         }
     }
 
-    fun applyPendingBundleUpdate() {
+    fun applyPendingBundleUpdate(preservePath: Boolean = true, toast: String? = null) {
         if (bundleStore.activatePendingVersion()) {
             dismissedPendingVersion = null
             refreshOfflineCacheStats()
             pushNativeBridgeState()
-            if (gateway.port > 0) send(WebCommand.Load(gateway.url("/")))
-            showToast("已切换到新版本界面")
+            if (gateway.port > 0) {
+                val curPath = if (preservePath) NetworkRouter.pathOf(currentUrl) else "/"
+                val targetPath = if (curPath.isNotEmpty() && curPath.startsWith("/") && !curPath.startsWith(AgyEndpoints.LOGIN)) curPath else "/"
+                send(WebCommand.Load(gateway.url(targetPath)))
+            }
+            showToast(toast ?: "已切换到新版本界面")
         }
     }
 

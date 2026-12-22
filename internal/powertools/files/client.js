@@ -1388,7 +1388,7 @@
   }
 
   var currentLang = detectInitialLang();
-  var compactEnabled = readFlag(KEY_COMPACT, true);
+  var compactEnabled = readFlag(KEY_COMPACT, false);
   var hideClaudeLocal = readOptionalFlag(KEY_HIDE_CLAUDE);
   var hideClaudeQuota = hideClaudeLocal !== null ? hideClaudeLocal : false;
   var sidebarLimitLocal = readOptionalSidebarLimit();

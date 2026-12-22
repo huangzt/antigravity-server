@@ -40,6 +40,7 @@ final class AppViewModel: ObservableObject {
     private var gatewayEnsureTask: Task<Bool, Never>?
     private var gatewayEnsureIncludesProbe = false
     private var reconnectRetryTask: Task<Void, Never>?
+    private var bundleCheckLoopTask: Task<Void, Never>?
     private var lastAPNSReady = false
     private var lastAPNSHint: String?
     private var dismissedPendingVersion: String?
@@ -313,6 +314,7 @@ final class AppViewModel: ObservableObject {
         PushCoordinator.shared.refreshAuthorizationStatus()
         LiveActivityManager.shared.reconcileExistingActivities()
         guard config.hasAnyRoute else { return }
+        startBundleCheckLoop()
 
         // Keep Live Activity server sync independent so it never delays cold-start shell rendering.
         Task {
@@ -339,7 +341,7 @@ final class AppViewModel: ObservableObject {
                     }
                     Task {
                         await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
-                        await checkOfflineBundleUpdate(force: false)
+                        await checkOfflineBundleUpdate(force: false, autoApply: true)
                     }
                     return
                 }
@@ -370,9 +372,12 @@ final class AppViewModel: ObservableObject {
             // Warm resume: jump deep link in-place and re-probe routes if stale or recovering.
             if activeOrigin != nil && !isOffline && !needsReconnectRecovery {
                 openPendingDeepLinkIfPossible()
-                if Date().timeIntervalSince(lastBundleCheckAt) >= 300.0 {
+                let shouldAutoApply = awayDuration >= 10.0
+                if shouldAutoApply && bundleStore.pendingVersion != nil {
+                    applyPendingBundleUpdate(preservePath: true, toast: "已自动更新到最新界面")
+                } else if shouldAutoApply || Date().timeIntervalSince(lastBundleCheckAt) >= 15.0 {
                     Task {
-                        await checkOfflineBundleUpdate(force: false)
+                        await checkOfflineBundleUpdate(force: false, autoApply: shouldAutoApply)
                     }
                 }
                 if Date().timeIntervalSince(lastRouteCheckAt) < 8.0 && awayDuration < 8.0 {
@@ -387,6 +392,28 @@ final class AppViewModel: ObservableObject {
         isInForeground = false
         enteredBackgroundAt = Date()
         cancelReconnectRetryLoop()
+        cancelBundleCheckLoop()
+    }
+
+    private func startBundleCheckLoop() {
+        guard isInForeground, config.hasAnyRoute, bundleCheckLoopTask == nil else { return }
+        bundleCheckLoopTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                guard !Task.isCancelled, let self, self.isInForeground else { break }
+                if self.activeOrigin != nil && !self.isOffline && !self.needsReconnectRecovery {
+                    await self.checkOfflineBundleUpdate(force: false, autoApply: false)
+                }
+            }
+            await MainActor.run { [weak self] in
+                self?.bundleCheckLoopTask = nil
+            }
+        }
+    }
+
+    private func cancelBundleCheckLoop() {
+        bundleCheckLoopTask?.cancel()
+        bundleCheckLoopTask = nil
     }
 
     private func scheduleReconnectRetryLoop() {
@@ -665,13 +692,13 @@ final class AppViewModel: ObservableObject {
         offlineBundleSizeBytes = bundleStore.diskUsageBytes()
     }
 
-    func checkOfflineBundleUpdate(force: Bool) async {
+    func checkOfflineBundleUpdate(force: Bool, autoApply: Bool = false) async {
         guard let upstream = activeOrigin ?? gateway.activeUpstream,
               let session = SessionCookieStore.shared.load(),
               !session.isEmpty else {
             return
         }
-        if !force && Date().timeIntervalSince(lastBundleCheckAt) < 60.0 {
+        if !force && Date().timeIntervalSince(lastBundleCheckAt) < 15.0 {
             return
         }
         guard !isCheckingBundleUpdate else { return }
@@ -695,12 +722,12 @@ final class AppViewModel: ObservableObject {
                 showToast("已是最新界面版本")
             }
         case .updateReady(let version):
-            if dismissedPendingVersion != version || force {
+            if dismissedPendingVersion != version || force || autoApply {
                 dismissedPendingVersion = nil
             }
             pendingUpdateVersion = version
-            if force {
-                showToast("发现新版本界面，点击顶部提示即可更新")
+            if autoApply || force {
+                applyPendingBundleUpdate(preservePath: true, toast: "已自动更新到最新界面")
             }
         case .upToDate:
             if force {
@@ -721,15 +748,26 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func applyPendingBundleUpdate() {
-        if bundleStore.activatePendingVersion() {
-            dismissedPendingVersion = nil
-            refreshOfflineCacheStats()
-            pushNativeBridgeState()
+    func applyPendingBundleUpdate(preservePath: Bool = true, toast: String? = nil) {
+        guard bundleStore.activatePendingVersion() else { return }
+        dismissedPendingVersion = nil
+        refreshOfflineCacheStats()
+        pushNativeBridgeState()
+        let message = toast ?? "已切换到新版本界面"
+        if preservePath {
+            Task {
+                let rawPath = await bridge.currentPath()
+                let targetPath = (!rawPath.isEmpty && rawPath.hasPrefix("/") && !rawPath.hasPrefix("/__agy/login")) ? rawPath : "/"
+                if let targetURL = gateway.url(forPath: targetPath) {
+                    bridge.load(url: targetURL)
+                }
+                showToast(message)
+            }
+        } else {
             if let homeURL = gateway.url(forPath: "/") {
                 bridge.load(url: homeURL)
             }
-            showToast("已切换到新版本界面")
+            showToast(message)
         }
     }
 
