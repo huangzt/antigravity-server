@@ -3287,6 +3287,96 @@ func sidecarShimJS(port int, capPrefix string) string {
         };
       });
     }
+    function decodeAttrEnt(s) {
+      return s.indexOf("&") === -1 ? s : s.replace(/&(?:amp|quot|#39|#x27);/gi, function(m) {
+        var ml = m.toLowerCase();
+        if (ml === "&amp;") return "&";
+        if (ml === "&quot;") return "\"";
+        return "'";
+      });
+    }
+    function encodeAttrEnt(s, quote) {
+      var out = s.replace(/&/g, "&amp;");
+      if (quote === "\"") out = out.replace(/"/g, "&quot;");
+      else if (quote === "'") out = out.replace(/'/g, "&#39;");
+      return out;
+    }
+    function rewriteTagAttrs(tagName, attrs) {
+      if (!attrs) return attrs;
+      return attrs.replace(/([\s/]+)([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>]+))/g, function(full, ws, name, rawVal, dq, sq, uq) {
+        var low = name.toLowerCase();
+        var isUrl = low === "src" || low === "href" || low === "action" || low === "poster" || low === "formaction" || (low === "data" && tagName === "object");
+        var isSrcset = low === "srcset" || low === "imagesrcset";
+        var isStyle = low === "style";
+        if (!isUrl && !isSrcset && !isStyle) return full;
+        var quote = dq !== undefined ? "\"" : (sq !== undefined ? "'" : "");
+        var val = dq !== undefined ? dq : (sq !== undefined ? sq : uq);
+        var decoded = decodeAttrEnt(val);
+        var next = isUrl ? rewriteStr(decoded, false) : (isSrcset ? rewriteSrcset(decoded) : rewriteCSSText(decoded));
+        if (next === decoded) return full;
+        var enc = encodeAttrEnt(next, quote);
+        return ws + name + "=" + quote + enc + quote;
+      });
+    }
+    function rewriteHTMLFragment(html) {
+      if (typeof html !== "string" || !html) return html;
+      if (html.indexOf("<") === -1) return html;
+      if (!/(?:^|[\s/])(?:src|href|poster|action|formaction|srcset|imagesrcset|style|data)\s*=/i.test(html) && !/<style[\s>]/i.test(html)) {
+        return html;
+      }
+      var out = "";
+      var n = html.length;
+      var i = 0;
+      while (i < n) {
+        var lt = html.indexOf("<", i);
+        if (lt < 0) { out += html.slice(i); break; }
+        out += html.slice(i, lt);
+        if (html.slice(lt, lt + 4) === "<!--") {
+          var ce = html.indexOf("-->", lt + 4);
+          if (ce < 0) { out += html.slice(lt); break; }
+          out += html.slice(lt, ce + 3);
+          i = ce + 3;
+          continue;
+        }
+        var c1 = html.charAt(lt + 1);
+        if (c1 === "/" || c1 === "!" || c1 === "?") {
+          var closeSimple = html.indexOf(">", lt + 2);
+          if (closeSimple < 0) { out += html.slice(lt); break; }
+          out += html.slice(lt, closeSimple + 1);
+          i = closeSimple + 1;
+          continue;
+        }
+        var p = lt + 1;
+        while (p < n && /[a-zA-Z0-9:-]/.test(html.charAt(p))) p++;
+        var tagName = html.slice(lt + 1, p).toLowerCase();
+        if (!tagName) { out += "<"; i = lt + 1; continue; }
+        var q = "";
+        var gt = -1;
+        for (var k = p; k < n; k++) {
+          var ch = html.charAt(k);
+          if (q) { if (ch === q) q = ""; }
+          else if (ch === "\"" || ch === "'") q = ch;
+          else if (ch === ">") { gt = k; break; }
+        }
+        if (gt < 0) { out += html.slice(lt); break; }
+        var attrs = html.slice(p, gt);
+        out += "<" + html.slice(lt + 1, p) + rewriteTagAttrs(tagName, attrs) + ">";
+        i = gt + 1;
+        if (tagName === "script" || tagName === "style") {
+          var closeTagRe = new RegExp("</" + tagName + "\\s*>", "i");
+          var rest = html.slice(i);
+          var cm = closeTagRe.exec(rest);
+          if (!cm) {
+            out += tagName === "style" ? rewriteCSSText(rest) : rest;
+            break;
+          }
+          var bodyText = rest.slice(0, cm.index);
+          out += (tagName === "style" ? rewriteCSSText(bodyText) : bodyText) + cm[0];
+          i += cm.index + cm[0].length;
+        }
+      }
+      return out;
+    }
     if (window.Element && window.Element.prototype) {
       var ihDesc = Object.getOwnPropertyDescriptor(window.Element.prototype, "innerHTML");
       if (ihDesc && typeof ihDesc.set === "function") {
@@ -3295,10 +3385,43 @@ func sidecarShimJS(port int, capPrefix string) string {
           enumerable: ihDesc.enumerable,
           get: ihDesc.get,
           set: function(v) {
-            if (this && this.tagName === "STYLE" && typeof v === "string") {
-              v = rewriteCSSText(v);
+            if (typeof v === "string") {
+              v = (this && this.tagName === "STYLE") ? rewriteCSSText(v) : rewriteHTMLFragment(v);
             }
             return ihDesc.set.call(this, v);
+          }
+        });
+      }
+      var ohDesc = Object.getOwnPropertyDescriptor(window.Element.prototype, "outerHTML");
+      if (ohDesc && typeof ohDesc.set === "function") {
+        Object.defineProperty(window.Element.prototype, "outerHTML", {
+          configurable: true,
+          enumerable: ohDesc.enumerable,
+          get: ohDesc.get,
+          set: function(v) {
+            if (typeof v === "string") v = rewriteHTMLFragment(v);
+            return ohDesc.set.call(this, v);
+          }
+        });
+      }
+      if (typeof window.Element.prototype.insertAdjacentHTML === "function") {
+        var origInsertAdjHTML = window.Element.prototype.insertAdjacentHTML;
+        window.Element.prototype.insertAdjacentHTML = function(position, text) {
+          if (typeof text === "string") text = rewriteHTMLFragment(text);
+          return origInsertAdjHTML.call(this, position, text);
+        };
+      }
+    }
+    if (window.ShadowRoot && window.ShadowRoot.prototype) {
+      var shDesc = Object.getOwnPropertyDescriptor(window.ShadowRoot.prototype, "innerHTML");
+      if (shDesc && typeof shDesc.set === "function") {
+        Object.defineProperty(window.ShadowRoot.prototype, "innerHTML", {
+          configurable: true,
+          enumerable: shDesc.enumerable,
+          get: shDesc.get,
+          set: function(v) {
+            if (typeof v === "string") v = rewriteHTMLFragment(v);
+            return shDesc.set.call(this, v);
           }
         });
       }

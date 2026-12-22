@@ -1034,9 +1034,12 @@ global.location = {
   href: "https://agy.example.com/__agy/sidecar/39715/?token=abc",
   pathname: "/__agy/sidecar/39715/"
 };
-global.navigator = {
-  sendBeacon: function(url) { calls.push(["beacon", String(url)]); return true; }
-};
+Object.defineProperty(global, "navigator", {
+  configurable: true,
+  value: {
+    sendBeacon: function(url) { calls.push(["beacon", String(url)]); return true; }
+  }
+});
 global.window = {
   origin: "null",
   location: global.location,
@@ -1188,6 +1191,19 @@ assert.deepStrictEqual(calls, [
   ["es", P + "/events"],
   ["xhr", P + "/poll"]
 ]);
+
+// HTML injected via innerHTML must rewrite img src / srcset / style / style-tag URLs
+// (e.g. Swarm progress reel thumbnails built via template literal innerHTML) while
+// preserving HTML entity escaping (&amp;), data-*, external URLs, and script bodies.
+const div = new Element("DIV");
+div.innerHTML = '<button data-src="/keep"><img src="/api/frame?conversationId=c1&amp;path=%2Ftmp%2Fa.png&amp;seq=1" loading="lazy"><img srcset="/t1.png 1x, /t2.png 2x"><img src="https://cdn.example.com/ext.png"><div style="background:url(/bg.png)"></div><style>.x{background:url(/s.png)}</style><script>const s = "<img src=/no.png>";</script></button>';
+assert.ok(div._html.includes('data-src="/keep"'), "must not rewrite data-src");
+assert.ok(div._html.includes('src="' + P + '/api/frame?conversationId=c1&amp;path=%2Ftmp%2Fa.png&amp;seq=1"'), "must rewrite innerHTML img src and preserve &amp;");
+assert.ok(div._html.includes('srcset="' + P + '/t1.png 1x, ' + P + '/t2.png 2x"'), "must rewrite srcset");
+assert.ok(div._html.includes('src="https://cdn.example.com/ext.png"'), "must keep external URL");
+assert.ok(div._html.includes('style="background:url(' + P + '/bg.png)"'), "must rewrite inline style url()");
+assert.ok(div._html.includes('.x{background:url(' + P + '/s.png)}'), "must rewrite embedded <style> url()");
+assert.ok(div._html.includes('const s = "<img src=/no.png>";'), "must not rewrite inside <script>");
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("shim runtime test failed: %v\n%s", err, out)
