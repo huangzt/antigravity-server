@@ -1,6 +1,7 @@
 package com.antigravity.mobile
 
 import android.app.Application
+import com.antigravity.mobile.offline.SessionCookieStore
 import com.antigravity.mobile.push.AgentStatusNotifier
 import com.antigravity.mobile.push.PushManager
 
@@ -16,6 +17,7 @@ class AntigravityApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        SessionCookieStore.init(this)
         appViewModel = AppViewModel(this)
         PushManager.init(this)
         AgentStatusNotifier.ensureChannels(this)

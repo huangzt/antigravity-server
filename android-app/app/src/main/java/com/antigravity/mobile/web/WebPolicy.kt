@@ -152,6 +152,38 @@ object WebPolicy {
         """.trimIndent()
     }
 
+    /** 构造网络恢复自愈脚本：派发 online 事件、原地重拉未加载成功的同源样式表、空容器时重载。对照 iOS notifyNetworkRecovered。 */
+    fun buildNetworkRecoveredScript(): String = """
+        try { window.dispatchEvent(new Event('online')); } catch (e) {}
+        try {
+          var links = document.querySelectorAll('link[rel~="stylesheet"]');
+          for (var i = 0; i < links.length; i++) {
+            var l = links[i];
+            if (!l.href || l.href.indexOf(location.origin) !== 0 || l.sheet) continue;
+            if (l.dataset && l.dataset.agyRetrying === '1') continue;
+            if (l.dataset) l.dataset.agyRetrying = '1';
+            (function(orig) {
+              var clone = orig.cloneNode(false);
+              clone.removeAttribute('data-agy-retrying');
+              clone.addEventListener('load', function() {
+                if (orig.parentNode) orig.parentNode.removeChild(orig);
+              }, { once: true });
+              clone.addEventListener('error', function() {
+                if (orig.dataset) orig.dataset.agyRetrying = '';
+                if (clone.parentNode) clone.parentNode.removeChild(clone);
+              }, { once: true });
+              if (orig.parentNode) orig.parentNode.insertBefore(clone, orig.nextSibling);
+            })(l);
+          }
+        } catch (e) {}
+        try {
+          var root = document.getElementById('root');
+          if (location.pathname.indexOf('/__agy/') !== 0 && root && root.children.length === 0) {
+            window.location.reload();
+          }
+        } catch (e) {}
+    """.trimIndent()
+
     /** 构造回顶脚本（对照 iOS WebViewContainer.scrollToTop）。 */
     fun buildScrollToTopScript(): String = """
         (function () {

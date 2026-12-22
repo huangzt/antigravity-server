@@ -54,6 +54,10 @@ class SettingsActivity : ComponentActivity() {
     private lateinit var pushStatusText: TextView
     private lateinit var openNotifSettingsBtn: Button
     private lateinit var liveStatusSwitch: Switch
+    private lateinit var offlineVersionText: TextView
+    private lateinit var offlineSizeText: TextView
+    private lateinit var offlineCheckBtn: Button
+    private lateinit var offlineApplyBtn: Button
 
     private var updatingSwitches = false
     private var lastLoadedPublicUrl: String? = null
@@ -95,6 +99,7 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         PushManager.refreshPermissionStatus(this)
+        vm.refreshOfflineCacheStats()
     }
 
     @Deprecated("Deprecated in Java")
@@ -360,7 +365,61 @@ class SettingsActivity : ComponentActivity() {
             })
         })
 
-        // 7. 页面操作
+        // 7. 离线界面缓存（对照 iOS NativeSettingsSheet.swift）
+        content.addView(sectionHeader("离线界面缓存"))
+        content.addView(cardContainer().apply {
+            offlineVersionText = TextView(context).apply {
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(colorRes(R.color.agy_text_primary))
+            }
+            offlineSizeText = TextView(context).apply {
+                textSize = 12f
+                setTextColor(colorRes(R.color.agy_text_secondary))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(4) }
+            }
+            addView(offlineVersionText)
+            addView(offlineSizeText)
+
+            offlineApplyBtn = primaryButton("立即切换到新版本") {
+                vm.applyPendingBundleUpdate()
+                finish()
+            }.apply {
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(10) }
+            }
+            addView(offlineApplyBtn)
+
+            val btnRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(10) }
+            }
+            offlineCheckBtn = secondaryButton("检查更新") {
+                vm.scope.launch { vm.checkOfflineBundleUpdate(force = true) }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8)
+                }
+            }
+            btnRow.addView(offlineCheckBtn)
+            btnRow.addView(secondaryButton("清理离线缓存") {
+                vm.clearOfflineBundleCache()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(btnRow)
+        })
+
+        // 8. 页面操作
         content.addView(sectionHeader("页面"))
         content.addView(cardContainer().apply {
             addView(secondaryButton("刷新当前页面") {
@@ -418,6 +477,28 @@ class SettingsActivity : ComponentActivity() {
         renderRoutes(ui)
         renderLanList(ui)
         renderPushStatus(ui, push)
+        renderOfflineCache(ui)
+    }
+
+    private fun renderOfflineCache(ui: AppUiState) {
+        val ver = ui.offlineBundleVersion
+        offlineVersionText.text = if (ver.isNullOrEmpty()) "当前状态：未缓存" else "当前版本：$ver"
+        val sizeStr = formatCacheSize(ui.offlineBundleSizeBytes)
+        val pending = ui.pendingUpdateVersion
+        offlineSizeText.text = if (!pending.isNullOrEmpty()) {
+            "缓存占用：$sizeStr · 发现新版本：$pending"
+        } else {
+            "缓存占用：$sizeStr · 切换网络或重开 App 无需重载网页"
+        }
+        offlineApplyBtn.visibility = if (!pending.isNullOrEmpty()) View.VISIBLE else View.GONE
+        offlineCheckBtn.isEnabled = !ui.isCheckingBundleUpdate
+        offlineCheckBtn.text = if (ui.isCheckingBundleUpdate) "检查中…" else "检查更新"
+    }
+
+    private fun formatCacheSize(bytes: Long): String = when {
+        bytes <= 0L -> "0 KB"
+        bytes < 1024L * 1024L -> "%.0f KB".format(bytes / 1024.0)
+        else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
     }
 
     private fun renderRoutes(ui: AppUiState) {

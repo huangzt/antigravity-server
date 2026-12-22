@@ -104,6 +104,18 @@ class WebShell(
         bridge?.updateAllowedOrigins(webView, normalized)
     }
 
+    /** 为本地回环网关写入 HttpOnly 门控 Cookie（对照 iOS configureLocalGateway）。 */
+    fun configureLocalGateway(baseOrigin: String, gateCookieName: String, gateToken: String) {
+        val cm = CookieManager.getInstance()
+        cm.setCookie(baseOrigin, "$gateCookieName=$gateToken; Path=/; HttpOnly; SameSite=Lax")
+        cm.flush()
+    }
+
+    /** 网络恢复后派发 online 事件、原地重拉断链样式表、并在空容器时自动重载。 */
+    fun notifyNetworkRecovered() {
+        webView.evaluateJavascript(WebPolicy.buildNetworkRecoveredScript(), null)
+    }
+
     fun getAllowedOrigins(): Set<String> = allowedOrigins
 
     fun load(url: String) {

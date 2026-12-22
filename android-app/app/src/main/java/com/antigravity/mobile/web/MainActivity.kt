@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
     private lateinit var retryButton: Button
     private lateinit var cleartextOverlay: LinearLayout
     private lateinit var cleartextDetailText: TextView
+    private lateinit var updateBanner: LinearLayout
     private lateinit var toastBanner: LinearLayout
     private lateinit var toastLabel: TextView
 
@@ -150,9 +151,6 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
             return
         }
         maybeRequestPushPermissionOnLaunch()
-        if (shell.currentUrl() == null) {
-            vm.initialUrl()?.let(shell::load)
-        }
         vm.onForeground()
     }
 
@@ -222,6 +220,11 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
             rootContainer.addView(it)
         }
 
+        updateBanner = buildUpdateBanner().also {
+            it.visibility = View.GONE
+            rootContainer.addView(it)
+        }
+
         toastBanner = buildToastBanner().also {
             it.visibility = View.GONE
             rootContainer.addView(it)
@@ -238,6 +241,8 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
             webHost.updatePadding(bars.left, bars.top, bars.right, bars.bottom)
             offlineOverlay.updatePadding(bars.left + dp(24), bars.top + dp(24), bars.right + dp(24), bars.bottom + dp(24))
             cleartextOverlay.updatePadding(bars.left + dp(24), bars.top + dp(24), bars.right + dp(24), bars.bottom + dp(24))
+            (updateBanner.layoutParams as FrameLayout.LayoutParams).topMargin = bars.top + dp(10)
+            updateBanner.requestLayout()
             (toastBanner.layoutParams as FrameLayout.LayoutParams).topMargin = bars.top + dp(10)
             toastBanner.requestLayout()
             WindowInsetsCompat.CONSUMED
@@ -372,6 +377,54 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
         addView(actions)
     }
 
+    private fun buildUpdateBanner(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBg(R.color.agy_toast_bg, radiusDp = 999, strokeColorRes = R.color.agy_divider)
+        elevation = dp(6).toFloat()
+        setPadding(dp(14), dp(8), dp(10), dp(8))
+        layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            marginStart = dp(16)
+            marginEnd = dp(16)
+        }
+
+        addView(TextView(context).apply {
+            text = "界面有新版本"
+            textSize = 13f
+            setTextColor(colorRes(R.color.agy_text_primary))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(10) }
+        })
+
+        addView(TextView(context).apply {
+            text = "立即更新"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(colorRes(R.color.agy_accent))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            setOnClickListener { vm.applyPendingBundleUpdate() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(6) }
+        })
+
+        addView(TextView(context).apply {
+            text = "×"
+            textSize = 16f
+            setTextColor(colorRes(R.color.agy_text_secondary))
+            setPadding(dp(6), 0, dp(4), 0)
+            contentDescription = "稍后更新"
+            setOnClickListener { vm.dismissPendingUpdateBanner() }
+        })
+    }
+
     private fun buildToastBanner(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -426,6 +479,8 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
             state.config.allOrigins.forEach { add(it.origin) }
             state.activeOrigin?.let { add(it) }
             state.config.lastActiveOrigin?.let { add(it) }
+            state.gatewayBaseOrigin?.let { add(it) }
+            vm.gatewayBaseOrigin?.let { add(it) }
         }
         shell.setAllowedOrigins(origins)
     }
@@ -436,6 +491,7 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
         offlineOverlay.visibility = if (state.isOffline && state.config.hasAnyRoute) View.VISIBLE else View.GONE
         retryButton.text = if (state.isRouting) "连接中…" else "重试连接"
         retryButton.isEnabled = !state.isRouting
+        updateBanner.visibility = if (state.showPendingUpdateBanner) View.VISIBLE else View.GONE
 
         val msg = state.toastMessage
         if (msg.isNullOrBlank()) {
@@ -448,6 +504,11 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
 
     private fun apply(command: WebCommand) {
         when (command) {
+            is WebCommand.ConfigureLocalGateway -> {
+                val merged = shell.getAllowedOrigins() + command.baseOrigin
+                shell.setAllowedOrigins(merged)
+                shell.configureLocalGateway(command.baseOrigin, command.gateCookieName, command.gateToken)
+            }
             is WebCommand.Load -> {
                 cleartextOverlay.visibility = View.GONE
                 shell.load(command.url)
@@ -456,6 +517,7 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
                 cleartextOverlay.visibility = View.GONE
                 shell.navigateInPlace(command.path, command.fallbackOrigin)
             }
+            WebCommand.NotifyNetworkRecovered -> shell.notifyNetworkRecovered()
             WebCommand.Reload -> {
                 cleartextOverlay.visibility = View.GONE
                 shell.reload()
@@ -628,11 +690,12 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
     }
 
     override fun onRenderProcessGone() {
-        val reloadUrl = vm.currentUrl ?: vm.initialUrl()
+        val reloadUrl = vm.currentUrl ?: vm.fallbackReloadUrl()
         shell.destroy()
         attachFreshWebShell()
-        if (reloadUrl != null) {
-            shell.load(reloadUrl)
+        vm.scope.launch {
+            vm.ensureGatewayStartedAndRecoverIfNeeded()
+            if (reloadUrl != null) shell.load(reloadUrl)
         }
     }
 

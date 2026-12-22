@@ -12,6 +12,8 @@ object AgyEndpoints {
     const val HANDOFF_TOKEN = "/__agy/api/powertools/handoff"
     /** GET ?t=<token>&next=<path>，在目标 origin 上用 token 免密登录并跳到 next。 */
     const val HANDOFF_PAGE = "/__agy/handoff"
+    /** GET，返回离线前端资源清单（schemaVersion/bundleVersion/mainJsPath/csrfToken/preloadPaths）。 */
+    const val MOBILE_MANIFEST = "/__agy/api/mobile/manifest"
     /** 登录页；扫码得到的 /__agy/login?t=... 是注册/登录链接。 */
     const val LOGIN = "/__agy/login"
     // FCM（接口约定见看板 #4 与 docs/android-fcm-push.md；鉴权用 WebView 的 agy_session cookie，不带 Origin/Referer）

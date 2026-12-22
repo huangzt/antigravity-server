@@ -2,6 +2,7 @@ package com.antigravity.mobile.push
 
 import android.webkit.CookieManager
 import com.antigravity.mobile.model.ServerConfig
+import com.antigravity.mobile.offline.SessionCookieStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -41,10 +42,13 @@ internal object PushHttp {
             ?.takeIf { it.isNotEmpty() }
     }
 
-    fun sessionCookie(origin: String): String? = try {
-        extractCookie(CookieManager.getInstance().getCookie(origin), SESSION_COOKIE)
-    } catch (_: Throwable) {
-        null // 没有 WebView 实现（极少数设备/更新中）时不崩
+    fun sessionCookie(origin: String): String? {
+        val fromWeb = try {
+            extractCookie(CookieManager.getInstance().getCookie(origin), SESSION_COOKIE)
+        } catch (_: Throwable) {
+            null // 没有 WebView 实现（极少数设备/更新中）时不崩
+        }
+        return fromWeb ?: SessionCookieStore.load()
     }
 
     fun defaultTimeoutMs(origin: String): Int =

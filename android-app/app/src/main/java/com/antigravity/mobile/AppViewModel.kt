@@ -6,12 +6,19 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.webkit.CookieManager
 import com.antigravity.mobile.model.AgyEndpoints
 import com.antigravity.mobile.model.RouteKind
 import com.antigravity.mobile.model.RouteProbeResult
 import com.antigravity.mobile.model.ServerConfig
+import com.antigravity.mobile.offline.BundleSyncResult
+import com.antigravity.mobile.offline.LocalGateway
+import com.antigravity.mobile.offline.OfflineBundleStore
+import com.antigravity.mobile.offline.SessionCookieStore
 import com.antigravity.mobile.push.AgentStatusNotifier
+import com.antigravity.mobile.push.PushHttp
 import com.antigravity.mobile.push.PushManager
+import com.antigravity.mobile.router.NetworkPathWatcher
 import com.antigravity.mobile.router.NetworkRouter
 import com.antigravity.mobile.web.NativeBridge
 import kotlinx.coroutines.CoroutineScope
@@ -30,13 +37,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 
 /** AppViewModel 发给 WebView 的指令；MainActivity 收集并作用到 WebShell / NativeBridge 上。ViewModel 不持有 View。 */
 sealed interface WebCommand {
+    data class ConfigureLocalGateway(val baseOrigin: String, val gateCookieName: String, val gateToken: String) : WebCommand
     data class Load(val url: String) : WebCommand
     data class NavigateInPlace(val path: String, val fallbackOrigin: String) : WebCommand
+    data object NotifyNetworkRecovered : WebCommand
     data object Reload : WebCommand
     data class SyncBridgeState(val state: NativeBridge.State) : WebCommand
     data class AutoSubmitEnrollment(val token: String) : WebCommand
@@ -48,10 +59,16 @@ data class AppUiState(
     val activeOrigin: String? = null,
     val activeKind: RouteKind = RouteKind.PUBLIC_DOMAIN,
     val activeLatencyMs: Int? = null,
+    val gatewayBaseOrigin: String? = null,
     val probeResults: List<RouteProbeResult> = emptyList(),
     val isRouting: Boolean = false,
     val isOffline: Boolean = false,
     val toastMessage: String? = null,
+    val offlineBundleVersion: String? = null,
+    val offlineBundleSizeBytes: Long = 0L,
+    val pendingUpdateVersion: String? = null,
+    val isCheckingBundleUpdate: Boolean = false,
+    val showPendingUpdateBanner: Boolean = false,
 )
 
 /**
@@ -78,26 +95,134 @@ class AppViewModel(private val app: Application) {
     val config: ServerConfig
         get() = _state.value.config
 
+    val bundleStore = OfflineBundleStore(File(app.noBackupFilesDir, "OfflineWebBundles"))
+    val gateway = LocalGateway(bundleStore = bundleStore)
+    private val pathWatcher = NetworkPathWatcher(app)
+
     /** WebShell 最近一次上报的完整 URL。 */
     var currentUrl: String? = null
         private set
 
-    /** 最近一次让 WebView 加载的 URL（initialUrl 或 Load 指令），页面回调之前用来判断“当前在哪条线”。 */
+    val gatewayBaseOrigin: String?
+        get() = if (gateway.port > 0) gateway.baseOrigin else null
+
+    /** 最近一次让 WebView 加载的 URL。 */
     private var lastRequestedUrl: String? = null
-    /** 最近一次主文档加载失败的 URL；直到下一次成功加载或发出新的 Load 才清掉。选线时据此决定同源也要重新加载。 */
+    /** 最近一次主文档加载失败的 URL。 */
     private var failedMainUrl: String? = null
     /** WebView 会对失败页也回调 onPageFinished，记下来忽略那一次。 */
     private var skipFinishedUrl: String? = null
-    /** 对照 iOS lastRouteCheckAt（单调时钟毫秒）。 */
+    /** 对照 iOS lastRouteCheckAt / lastBundleCheckAt（单调时钟毫秒）。 */
     private var lastRouteCheckAtMs: Long = Long.MIN_VALUE / 2
+    private var lastBundleCheckAtMs: Long = Long.MIN_VALUE / 2
+    private var hasStartedInitialBoot = false
+    private var hasLoadedInitialPage = false
+    private var lastBoundGatewayPort: Int = 0
+    private var isInForeground = true
+    private var lastPathSatisfied = true
+    private var enteredBackgroundAtMs: Long? = null
+    private var needsReconnectRecovery = false
+    private var shouldResetConnectionsOnRecovery = false
+    private var isReconnectingAfterWeakNet = false
+    private var reconnectRetryJob: Job? = null
+    private var lastApnsReady = false
+    private var lastApnsHint = ""
+    private var dismissedPendingVersion: String? = null
     private var toastJob: Job? = null
     private var pendingAutoEnrollToken: String? = null
 
     init {
+        SessionCookieStore.init(app)
         // 迁移旧数据：之前保存过的 http://公网域名 升级成 https://（明文只放行局域网）
         val secured = config.secured()
         if (secured != config) updateConfig { secured }
+        refreshOfflineCacheStats()
         setupObservers()
+        setupGatewayCallbacks()
+        pathWatcher.start()
+        scope.launch { ensureGatewayStartedAndRecoverIfNeeded() }
+    }
+
+    private fun setupGatewayCallbacks() {
+        gateway.onAuthExpired = {
+            scope.launch {
+                val curPath = NetworkRouter.pathOf(currentUrl)
+                if (!curPath.startsWith(AgyEndpoints.LOGIN)) {
+                    ensureGatewayStartedAndRecoverIfNeeded()
+                    if (gateway.port > 0) send(WebCommand.Load(gateway.url(AgyEndpoints.LOGIN)))
+                }
+            }
+        }
+        gateway.onUpstreamFailed = { failedOrigin ->
+            scope.launch {
+                if (!config.hasAnyRoute) return@launch
+                val s = _state.value
+                if (s.activeOrigin == null || s.activeOrigin.equals(failedOrigin, ignoreCase = true)) {
+                    needsReconnectRecovery = true
+                }
+                if (isInForeground) {
+                    scheduleReconnectRetryLoop()
+                }
+                if (!s.isRouting && now() - lastRouteCheckAtMs >= 2_000L) {
+                    evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true)
+                }
+            }
+        }
+        gateway.onFirstLiveHTMLServed = {
+            scope.launch {
+                delay(800L)
+                checkOfflineBundleUpdate(force = false)
+            }
+        }
+        pathWatcher.onPathChanged = { isSatisfied ->
+            scope.launch {
+                if (!config.hasAnyRoute) return@launch
+                if (isSatisfied) {
+                    val recoveredFromOffline = !lastPathSatisfied
+                    lastPathSatisfied = true
+                    if (recoveredFromOffline) {
+                        needsReconnectRecovery = true
+                        shouldResetConnectionsOnRecovery = true
+                    }
+                    if (isInForeground) {
+                        evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+                    }
+                } else {
+                    lastPathSatisfied = false
+                    needsReconnectRecovery = true
+                    shouldResetConnectionsOnRecovery = true
+                    if (_state.value.activeOrigin != null) {
+                        showToast("网络已断开，等待恢复连接…")
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun ensureGatewayStartedAndRecoverIfNeeded() {
+        val port = withContext(Dispatchers.IO) { gateway.ensureStarted() }
+        if (port <= 0) return
+        val previousPort = lastBoundGatewayPort
+        lastBoundGatewayPort = port
+        val base = gateway.baseOrigin
+        _state.update { if (it.gatewayBaseOrigin == base) it else it.copy(gatewayBaseOrigin = base) }
+        send(WebCommand.ConfigureLocalGateway(base, LocalGateway.LOCAL_GATE_COOKIE_NAME, gateway.gateToken))
+        if (hasLoadedInitialPage && previousPort != 0 && port != previousPort) {
+            val path = currentPagePath()
+            send(WebCommand.Load(gateway.url(path)))
+        }
+    }
+
+    private fun migrateLegacyWebViewSessionIfNeeded() {
+        if (!SessionCookieStore.load().isNullOrEmpty()) return
+        for (item in config.allOrigins) {
+            val raw = try { CookieManager.getInstance().getCookie(item.origin) } catch (_: Throwable) { null }
+            val token = PushHttp.extractCookie(raw, PushHttp.SESSION_COOKIE)
+            if (!token.isNullOrEmpty()) {
+                SessionCookieStore.save(token)
+                return
+            }
+        }
     }
 
     /** 对照 iOS setupObservers：拿到推送 token 就上报；有待打开的深链就尝试打开。 */
@@ -134,7 +259,15 @@ class AppViewModel(private val app: Application) {
         _webCommands.trySend(command)
     }
 
-    /** 冷启动时 WebView 首先加载的 URL；没有任何地址时返回 null（应进入 Onboarding）。调用方会立刻加载它。 */
+    /** 渲染进程崩溃后的兜底重载地址。 */
+    fun fallbackReloadUrl(): String? {
+        if (gateway.port > 0) {
+            return gateway.url(config.lastConversationPath ?: "/")
+        }
+        return initialUrl()
+    }
+
+    /** 冷启动时 WebView 首先加载的 URL；没有任何地址时返回 null（应进入 Onboarding）。 */
     fun initialUrl(): String? {
         val origin = config.lastActiveOrigin?.let(ServerConfig::normalizeOrigin)
             ?: config.allOrigins.firstOrNull()?.origin
@@ -188,25 +321,37 @@ class AppViewModel(private val app: Application) {
             )
         }
         lastRouteCheckAtMs = now()
+        hasStartedInitialBoot = true
+        hasLoadedInitialPage = true
 
         val token = queryParam(uri?.rawQuery, "t")?.trim().orEmpty()
-        if (uri != null && uri.path == AgyEndpoints.LOGIN && token.isNotEmpty()) {
-            pendingAutoEnrollToken = token
-            // 用（可能已升级成 https 的）origin 重新拼登录链接，保留 path 与 query
-            send(WebCommand.Load(origin + uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")))
-            showToast(if (secure.upgraded) "扫码成功，$UPGRADED_TOAST，正在自动登录…" else "扫码成功，正在自动登录…")
-            return null
+        val isLoginEnroll = uri != null && uri.path == AgyEndpoints.LOGIN && token.isNotEmpty()
+        pendingAutoEnrollToken = if (isLoginEnroll) token else null
+
+        scope.launch {
+            ensureGatewayStartedAndRecoverIfNeeded()
+            gateway.switchUpstream(origin)
+            pushNativeBridgeState()
+            if (isLoginEnroll) {
+                val targetPath = uri!!.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
+                send(WebCommand.Load(gateway.url(targetPath)))
+                showToast(if (secure.upgraded) "扫码成功，$UPGRADED_TOAST，正在自动登录…" else "扫码成功，正在自动登录…")
+            } else {
+                send(WebCommand.Load(gateway.url("/")))
+                showToast(if (secure.upgraded) "已自动配置服务器地址，$UPGRADED_TOAST" else "已自动配置服务器地址")
+            }
         }
-        pendingAutoEnrollToken = null
-        send(WebCommand.Load("$origin/"))
-        showToast(if (secure.upgraded) "已自动配置服务器地址，$UPGRADED_TOAST" else "已自动配置服务器地址")
         return null
     }
 
     // ---- 生命周期 / 选线 ----
 
-    /** 对照 iOS onSceneBecomeActive：清角标、刷新权限、同步状态通知；已连接时先开深链，12 秒内不重复测速。 */
+    /** 对照 iOS onSceneBecomeActive：冷启动 0ms 离线开壳（不预填可能失效的旧 LAN），后台切回自动恢复弱网连接。 */
     fun onForeground() {
+        isInForeground = true
+        val awayMs = enteredBackgroundAtMs?.let { now() - it } ?: 0L
+        enteredBackgroundAtMs = null
+
         PushManager.clearBadge(app)
         PushManager.refreshPermissionStatus(app)
         if (!config.hasAnyRoute) return
@@ -215,51 +360,147 @@ class AppViewModel(private val app: Application) {
         if (config.liveActivityEnabled && syncOrigin != null) {
             scope.launch { AgentStatusNotifier.syncActiveFromServer(app, syncOrigin, force = false) }
         }
-        if (s.activeOrigin != null && !s.isOffline) {
-            openPendingDeepLinkIfPossible()
-            if (now() - lastRouteCheckAtMs < FOREGROUND_RECHECK_THROTTLE_MS) return
+
+        if (!hasStartedInitialBoot) {
+            hasStartedInitialBoot = true
+            scope.launch {
+                ensureGatewayStartedAndRecoverIfNeeded()
+                migrateLegacyWebViewSessionIfNeeded()
+
+                val initialPath = PushManager.consumeDeepLinkPath() ?: config.lastConversationPath ?: "/"
+                dismissEndedStatusIfConversation(initialPath)
+                if (bundleStore.hasActiveBundle && !SessionCookieStore.load().isNullOrEmpty() && gateway.port > 0) {
+                    // 0ms 立即展示离线壳，不预填 lastActiveOrigin（防止切到 5G 后请求卡死在旧 LAN）
+                    hasLoadedInitialPage = true
+                    send(WebCommand.Load(gateway.url(initialPath)))
+                    scope.launch {
+                        evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+                        checkOfflineBundleUpdate(force = false)
+                    }
+                    return@launch
+                }
+                if (initialPath != "/") {
+                    PushManager.handleNotificationIntent(Intent().putExtra(PushManager.EXTRA_DEEP_LINK, initialPath))
+                }
+                evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+            }
+            return
         }
-        scope.launch { evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true) }
+
+        scope.launch {
+            ensureGatewayStartedAndRecoverIfNeeded()
+            val cur = _state.value
+            if (hasLoadedInitialPage && cur.activeOrigin != null && awayMs >= 10_000L && gateway.needsReconnectAfterBackground(awayMs)) {
+                needsReconnectRecovery = true
+                shouldResetConnectionsOnRecovery = true
+            }
+            if (cur.activeOrigin != null && !cur.isOffline && !needsReconnectRecovery) {
+                openPendingDeepLinkIfPossible()
+                if (now() - lastBundleCheckAtMs >= 300_000L) {
+                    scope.launch { checkOfflineBundleUpdate(force = false) }
+                }
+                if (now() - lastRouteCheckAtMs < FOREGROUND_RECHECK_THROTTLE_MS && awayMs < 8_000L) return@launch
+            }
+            evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+        }
     }
 
-    /** 对照 iOS onSceneWillBackground：进后台前强制同步一次智能体状态。 */
+    /** 对照 iOS onSceneWillBackground / onSceneEnteredBackground：记录退后台时间、停重试循环、同步状态通知。 */
     fun onBackground() {
+        isInForeground = false
+        enteredBackgroundAtMs = now()
+        cancelReconnectRetryLoop()
         if (!config.hasAnyRoute || !config.liveActivityEnabled) return
         val origin = _state.value.activeOrigin ?: return
         scope.launch { AgentStatusNotifier.syncActiveFromServer(app, origin, force = true) }
     }
 
-    /** 对照 iOS evaluateAndConnect：并发测速 → 选线 → 必要时切换（交接或直连）。 */
+    private fun scheduleReconnectRetryLoop() {
+        if (!isInForeground || !config.hasAnyRoute || reconnectRetryJob != null) return
+        isReconnectingAfterWeakNet = true
+        reconnectRetryJob = scope.launch {
+            val delays = longArrayOf(1_500L, 3_000L, 5_000L, 8_000L, 12_000L)
+            var attempt = 0
+            while (true) {
+                val ms = delays[minOf(attempt, delays.size - 1)]
+                attempt += 1
+                delay(ms)
+                val s = _state.value
+                if (!isInForeground || (s.activeOrigin != null && !needsReconnectRecovery)) break
+                evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+            }
+            val s = _state.value
+            reconnectRetryJob = null
+            if (s.activeOrigin != null && !needsReconnectRecovery) {
+                isReconnectingAfterWeakNet = false
+            }
+        }
+    }
+
+    private fun cancelReconnectRetryLoop() {
+        reconnectRetryJob?.cancel()
+        reconnectRetryJob = null
+        isReconnectingAfterWeakNet = false
+    }
+
+    /** 对照 iOS evaluateAndConnect：并发测速 → 选线 → 热切上游（零重载、不丢草稿）→ 弱网恢复。 */
     suspend fun evaluateAndConnect(forceSwitch: Boolean, showToastOnSwitch: Boolean) {
         if (!config.hasAnyRoute) return
         if (_state.value.isRouting) return
+        ensureGatewayStartedAndRecoverIfNeeded()
         _state.update { it.copy(isRouting = true) }
         lastRouteCheckAtMs = now()
         try {
-            val selection = NetworkRouter.findBestRoute(config)
+            val selection = NetworkRouter.findBestRoute(config, cellularOnly = pathWatcher.cellularOnly)
             val all = selection.results
             _state.update { it.copy(probeResults = all) }
 
             val target = selection.selected
             if (target == null) {
-                if (_state.value.activeOrigin == null) {
-                    _state.update { it.copy(isOffline = true) }
-                } else {
-                    showToast("当前网络暂不可达，请检查 Wi-Fi 或移动数据")
+                val wasAlreadyRetrying = isReconnectingAfterWeakNet
+                needsReconnectRecovery = true
+                val active = _state.value.activeOrigin
+                when {
+                    hasLoadedInitialPage && active == null -> {
+                        gateway.failAllWaiters()
+                        if (!wasAlreadyRetrying) showToast("当前网络暂不可达，正在自动重试…")
+                    }
+                    !hasLoadedInitialPage && !bundleStore.hasActiveBundle -> _state.update { it.copy(isOffline = true) }
+                    active == null -> _state.update { it.copy(isOffline = true) }
+                    !wasAlreadyRetrying -> showToast("当前网络暂不可达，正在自动重试…")
                 }
+                scheduleReconnectRetryLoop()
                 return
             }
 
+            val wasOffline = _state.value.isOffline
+            val wasRecovering = needsReconnectRecovery || wasOffline
+            val shouldReset = shouldResetConnectionsOnRecovery || wasOffline
             _state.update { it.copy(isOffline = false) }
-            val active = _state.value.activeOrigin
-            // Android：冷启动时页面已由 MainActivity 按 initialUrl 加载，视为当前线路
-            val current = active ?: NetworkRouter.originOf(currentUrl ?: lastRequestedUrl)
+            needsReconnectRecovery = false
+            shouldResetConnectionsOnRecovery = false
+            cancelReconnectRetryLoop()
+            val current = _state.value.activeOrigin
 
-            if (current == null) {
-                val deepLink = PushManager.consumeDeepLinkPath() ?: "/"
-                dismissEndedStatusIfConversation(deepLink)
+            if (current == null || !hasLoadedInitialPage) {
+                val alreadyShowingShell = hasLoadedInitialPage
+                val deepLink = if (alreadyShowingShell) null else (PushManager.consumeDeepLinkPath() ?: config.lastConversationPath ?: "/")
+                if (deepLink != null) dismissEndedStatusIfConversation(deepLink)
                 markActive(target.origin, target.kind, target.latencyMs)
-                send(WebCommand.Load(target.origin + deepLink))
+                hasLoadedInitialPage = true
+                gateway.setUpstream(target.origin)
+                pushNativeBridgeState()
+                if (!alreadyShowingShell && deepLink != null && gateway.port > 0) {
+                    send(WebCommand.Load(gateway.url(deepLink)))
+                } else if (alreadyShowingShell) {
+                    send(WebCommand.NotifyNetworkRecovered)
+                    scope.launch {
+                        syncDiscoveredLANRoutes(target.origin)
+                        registerPushIfPossible()
+                        if (config.liveActivityEnabled) AgentStatusNotifier.syncActiveFromServer(app, target.origin, force = false)
+                        openPendingDeepLinkIfPossible()
+                    }
+                }
                 if (showToastOnSwitch && target.latencyMs != null) {
                     showToast("已连接${target.kind.displayName} · ${target.latencyMs}ms")
                 }
@@ -267,38 +508,44 @@ class AppViewModel(private val app: Application) {
             }
 
             if (current.equals(target.origin, ignoreCase = true)) {
-                val failed = failedMainUrl
-                if (NetworkRouter.needsReloadAfterFailure(failed, target.origin)) {
-                    // 页面停在出错页（比如冷启动 initialUrl 失败后服务恢复）：同源也要重新加载，对照 iOS current==nil 分支
-                    val deepLink = PushManager.consumeDeepLinkPath()
-                    if (deepLink != null) dismissEndedStatusIfConversation(deepLink)
-                    markActive(target.origin, target.kind, target.latencyMs)
-                    send(WebCommand.Load(target.origin + (deepLink ?: NetworkRouter.sanitizeNextPath(NetworkRouter.pathOf(failed)))))
-                    if (showToastOnSwitch && target.latencyMs != null) {
-                        showToast("已连接${target.kind.displayName} · ${target.latencyMs}ms")
+                _state.update { it.copy(activeKind = target.kind, activeLatencyMs = target.latencyMs) }
+                if (!gateway.activeUpstream.equals(target.origin, ignoreCase = true)) {
+                    gateway.setUpstream(target.origin)
+                } else if (wasRecovering) {
+                    if (shouldReset) {
+                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false)
                     }
-                    return
+                    send(WebCommand.NotifyNetworkRecovered)
+                    if (showToastOnSwitch && shouldReset && target.latencyMs != null) {
+                        showToast("已恢复连接${target.kind.displayName} · ${target.latencyMs}ms")
+                    }
                 }
-                if (active == null) markActive(target.origin, target.kind, target.latencyMs)
-                else _state.update { it.copy(activeKind = target.kind, activeLatencyMs = target.latencyMs) }
+                pushNativeBridgeState()
                 openPendingDeepLinkIfPossible()
                 return
             }
 
             val currentStillAlive = all.firstOrNull { it.origin.equals(current, ignoreCase = true) }?.reachable ?: false
-            val currentKind = if (active != null) _state.value.activeKind else config.routeKind(current)
             val doSwitch = NetworkRouter.shouldSwitch(
                 forceSwitch = forceSwitch,
                 currentStillAlive = currentStillAlive,
                 preferLAN = config.preferLAN,
                 target = target,
                 currentOrigin = current,
-                currentKind = currentKind,
+                currentKind = _state.value.activeKind,
             )
             if (doSwitch) {
                 switchToRoute(target.origin, target.kind, target.latencyMs, currentStillAlive, showToastOnSwitch)
             } else {
-                if (active == null) markActive(current, currentKind, all.firstOrNull { it.origin == current }?.latencyMs)
+                if (wasRecovering) {
+                    if (shouldReset) {
+                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false)
+                    }
+                    send(WebCommand.NotifyNetworkRecovered)
+                    if (showToastOnSwitch && shouldReset) {
+                        showToast("已恢复连接${_state.value.activeKind.displayName}")
+                    }
+                }
                 openPendingDeepLinkIfPossible()
             }
         } finally {
@@ -307,8 +554,8 @@ class AppViewModel(private val app: Application) {
     }
 
     /**
-     * 对照 iOS switchToRoute：当前线路还活着 → 用一次性 token 交接（免密，保留当前 /c/<id> 或深链）；
-     * 否则直接加载目标 origin + 当前路径。
+     * 对照 iOS switchToRoute：直接在 LocalGateway 内热切换上游地址，
+     * 零页面重载、零白屏、保留输入草稿。
      */
     suspend fun switchToRoute(
         targetOrigin: String,
@@ -318,19 +565,25 @@ class AppViewModel(private val app: Application) {
         showToast: Boolean,
     ) {
         val norm = ServerConfig.normalizeOrigin(targetOrigin) ?: return
-        val previous = _state.value.activeOrigin ?: NetworkRouter.originOf(currentUrl ?: lastRequestedUrl)
+        ensureGatewayStartedAndRecoverIfNeeded()
         val deepLink = PushManager.consumeDeepLinkPath()
         if (deepLink != null) dismissEndedStatusIfConversation(deepLink)
-        val nextPath = deepLink ?: currentPagePath()
 
         markActive(norm, kind, latencyMs)
+        gateway.switchUpstream(norm)
+        pushNativeBridgeState()
 
-        val url = if (currentReachable) {
-            NetworkRouter.resolveSwitchUrl(previous, norm, nextPath)
+        if (!hasLoadedInitialPage) {
+            hasLoadedInitialPage = true
+            if (gateway.port > 0) {
+                send(WebCommand.Load(gateway.url(deepLink ?: config.lastConversationPath ?: "/")))
+            }
         } else {
-            norm + NetworkRouter.sanitizeNextPath(nextPath)
+            send(WebCommand.NotifyNetworkRecovered)
+            if (deepLink != null && gateway.port > 0) {
+                send(WebCommand.NavigateInPlace(deepLink, gateway.baseOrigin))
+            }
         }
-        send(WebCommand.Load(url))
 
         if (showToast) {
             showToast(if (latencyMs != null) "已切换至${kind.displayName} · ${latencyMs}ms" else "已切换至${kind.displayName}")
@@ -356,16 +609,15 @@ class AppViewModel(private val app: Application) {
 
     // ---- WebView 回调 ----
 
-    /** 对照 iOS onPageLoaded：更新当前线路；登录页只处理自动登记；否则同步局域网地址、注册推送、同步状态、开深链。 */
+    /** 对照 iOS onPageLoaded：切勿用 127.0.0.1 覆盖 activeOrigin。 */
     fun onPageLoaded(url: String) {
         if (url == skipFinishedUrl) {
             skipFinishedUrl = null
             return
         }
-        val origin = NetworkRouter.originOf(url) ?: return
         currentUrl = url
         failedMainUrl = null
-        _state.update { it.copy(activeOrigin = origin, activeKind = config.routeKind(origin), isOffline = false) }
+        _state.update { it.copy(isOffline = false) }
         rememberConversation(url)
 
         if (NetworkRouter.pathOf(url).startsWith(AgyEndpoints.LOGIN)) {
@@ -376,11 +628,14 @@ class AppViewModel(private val app: Application) {
             return
         }
 
+        val origin = _state.value.activeOrigin ?: return
+        pushNativeBridgeState()
         scope.launch {
             syncDiscoveredLANRoutes(origin)
             registerPushIfPossible()
             if (config.liveActivityEnabled) AgentStatusNotifier.syncActiveFromServer(app, origin, force = false)
             openPendingDeepLinkIfPossible()
+            checkOfflineBundleUpdate(force = false)
         }
     }
 
@@ -391,21 +646,97 @@ class AppViewModel(private val app: Application) {
         rememberConversation(url)
     }
 
-    /** 对照 iOS onPageLoadFailed：当前线路加载失败（比如走出 Wi-Fi）→ 立即强制重新选线，换到另一条可达线路。 */
+    /** 对照 iOS onPageLoadFailed：当前线路加载失败→恢复网关并强制重新选线。 */
     fun onPageLoadFailed(url: String?, description: String?) {
         if (url != null && NetworkRouter.originOf(url) == null) return
         failedMainUrl = url ?: currentUrl ?: lastRequestedUrl
         skipFinishedUrl = url
         if (!config.hasAnyRoute) return
-        scope.launch { evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true) }
+        scope.launch {
+            ensureGatewayStartedAndRecoverIfNeeded()
+            evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true)
+        }
     }
 
-    /** 对照 iOS openPendingDeepLinkIfPossible：已连接时取出待打开的深链，在页面内跳转。 */
+    /** 对照 iOS openPendingDeepLinkIfPossible：在本地回环页面内原地跳转深链。 */
     fun openPendingDeepLinkIfPossible() {
-        val origin = _state.value.activeOrigin ?: return
+        val fallback = if (gateway.port > 0) gateway.baseOrigin else (_state.value.activeOrigin ?: return)
         val path = PushManager.consumeDeepLinkPath() ?: return
         dismissEndedStatusIfConversation(path)
-        send(WebCommand.NavigateInPlace(path, origin))
+        send(WebCommand.NavigateInPlace(path, fallback))
+    }
+
+    // ---- 离线前端缓存管理（对照 iOS checkOfflineBundleUpdate / applyPendingBundleUpdate / clearOfflineBundleCache） ----
+
+    fun refreshOfflineCacheStats() {
+        val active = bundleStore.activeVersion
+        val pending = bundleStore.pendingVersion
+        val size = bundleStore.diskUsageBytes()
+        _state.update {
+            it.copy(
+                offlineBundleVersion = active,
+                offlineBundleSizeBytes = size,
+                pendingUpdateVersion = pending,
+                showPendingUpdateBanner = pending != null && pending != dismissedPendingVersion,
+            )
+        }
+    }
+
+    suspend fun checkOfflineBundleUpdate(force: Boolean) {
+        val upstream = _state.value.activeOrigin ?: gateway.activeUpstream ?: return
+        val session = SessionCookieStore.load()?.takeIf { it.isNotEmpty() } ?: return
+        if (!force && now() - lastBundleCheckAtMs < 60_000L) return
+        if (_state.value.isCheckingBundleUpdate) return
+        _state.update { it.copy(isCheckingBundleUpdate = true) }
+        lastBundleCheckAtMs = now()
+        try {
+            val result = bundleStore.syncIfNeeded(upstream, session)
+            refreshOfflineCacheStats()
+            when (result) {
+                is BundleSyncResult.InstalledFirstTime -> {
+                    pushNativeBridgeState()
+                    if (force) showToast("离线界面已缓存完成")
+                }
+                BundleSyncResult.CsrfUpdated -> if (force) showToast("已是最新界面版本")
+                is BundleSyncResult.UpdateReady -> {
+                    if (dismissedPendingVersion != result.version || force) {
+                        dismissedPendingVersion = null
+                    }
+                    refreshOfflineCacheStats()
+                    if (force) showToast("发现新版本界面，点击顶部提示即可更新")
+                }
+                BundleSyncResult.UpToDate -> if (force) showToast("已是最新界面版本")
+                BundleSyncResult.UnsupportedServer -> if (force) showToast("电脑端 agy-server 需升级以支持离线缓存")
+                BundleSyncResult.Unauthorized -> if (force) showToast("请先登录后再检查更新")
+                is BundleSyncResult.Failed -> if (force) showToast("检查更新失败：${result.reason}")
+            }
+        } finally {
+            _state.update { it.copy(isCheckingBundleUpdate = false) }
+            refreshOfflineCacheStats()
+        }
+    }
+
+    fun applyPendingBundleUpdate() {
+        if (bundleStore.activatePendingVersion()) {
+            dismissedPendingVersion = null
+            refreshOfflineCacheStats()
+            pushNativeBridgeState()
+            if (gateway.port > 0) send(WebCommand.Load(gateway.url("/")))
+            showToast("已切换到新版本界面")
+        }
+    }
+
+    fun dismissPendingUpdateBanner() {
+        dismissedPendingVersion = _state.value.pendingUpdateVersion
+        refreshOfflineCacheStats()
+    }
+
+    fun clearOfflineBundleCache() {
+        bundleStore.clearAll()
+        dismissedPendingVersion = null
+        refreshOfflineCacheStats()
+        pushNativeBridgeState()
+        showToast("已清理离线界面缓存")
     }
 
     /** 对照 iOS handleIncomingURL：antigravity://c/<id>、antigravity://cascade/<id> → /c/<id>；antigravity://home → /。 */
@@ -423,7 +754,9 @@ class AppViewModel(private val app: Application) {
     suspend fun registerPushIfPossible() {
         val origin = _state.value.activeOrigin ?: return
         if (!config.pushEnabled) {
-            send(WebCommand.SyncBridgeState(NativeBridge.State(apnsEnabled = false, apnsReady = false, apnsHint = "")))
+            lastApnsReady = false
+            lastApnsHint = ""
+            pushNativeBridgeState()
             return
         }
         val token = PushManager.state.value.token ?: PushManager.fetchToken()
@@ -433,21 +766,21 @@ class AppViewModel(private val app: Application) {
                 !PushManager.state.value.permissionGranted -> "请在系统「设置 → 应用 → Antigravity → 通知」中允许通知。"
                 else -> "正在获取推送令牌，稍后会自动激活。"
             }
-            send(WebCommand.SyncBridgeState(NativeBridge.State(apnsEnabled = true, apnsReady = false, apnsHint = hint)))
+            lastApnsReady = false
+            lastApnsHint = hint
+            pushNativeBridgeState()
             return
         }
         val res = PushManager.registerWithServer(origin, token, deviceLabel())
         if (res.ok) {
-            val state = if (res.configured) {
-                NativeBridge.State(apnsEnabled = true, apnsReady = true, apnsHint = "")
+            if (res.configured) {
+                lastApnsReady = true
+                lastApnsHint = ""
             } else {
-                NativeBridge.State(
-                    apnsEnabled = true,
-                    apnsReady = false,
-                    apnsHint = "设备已登记，请在 Mac 端配置 FCM 服务账号（见 docs/android-fcm-push.md）后重启 agy-server 即可开启原生推送。",
-                )
+                lastApnsReady = false
+                lastApnsHint = "设备已登记，请在 Mac 端配置 FCM 服务账号（见 docs/android-fcm-push.md）后重启 agy-server 即可开启原生推送。"
             }
-            send(WebCommand.SyncBridgeState(state))
+            pushNativeBridgeState()
         }
     }
 
@@ -463,10 +796,29 @@ class AppViewModel(private val app: Application) {
                 val origin = _state.value.activeOrigin
                 val token = PushManager.state.value.token
                 if (origin != null && token != null) PushManager.unregisterFromServer(origin, token)
-                send(WebCommand.SyncBridgeState(NativeBridge.State(apnsEnabled = false, apnsReady = false, apnsHint = "")))
+                lastApnsReady = false
+                lastApnsHint = ""
+                pushNativeBridgeState()
                 showToast("已关闭本机推送通知")
             }
         }
+    }
+
+    private fun pushNativeBridgeState() {
+        val s = _state.value
+        send(
+            WebCommand.SyncBridgeState(
+                NativeBridge.State(
+                    apnsEnabled = config.pushEnabled,
+                    apnsReady = if (config.pushEnabled) lastApnsReady else false,
+                    apnsHint = if (config.pushEnabled) lastApnsHint else "",
+                    activeOrigin = s.activeOrigin.orEmpty(),
+                    activeKind = s.activeKind.wireName,
+                    activeLatencyMs = s.activeLatencyMs,
+                    offlineVersion = bundleStore.activeVersion.orEmpty(),
+                ),
+            ),
+        )
     }
 
     fun sendTestPush() {

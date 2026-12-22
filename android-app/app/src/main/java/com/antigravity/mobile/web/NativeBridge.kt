@@ -42,11 +42,19 @@ class NativeBridge(
         val apnsEnabled: Boolean = true,
         val apnsReady: Boolean = false,
         val apnsHint: String = "",
+        val activeOrigin: String = "",
+        val activeKind: String = "",
+        val activeLatencyMs: Int? = null,
+        val offlineVersion: String = "",
     ) {
         fun toJson(): String = JSONObject()
             .put("apnsEnabled", apnsEnabled)
             .put("apnsReady", apnsReady)
             .put("apnsHint", apnsHint)
+            .put("activeOrigin", activeOrigin)
+            .put("activeKind", activeKind)
+            .put("activeLatencyMs", activeLatencyMs ?: JSONObject.NULL)
+            .put("offlineVersion", offlineVersion)
             .toString()
     }
 
@@ -155,7 +163,7 @@ class NativeBridge(
               if (window.__agyNativeApp && window.__agyNativeApp.isNative) return;
               var n = window.__agyNativeAndroid;
               if (!n) return;
-              var _state = { apnsEnabled: true, apnsReady: false, apnsHint: "" };
+              var _state = { apnsEnabled: true, apnsReady: false, apnsHint: "", activeOrigin: "", activeKind: "", activeLatencyMs: null, offlineVersion: "" };
               function call(fn) { try { fn(); } catch (e) {} }
               window.__agyNativeApp = {
                 isNative: true,

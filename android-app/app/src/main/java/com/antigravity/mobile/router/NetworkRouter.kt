@@ -6,6 +6,7 @@ import com.antigravity.mobile.model.RouteKind
 import com.antigravity.mobile.model.RouteOrigin
 import com.antigravity.mobile.model.RouteProbeResult
 import com.antigravity.mobile.model.ServerConfig
+import com.antigravity.mobile.offline.SessionCookieStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,9 +39,10 @@ typealias HandoffTokenFn = suspend (currentOrigin: String, nextPath: String) -> 
  * 纯逻辑（排序、选线、合并、URL 拼接、路径处理）都拆成不碰 Android API 的函数，便于 JVM 单测。
  */
 object NetworkRouter {
-    /** 对照 iOS 超时：HTTP 局域网 0.6s，HTTPS 局域网 0.9s，公网 2.5s。 */
+    /** 对照 iOS 超时：HTTP 局域网 0.6s，HTTPS 局域网 0.9s，纯蜂窝非私有局域网 0.45s，公网 2.5s。 */
     const val LAN_HTTP_TIMEOUT_MS = 600L
     const val LAN_HTTPS_TIMEOUT_MS = 900L
+    const val LAN_CELLULAR_TIMEOUT_MS = 450L
     const val PUBLIC_TIMEOUT_MS = 2500L
     /** 对照 iOS timeoutIntervalForResource = timeout + 0.35s：单次探测的总时长上限。 */
     const val PROBE_RESOURCE_SLACK_MS = 350L
@@ -53,10 +55,17 @@ object NetworkRouter {
     /** /__agy/api/powertools/network 返回的一项。kind 取值 "lan" / "vpn" / "public" 等，原样保留。 */
     data class DiscoveredRoute(val url: String, val kind: String)
 
-    /** 取某个 origin 的 WebView cookie。默认走 CookieManager；单测可替换。 */
+    /** 取某个 origin 的会话 cookie：优先 CookieManager，本地网关模式下回落 SessionCookieStore。单测可替换。 */
     @Volatile
     var cookieProvider: (String) -> String? = { origin ->
-        try { CookieManager.getInstance().getCookie(origin) } catch (_: Throwable) { null }
+        val webCookie = try { CookieManager.getInstance().getCookie(origin) } catch (_: Throwable) { null }
+        val saved = SessionCookieStore.load()
+        when {
+            !webCookie.isNullOrBlank() && webCookie.contains("agy_session=") -> webCookie
+            !saved.isNullOrEmpty() && !webCookie.isNullOrBlank() -> "$webCookie; agy_session=$saved"
+            !saved.isNullOrEmpty() -> "agy_session=$saved"
+            else -> webCookie
+        }
     }
 
     /** 阻塞请求跑在这里；超时后直接 disconnect，不等阻塞调用自己返回。 */
@@ -64,10 +73,27 @@ object NetworkRouter {
 
     // ---------------------------------------------------------------- 测速 / 选线
 
-    fun timeoutFor(target: RouteOrigin): Long = when {
+    fun timeoutFor(target: RouteOrigin, cellularOnly: Boolean = false): Long = when {
         target.kind != RouteKind.LAN -> PUBLIC_TIMEOUT_MS
+        cellularOnly -> LAN_CELLULAR_TIMEOUT_MS
         target.origin.lowercase().startsWith("https://") -> LAN_HTTPS_TIMEOUT_MS
         else -> LAN_HTTP_TIMEOUT_MS
+    }
+
+    /** 判断是否是无 VPN 的私有 RFC1918 / 本地地址（纯蜂窝网络下直接跳过探测以提速冷启动）。 */
+    fun isPrivateNonVPNLANOrigin(origin: String): Boolean {
+        val host = try { URI(origin).host?.lowercase() } catch (_: Exception) { null } ?: return false
+        if (host.startsWith("192.168.") || host.startsWith("10.") || host == "localhost" || host == "127.0.0.1" || host.endsWith(".local")) {
+            return true
+        }
+        if (host.startsWith("172.")) {
+            val parts = host.split('.')
+            if (parts.size == 4) {
+                val second = parts[1].toIntOrNull()
+                if (second != null && second in 16..31) return true
+            }
+        }
+        return false
     }
 
     /** GET origin + AgyEndpoints.PING，测一次延迟。对照 iOS probe：HTTP 200 即可达（不强制 body 为 {ok:true}）。 */
@@ -116,11 +142,20 @@ object NetworkRouter {
     suspend fun findBestRoute(
         config: ServerConfig,
         probeFn: ProbeFn = { o, k, t -> probe(o, k, t) },
+        cellularOnly: Boolean = false,
     ): Selection {
         val targets = config.allOrigins
         if (targets.isEmpty()) return Selection(selected = null, results = emptyList())
         val results = coroutineScope {
-            targets.map { t -> async { probeFn(t.origin, t.kind, timeoutFor(t)) } }.awaitAll()
+            targets.map { t ->
+                async {
+                    if (cellularOnly && t.kind == RouteKind.LAN && isPrivateNonVPNLANOrigin(t.origin)) {
+                        RouteProbeResult(origin = t.origin, kind = t.kind, reachable = false, latencyMs = null)
+                    } else {
+                        probeFn(t.origin, t.kind, timeoutFor(t, cellularOnly))
+                    }
+                }
+            }.awaitAll()
         }
         val ordered = sortResults(results)
         return Selection(selected = selectBest(config.preferLAN, ordered), results = ordered)
