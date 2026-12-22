@@ -192,13 +192,6 @@ final class WebViewControllerBridge {
         return didNav == true
     }
 
-    func applyBackgroundColor(_ color: UIColor) {
-        guard let webView else { return }
-        webView.backgroundColor = color
-        webView.scrollView.backgroundColor = color
-        webView.underPageBackgroundColor = color
-    }
-
     func notifyNetworkRecovered() {
         guard let webView else { return }
         let script = """
@@ -700,7 +693,12 @@ struct WebViewContainer: UIViewRepresentable {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
-        let adaptiveBg = viewModel.launchBackgroundUIColor
+        let adaptiveBg = UIColor { trait in
+            if trait.userInterfaceStyle == .dark {
+                return UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1)
+            }
+            return .systemBackground
+        }
         webView.overrideUserInterfaceStyle = .unspecified
         webView.isOpaque = false
         webView.backgroundColor = adaptiveBg
@@ -769,150 +767,6 @@ struct WebViewContainer: UIViewRepresentable {
           }
         }
       };
-
-      // Theme detection + first-frame readiness notification so the native shell
-      // matches the user's actual light/dark skin and fades out smoothly once rendered.
-      function parseRGB(str) {
-        if (!str) return null;
-        var m = String(str).match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([0-9.]+))?\\s*\\)/i);
-        if (!m) return null;
-        var a = m[4] === undefined ? 1 : parseFloat(m[4]);
-        if (!(a > 0.1)) return null;
-        return { r: parseInt(m[1], 10), g: parseInt(m[2], 10), b: parseInt(m[3], 10) };
-      }
-      function toHex(rgb) {
-        function h(n) { return ("0" + Math.max(0, Math.min(255, n)).toString(16)).slice(-2); }
-        return "#" + h(rgb.r) + h(rgb.g) + h(rgb.b);
-      }
-      function detectTheme() {
-        var candidates = [];
-        var root = document.getElementById("root");
-        if (root && root.firstElementChild) candidates.push(root.firstElementChild);
-        if (root) candidates.push(root);
-        if (document.body) candidates.push(document.body);
-        if (document.documentElement) candidates.push(document.documentElement);
-        var bgHex = "";
-        var isDark = null;
-        for (var i = 0; i < candidates.length; i++) {
-          try {
-            var bg = getComputedStyle(candidates[i]).backgroundColor;
-            var rgb = parseRGB(bg);
-            if (rgb) {
-              bgHex = toHex(rgb);
-              var lum = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
-              isDark = lum < 128;
-              break;
-            }
-          } catch (e) {}
-        }
-        if (isDark === null && document.documentElement) {
-          if (document.documentElement.classList.contains("dark")) isDark = true;
-          else if (document.documentElement.classList.contains("light")) isDark = false;
-          else {
-            try {
-              var cs = getComputedStyle(document.documentElement).colorScheme;
-              if (cs && cs.indexOf("dark") !== -1) isDark = true;
-              else if (cs && cs.indexOf("light") !== -1) isDark = false;
-            } catch (e) {}
-          }
-        }
-        if (isDark === null && window.matchMedia) {
-          try { isDark = window.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) {}
-        }
-        return { bgHex: bgHex, isDark: Boolean(isDark) };
-      }
-
-      var _lastThemeKey = "";
-      var _readySent = false;
-      var _bootObserver = null;
-      var _themeObserver = null;
-      function emitTheme() {
-        var info = detectTheme();
-        if (!info.bgHex) return;
-        var key = info.bgHex + "|" + (info.isDark ? "1" : "0");
-        if (key === _lastThemeKey) return;
-        _lastThemeKey = key;
-        post({ action: "themeChanged", bgHex: info.bgHex, isDark: info.isDark });
-      }
-      function stylesheetsReady() {
-        var links = document.querySelectorAll('link[rel~="stylesheet"]');
-        for (var i = 0; i < links.length; i++) {
-          var l = links[i];
-          if (l.href && l.href.indexOf(location.origin) === 0 && !l.sheet && !(l.dataset && l.dataset.agyFailed === "1")) {
-            return false;
-          }
-        }
-        return true;
-      }
-      function detachBootObserver() {
-        if (_bootObserver) {
-          try { _bootObserver.disconnect(); } catch (e) {}
-          _bootObserver = null;
-        }
-        if (!_themeObserver && typeof MutationObserver === "function" && document.documentElement) {
-          _themeObserver = new MutationObserver(scheduleThemeCheck);
-          _themeObserver.observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ["class", "style", "data-theme"]
-          });
-        }
-      }
-      function emitReady() {
-        if (_readySent) return;
-        _readySent = true;
-        detachBootObserver();
-        var info = detectTheme();
-        if (info.bgHex) _lastThemeKey = info.bgHex + "|" + (info.isDark ? "1" : "0");
-        post({ action: "appReady", bgHex: info.bgHex || "", isDark: info.isDark });
-      }
-      function checkReady() {
-        if (_readySent) return;
-        if ((location.pathname || "/").indexOf("/__agy/") === 0) {
-          if (document.readyState !== "loading") emitReady();
-          return;
-        }
-        var root = document.getElementById("root");
-        if (root && root.children && root.children.length > 0 && stylesheetsReady()) {
-          requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-              emitReady();
-            });
-          });
-        }
-      }
-      var _themeTimer = null;
-      function scheduleThemeCheck() {
-        if (_themeTimer) clearTimeout(_themeTimer);
-        _themeTimer = setTimeout(function () {
-          _themeTimer = null;
-          emitTheme();
-        }, 180);
-      }
-      function startObservers() {
-        var links = document.querySelectorAll('link[rel~="stylesheet"]');
-        for (var i = 0; i < links.length; i++) {
-          (function (l) {
-            l.addEventListener("load", function () { checkReady(); scheduleThemeCheck(); }, { once: true });
-            l.addEventListener("error", function () { if (l.dataset) l.dataset.agyFailed = "1"; checkReady(); }, { once: true });
-          })(links[i]);
-        }
-        checkReady();
-        if (typeof MutationObserver === "function" && document.documentElement && !_readySent) {
-          _bootObserver = new MutationObserver(function () {
-            if (!_readySent) checkReady();
-          });
-          _bootObserver.observe(document.documentElement, {
-            childList: true,
-            subtree: true
-          });
-        }
-        setTimeout(function () { detachBootObserver(); emitTheme(); }, 2500);
-      }
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", startObservers, { once: true });
-      } else {
-        startObservers();
-      }
     })();
     """
 
@@ -991,14 +845,6 @@ struct WebViewContainer: UIViewRepresentable {
                         let kind = viewModel.config.routeKind(for: origin)
                         await viewModel.switchToRoute(origin, kind: kind, latencyMs: nil, currentReachable: true, showToast: true)
                     }
-                case "themeChanged":
-                    let hex = body["bgHex"] as? String
-                    let isDark = body["isDark"] as? Bool
-                    viewModel.updateSavedTheme(bgHex: hex, isDark: isDark)
-                case "appReady":
-                    let hex = body["bgHex"] as? String
-                    let isDark = body["isDark"] as? Bool
-                    viewModel.updateSavedTheme(bgHex: hex, isDark: isDark)
                 default:
                     break
                 }

@@ -8,7 +8,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            viewModel.launchBackgroundColor.ignoresSafeArea()
+            bgColor.ignoresSafeArea()
 
             if !viewModel.config.hasAnyRoute {
                 OnboardingView(viewModel: viewModel)

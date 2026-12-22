@@ -18,8 +18,6 @@ final class AppViewModel: ObservableObject {
     @Published var offlineBundleSizeBytes: Int64 = 0
     @Published var pendingUpdateVersion: String?
     @Published var isCheckingBundleUpdate: Bool = false
-    @Published var savedThemeBgHex: String?
-    @Published var savedThemeIsDark: Bool?
 
     let bridge = WebViewControllerBridge()
     let bundleStore = OfflineBundleStore()
@@ -45,16 +43,9 @@ final class AppViewModel: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var pendingAutoEnrollToken: String?
 
-    private static let themeBgHexKey = "agy_last_theme_bg_hex_v1"
-    private static let themeIsDarkKey = "agy_last_theme_is_dark_v1"
-
     init() {
         let loaded = ServerConfig.load()
         self.config = loaded
-        self.savedThemeBgHex = UserDefaults.standard.string(forKey: Self.themeBgHexKey)
-        if UserDefaults.standard.object(forKey: Self.themeIsDarkKey) != nil {
-            self.savedThemeIsDark = UserDefaults.standard.bool(forKey: Self.themeIsDarkKey)
-        }
         refreshOfflineCacheStats()
         setupObservers()
         setupGatewayCallbacks()
@@ -62,53 +53,6 @@ final class AppViewModel: ObservableObject {
         Task {
             await ensureGatewayStartedAndRecoverIfNeeded()
         }
-    }
-
-    var launchBackgroundUIColor: UIColor {
-        if let hex = savedThemeBgHex, let parsed = Self.color(fromHex: hex) {
-            return parsed
-        }
-        if let isDark = savedThemeIsDark {
-            return isDark ? UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1) : .white
-        }
-        return UIColor { trait in
-            trait.userInterfaceStyle == .dark
-                ? UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1)
-                : .systemBackground
-        }
-    }
-
-    var launchBackgroundColor: Color {
-        Color(uiColor: launchBackgroundUIColor)
-    }
-
-    func updateSavedTheme(bgHex: String?, isDark: Bool?) {
-        var changed = false
-        if let hex = bgHex?.trimmingCharacters(in: .whitespacesAndNewlines),
-           Self.color(fromHex: hex) != nil,
-           hex.caseInsensitiveCompare(savedThemeBgHex ?? "") != .orderedSame {
-            savedThemeBgHex = hex
-            UserDefaults.standard.set(hex, forKey: Self.themeBgHexKey)
-            changed = true
-        }
-        if let isDark, savedThemeIsDark != isDark {
-            savedThemeIsDark = isDark
-            UserDefaults.standard.set(isDark, forKey: Self.themeIsDarkKey)
-            changed = true
-        }
-        if changed {
-            bridge.applyBackgroundColor(launchBackgroundUIColor)
-        }
-    }
-
-    private static func color(fromHex raw: String) -> UIColor? {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard s.count == 6, let val = UInt32(s, radix: 16) else { return nil }
-        let r = CGFloat((val >> 16) & 0xFF) / 255.0
-        let g = CGFloat((val >> 8) & 0xFF) / 255.0
-        let b = CGFloat(val & 0xFF) / 255.0
-        return UIColor(red: r, green: g, blue: b, alpha: 1)
     }
 
     var shouldShowPendingUpdateBanner: Bool {
