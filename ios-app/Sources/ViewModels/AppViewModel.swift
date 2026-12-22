@@ -257,18 +257,16 @@ final class AppViewModel: ObservableObject {
                 let initialPath = PushCoordinator.shared.consumeDeepLinkPath() ?? "/"
                 dismissEndedLiveActivityIfConversation(initialPath)
                 if bundleStore.hasActiveBundle && SessionCookieStore.shared.load() != nil {
-                    let seedOrigin = config.lastActiveOrigin ?? config.allOrigins.first?.origin
-                    if let seedOrigin {
-                        activeOrigin = seedOrigin
-                        activeKind = config.routeKind(for: seedOrigin)
-                        gateway.setUpstream(seedOrigin)
-                    }
+                    // Render cached offline SPA immediately (0ms) WITHOUT seeding a potentially
+                    // dead lastActiveOrigin (e.g. Wi-Fi LAN after switching to 5G). Dynamic
+                    // requests wait cleanly in LocalGateway until evaluateAndConnect resolves
+                    // the real reachable route and calls setUpstream(_:).
                     if let localURL = gateway.url(forPath: initialPath) {
                         hasLoadedInitialPage = true
                         bridge.load(url: localURL)
                     }
                     Task {
-                        await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: false)
+                        await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
                         await checkOfflineBundleUpdate(force: false)
                     }
                     return
@@ -308,11 +306,14 @@ final class AppViewModel: ObservableObject {
         lastRouteCheckAt = Date()
         defer { isRouting = false }
 
-        let (best, all) = await NetworkRouter.findBestRoute(config: config)
+        let (best, all) = await NetworkRouter.findBestRoute(config: config, cellularOnly: pathWatcher.cellularOnly)
         probeResults = all
 
         guard let target = best else {
-            if !hasLoadedInitialPage && !bundleStore.hasActiveBundle {
+            if hasLoadedInitialPage && activeOrigin == nil {
+                gateway.failAllWaiters()
+                showToast("当前网络暂不可达，请检查 Wi-Fi 或蜂窝网络")
+            } else if !hasLoadedInitialPage && !bundleStore.hasActiveBundle {
                 isOffline = true
             } else if activeOrigin == nil {
                 isOffline = true
@@ -326,8 +327,11 @@ final class AppViewModel: ObservableObject {
         let current = activeOrigin
 
         if current == nil || !hasLoadedInitialPage {
-            let deepLink = PushCoordinator.shared.consumeDeepLinkPath() ?? "/"
-            dismissEndedLiveActivityIfConversation(deepLink)
+            let alreadyShowingShell = hasLoadedInitialPage
+            let deepLink = alreadyShowingShell ? nil : (PushCoordinator.shared.consumeDeepLinkPath() ?? "/")
+            if let deepLink {
+                dismissEndedLiveActivityIfConversation(deepLink)
+            }
             activeOrigin = target.origin
             activeKind = target.kind
             activeLatencyMs = target.latencyMs
@@ -336,8 +340,15 @@ final class AppViewModel: ObservableObject {
             hasLoadedInitialPage = true
             gateway.setUpstream(target.origin)
             pushNativeBridgeState()
-            if let localURL = gateway.url(forPath: deepLink) {
+            if !alreadyShowingShell, let deepLink, let localURL = gateway.url(forPath: deepLink) {
                 bridge.load(url: localURL)
+            } else if alreadyShowingShell {
+                Task {
+                    await syncDiscoveredLANRoutes()
+                    await registerAPNSIfPossible()
+                    await syncLiveActivityTokensIfPossible()
+                    openPendingDeepLinkIfPossible()
+                }
             }
             if showToastOnSwitch, let ms = target.latencyMs {
                 showToast("已连接\(target.kind.displayName) · \(ms)ms")
@@ -438,6 +449,9 @@ final class AppViewModel: ObservableObject {
             }
             return
         }
+
+        // Wait until evaluateAndConnect resolves the real upstream before issuing sync APIs.
+        guard activeOrigin != nil else { return }
 
         pushNativeBridgeState()
         Task {

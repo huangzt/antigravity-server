@@ -167,21 +167,26 @@ final class OfflineBundleStore: @unchecked Sendable {
             return nil
         }
 
-        let key = Self.sha256Hex(pathAndQuery)
         let filesDir = filesDirURL(for: ver)
-        let bodyURL = filesDir.appendingPathComponent("\(key).body")
-        let metaURL = filesDir.appendingPathComponent("\(key).meta")
+        let canonicalKey = Self.sha256Hex(Self.assetCacheKey(for: pathAndQuery))
+        let exactKey = Self.sha256Hex(pathAndQuery)
+        let candidates = canonicalKey == exactKey ? [canonicalKey] : [canonicalKey, exactKey]
 
-        guard let body = try? Data(contentsOf: bodyURL), !body.isEmpty else {
-            return nil
+        for key in candidates {
+            let bodyURL = filesDir.appendingPathComponent("\(key).body")
+            let metaURL = filesDir.appendingPathComponent("\(key).meta")
+            guard let body = try? Data(contentsOf: bodyURL), !body.isEmpty else {
+                continue
+            }
+            var contentType = Self.guessContentType(for: pathAndQuery)
+            if let metaData = try? Data(contentsOf: metaURL),
+               let decoded = try? JSONDecoder().decode(CachedAssetMeta.self, from: metaData),
+               !decoded.contentType.isEmpty {
+                contentType = decoded.contentType
+            }
+            return CachedAssetResponse(body: body, contentType: contentType, statusCode: 200)
         }
-        var contentType = Self.guessContentType(for: pathAndQuery)
-        if let metaData = try? Data(contentsOf: metaURL),
-           let decoded = try? JSONDecoder().decode(CachedAssetMeta.self, from: metaData),
-           !decoded.contentType.isEmpty {
-            contentType = decoded.contentType
-        }
-        return CachedAssetResponse(body: body, contentType: contentType, statusCode: 200)
+        return nil
     }
 
     func shouldCacheStaticAsset(path: String) -> Bool {
@@ -434,7 +439,7 @@ final class OfflineBundleStore: @unchecked Sendable {
                         continue
                     }
 
-                    let hash = Self.sha256Hex(path)
+                    let hash = Self.sha256Hex(Self.assetCacheKey(for: path))
                     let bodyFile = stagingFilesURL.appendingPathComponent("\(hash).body", isDirectory: false)
                     let metaFile = stagingFilesURL.appendingPathComponent("\(hash).meta", isDirectory: false)
                     try data.write(to: bodyFile, options: .atomic)
@@ -540,7 +545,7 @@ final class OfflineBundleStore: @unchecked Sendable {
     private func writeAsset(version: String, pathAndQuery: String, body: Data, contentType: String) {
         let dir = filesDirURL(for: version)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let hash = Self.sha256Hex(pathAndQuery)
+        let hash = Self.sha256Hex(Self.assetCacheKey(for: pathAndQuery))
         let bodyURL = dir.appendingPathComponent("\(hash).body", isDirectory: false)
         let metaURL = dir.appendingPathComponent("\(hash).meta", isDirectory: false)
         try? body.write(to: bodyURL, options: .atomic)
@@ -592,6 +597,16 @@ final class OfflineBundleStore: @unchecked Sendable {
         guard !version.isEmpty, version.count <= 64 else { return false }
         return version.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil
             && !version.contains("..")
+    }
+
+    private static func assetCacheKey(for pathAndQuery: String) -> String {
+        let pathOnly = pathAndQuery.split(separator: "?", maxSplits: 1).first.map(String.init) ?? pathAndQuery
+        if pathOnly == "/main.js" {
+            // Each bundleVersion lives in an isolated slot directory, so deduplicate
+            // /main.js across differing query strings (?agy=... vs ?v=...&agy=...).
+            return "/main.js"
+        }
+        return pathAndQuery
     }
 
     private static func sha256Hex(_ input: String) -> String {

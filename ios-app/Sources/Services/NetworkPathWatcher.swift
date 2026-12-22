@@ -7,11 +7,17 @@ final class NetworkPathWatcher: @unchecked Sendable {
     var onPathChanged: (@Sendable (Bool) -> Void)?
 
     private let queue = DispatchQueue(label: "com.antigravity.networkpath")
+    private let lock = NSLock()
+    private var _isCellularOnly = false
     private var monitor: NWPathMonitor?
     private var hasInitialFingerprint = false
     private var lastFingerprint = ""
     private var debounceWork: DispatchWorkItem?
     private var isStarted = false
+
+    var cellularOnly: Bool {
+        lock.withLock { _isCellularOnly }
+    }
 
     func start() {
         queue.async { [weak self] in
@@ -46,6 +52,13 @@ final class NetworkPathWatcher: @unchecked Sendable {
             .joined(separator: ",")
         let fingerprint = "\(path.status)|wifi:\(path.usesInterfaceType(.wifi))|cell:\(path.usesInterfaceType(.cellular))|wired:\(path.usesInterfaceType(.wiredEthernet))|ifaces:\(ifaces)"
         let satisfied = path.status == .satisfied
+        let onlyCell = satisfied
+            && path.usesInterfaceType(.cellular)
+            && !path.usesInterfaceType(.wifi)
+            && !path.usesInterfaceType(.wiredEthernet)
+        lock.withLock {
+            _isCellularOnly = onlyCell
+        }
 
         if !hasInitialFingerprint {
             hasInitialFingerprint = true

@@ -37,14 +37,39 @@ enum NetworkRouter {
         }
     }
 
-    static func findBestRoute(config: ServerConfig) async -> (selected: RouteProbeResult?, results: [RouteProbeResult]) {
+    private static func isPrivateNonVPNLANOrigin(_ origin: String) -> Bool {
+        guard let host = URLComponents(string: origin)?.host?.lowercased() else { return false }
+        if host.hasPrefix("192.168.") || host.hasPrefix("10.") || host == "localhost" || host == "127.0.0.1" || host.hasSuffix(".local") {
+            return true
+        }
+        if host.hasPrefix("172.") {
+            let parts = host.split(separator: ".")
+            if parts.count == 4, let second = Int(parts[1]), (16...31).contains(second) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func findBestRoute(config: ServerConfig, cellularOnly: Bool = false) async -> (selected: RouteProbeResult?, results: [RouteProbeResult]) {
         let targets = config.allOrigins
         guard !targets.isEmpty else { return (nil, []) }
 
         let results: [RouteProbeResult] = await withTaskGroup(of: RouteProbeResult.self) { group in
             for item in targets {
+                if cellularOnly && item.kind == .lan && isPrivateNonVPNLANOrigin(item.origin) {
+                    group.addTask {
+                        RouteProbeResult(origin: item.origin, kind: item.kind, reachable: false, latencyMs: nil)
+                    }
+                    continue
+                }
                 let isHTTPSLAN = item.kind == .lan && item.origin.lowercased().hasPrefix("https://")
-                let timeout: TimeInterval = item.kind == .lan ? (isHTTPSLAN ? 0.9 : 0.6) : 2.5
+                let timeout: TimeInterval
+                if item.kind == .lan {
+                    timeout = cellularOnly ? 0.45 : (isHTTPSLAN ? 0.9 : 0.6)
+                } else {
+                    timeout = 2.5
+                }
                 group.addTask {
                     await probe(origin: item.origin, kind: item.kind, timeout: timeout)
                 }
