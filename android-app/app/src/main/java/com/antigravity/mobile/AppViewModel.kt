@@ -22,9 +22,11 @@ import com.antigravity.mobile.router.NetworkPathWatcher
 import com.antigravity.mobile.router.NetworkRouter
 import com.antigravity.mobile.web.NativeBridge
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -123,7 +125,10 @@ class AppViewModel(private val app: Application) {
     private var enteredBackgroundAtMs: Long? = null
     private var needsReconnectRecovery = false
     private var shouldResetConnectionsOnRecovery = false
+    private var shouldForceFullResetOnRecovery = false
     private var isReconnectingAfterWeakNet = false
+    private var gatewayEnsureDeferred: Deferred<Boolean>? = null
+    private var gatewayEnsureIncludesProbe = false
     private var reconnectRetryJob: Job? = null
     private var lastApnsReady = false
     private var lastApnsHint = ""
@@ -199,17 +204,55 @@ class AppViewModel(private val app: Application) {
         }
     }
 
-    suspend fun ensureGatewayStartedAndRecoverIfNeeded() {
-        val port = withContext(Dispatchers.IO) { gateway.ensureStarted() }
-        if (port <= 0) return
-        val previousPort = lastBoundGatewayPort
-        lastBoundGatewayPort = port
-        val base = gateway.baseOrigin
-        _state.update { if (it.gatewayBaseOrigin == base) it else it.copy(gatewayBaseOrigin = base) }
-        send(WebCommand.ConfigureLocalGateway(base, LocalGateway.LOCAL_GATE_COOKIE_NAME, gateway.gateToken))
-        if (hasLoadedInitialPage && previousPort != 0 && port != previousPort) {
-            val path = currentPagePath()
-            send(WebCommand.Load(gateway.url(path)))
+    suspend fun ensureGatewayStartedAndRecoverIfNeeded(forceProbe: Boolean = false): Boolean {
+        val existing = gatewayEnsureDeferred
+        if (existing != null) {
+            val restartedByExisting = existing.await()
+            if (!forceProbe || restartedByExisting || gatewayEnsureIncludesProbe) {
+                return restartedByExisting
+            }
+        }
+        gatewayEnsureIncludesProbe = forceProbe
+        val deferred = scope.async {
+            val previousPort = lastBoundGatewayPort
+            val (port, didRestartListener) = withContext(Dispatchers.IO) {
+                if (forceProbe && gateway.port > 0) {
+                    val alive = gateway.probeListenerAlive(350L)
+                    if (!alive) {
+                        gateway.restartListener() to true
+                    } else {
+                        gateway.ensureStarted() to false
+                    }
+                } else {
+                    gateway.ensureStarted() to false
+                }
+            }
+            if (port <= 0) return@async false
+            lastBoundGatewayPort = port
+            val base = gateway.baseOrigin
+            _state.update { if (it.gatewayBaseOrigin == base) it else it.copy(gatewayBaseOrigin = base) }
+            send(WebCommand.ConfigureLocalGateway(base, LocalGateway.LOCAL_GATE_COOKIE_NAME, gateway.gateToken))
+            if (didRestartListener) {
+                needsReconnectRecovery = true
+                shouldResetConnectionsOnRecovery = true
+                shouldForceFullResetOnRecovery = true
+            }
+            if (hasLoadedInitialPage && previousPort != 0 && port != previousPort) {
+                val path = currentPagePath()
+                send(WebCommand.Load(gateway.url(path)))
+            } else if (hasLoadedInitialPage && didRestartListener) {
+                send(WebCommand.NotifyNetworkRecovered)
+            }
+            didRestartListener
+        }
+        gatewayEnsureDeferred = deferred
+        return try {
+            deferred.await()
+        } finally {
+            if (gatewayEnsureDeferred === deferred) {
+                gatewayEnsureDeferred = null
+                gatewayEnsureIncludesProbe = false
+            }
         }
     }
 
@@ -388,11 +431,17 @@ class AppViewModel(private val app: Application) {
         }
 
         scope.launch {
-            ensureGatewayStartedAndRecoverIfNeeded()
+            val longBackground = awayMs >= 60_000L
+            val didRestartListener = ensureGatewayStartedAndRecoverIfNeeded(
+                forceProbe = awayMs >= 5_000L || (hasLoadedInitialPage && _state.value.activeOrigin == null),
+            )
             val cur = _state.value
-            if (hasLoadedInitialPage && cur.activeOrigin != null && awayMs >= 10_000L && gateway.needsReconnectAfterBackground(awayMs)) {
+            if (hasLoadedInitialPage && (longBackground || didRestartListener || (cur.activeOrigin != null && awayMs >= 10_000L && gateway.needsReconnectAfterBackground(awayMs)))) {
                 needsReconnectRecovery = true
                 shouldResetConnectionsOnRecovery = true
+                if (longBackground || didRestartListener) {
+                    shouldForceFullResetOnRecovery = true
+                }
             }
             if (cur.activeOrigin != null && !cur.isOffline && !needsReconnectRecovery) {
                 openPendingDeepLinkIfPossible()
@@ -479,9 +528,11 @@ class AppViewModel(private val app: Application) {
             val wasOffline = _state.value.isOffline
             val wasRecovering = needsReconnectRecovery || wasOffline
             val shouldReset = shouldResetConnectionsOnRecovery || wasOffline
+            val forceFullReset = shouldForceFullResetOnRecovery
             _state.update { it.copy(isOffline = false) }
             needsReconnectRecovery = false
             shouldResetConnectionsOnRecovery = false
+            shouldForceFullResetOnRecovery = false
             cancelReconnectRetryLoop()
             val current = _state.value.activeOrigin
 
@@ -514,9 +565,14 @@ class AppViewModel(private val app: Application) {
                 _state.update { it.copy(activeKind = target.kind, activeLatencyMs = target.latencyMs) }
                 if (!gateway.activeUpstream.equals(target.origin, ignoreCase = true)) {
                     gateway.setUpstream(target.origin)
-                } else if (wasRecovering) {
+                }
+                if (wasRecovering) {
                     if (shouldReset) {
-                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
+                        if (forceFullReset) {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 0L, includeStaticAssets = true, forceCloseWebSockets = true)
+                        } else {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
+                        }
                     }
                     send(WebCommand.NotifyNetworkRecovered)
                     if (showToastOnSwitch && shouldReset && target.latencyMs != null) {
@@ -542,7 +598,11 @@ class AppViewModel(private val app: Application) {
             } else {
                 if (wasRecovering) {
                     if (shouldReset) {
-                        gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
+                        if (forceFullReset) {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 0L, includeStaticAssets = true, forceCloseWebSockets = true)
+                        } else {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
+                        }
                     }
                     send(WebCommand.NotifyNetworkRecovered)
                     if (showToastOnSwitch && shouldReset) {
@@ -656,7 +716,7 @@ class AppViewModel(private val app: Application) {
         skipFinishedUrl = url
         if (!config.hasAnyRoute) return
         scope.launch {
-            ensureGatewayStartedAndRecoverIfNeeded()
+            ensureGatewayStartedAndRecoverIfNeeded(forceProbe = true)
             evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true)
         }
     }

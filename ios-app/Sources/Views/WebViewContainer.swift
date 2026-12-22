@@ -195,59 +195,86 @@ final class WebViewControllerBridge {
     func notifyNetworkRecovered() {
         guard let webView else { return }
         let script = """
-        try { window.dispatchEvent(new Event('online')); } catch (e) {}
-        try { window.dispatchEvent(new Event('focus')); } catch (e) {}
-        try {
-          var links = document.querySelectorAll('link[rel~="stylesheet"]');
-          for (var i = 0; i < links.length; i++) {
-            var l = links[i];
-            if (!l.href || l.href.indexOf(location.origin) !== 0 || l.sheet) continue;
-            if (l.dataset && l.dataset.agyRetrying === '1') continue;
-            if (l.dataset) l.dataset.agyRetrying = '1';
-            (function(orig) {
-              var clone = orig.cloneNode(false);
-              clone.removeAttribute('data-agy-retrying');
-              clone.addEventListener('load', function() {
-                if (orig.parentNode) orig.parentNode.removeChild(orig);
-              }, { once: true });
-              clone.addEventListener('error', function() {
-                if (orig.dataset) orig.dataset.agyRetrying = '';
-                if (clone.parentNode) clone.parentNode.removeChild(clone);
-              }, { once: true });
-              if (orig.parentNode) orig.parentNode.insertBefore(clone, orig.nextSibling);
-            })(l);
-          }
-        } catch (e) {}
-        try {
-          var root = document.getElementById('root');
-          if (location.pathname.indexOf('/__agy/') !== 0 && root && root.children.length === 0) {
-            window.location.reload();
-          }
-        } catch (e) {}
-        try {
-          var bodyText = (document.body && document.body.textContent) || '';
-          var hasLostConn = bodyText.indexOf('Lost connection to the language server') !== -1
-            || bodyText.indexOf('Failed to establish WebSocket connection') !== -1;
-          if (hasLostConn && location.pathname.indexOf('/__agy/') !== 0) {
-            fetch('/__agy/api/powertools/ping', { cache: 'no-store' }).then(function(r) {
-              if (!r || !r.ok) return;
-              var banners = document.querySelectorAll('div[data-testid="feature-banner"]');
-              for (var j = 0; j < banners.length; j++) {
-                var bt = (banners[j].textContent || '').toLowerCase();
-                if (bt.indexOf('lost connection') !== -1 || bt.indexOf('failed to establish websocket') !== -1) {
-                  banners[j].style.setProperty('display', 'none', 'important');
+        (function () {
+          try { window.dispatchEvent(new Event('online')); } catch (e) {}
+          try { window.dispatchEvent(new Event('focus')); } catch (e) {}
+          try {
+            var links = document.querySelectorAll('link[rel~="stylesheet"]');
+            for (var i = 0; i < links.length; i++) {
+              var l = links[i];
+              if (!l.href || l.href.indexOf(location.origin) !== 0 || l.sheet) continue;
+              if (l.dataset && l.dataset.agyRetrying === '1') continue;
+              if (l.dataset) l.dataset.agyRetrying = '1';
+              (function(orig) {
+                var clone = orig.cloneNode(false);
+                clone.removeAttribute('data-agy-retrying');
+                clone.addEventListener('load', function() {
+                  if (orig.parentNode) orig.parentNode.removeChild(orig);
+                }, { once: true });
+                clone.addEventListener('error', function() {
+                  if (orig.dataset) orig.dataset.agyRetrying = '';
+                  if (clone.parentNode) clone.parentNode.removeChild(clone);
+                }, { once: true });
+                if (orig.parentNode) orig.parentNode.insertBefore(clone, orig.nextSibling);
+              })(l);
+            }
+          } catch (e) {}
+          try {
+            var root = document.getElementById('root');
+            if (location.pathname.indexOf('/__agy/') !== 0 && root && root.children.length === 0) {
+              window.location.reload();
+              return;
+            }
+          } catch (e) {}
+          function recoverIfLostBanner() {
+            try {
+              if (location.pathname.indexOf('/__agy/') === 0) return;
+              var bodyText = (document.body && document.body.textContent) || '';
+              var hasLostConn = bodyText.indexOf('Lost connection to the language server') !== -1
+                || bodyText.indexOf('Failed to establish WebSocket connection') !== -1;
+              if (!hasLostConn) {
+                var candidateBanners = document.querySelectorAll('div[data-testid="feature-banner"]');
+                for (var k = 0; k < candidateBanners.length; k++) {
+                  var ct = (candidateBanners[k].textContent || '').toLowerCase();
+                  if (ct.indexOf('lost connection') !== -1 || ct.indexOf('failed to establish websocket') !== -1) {
+                    hasLostConn = true;
+                    break;
+                  }
                 }
               }
-              var composer = document.querySelector('[contenteditable="true"]');
-              var hasDraft = composer && (composer.textContent || '').trim().length > 0;
-              var lastAt = parseInt(sessionStorage.getItem('agy_ws_recover_at') || '0', 10);
-              if (!hasDraft && Date.now() - lastAt > 15000) {
-                sessionStorage.setItem('agy_ws_recover_at', String(Date.now()));
-                window.location.reload();
-              }
-            }).catch(function() {});
+              if (!hasLostConn) return;
+              fetch('/__agy/api/powertools/ping', { cache: 'no-store' }).then(function(r) {
+                if (!r || !r.ok) return;
+                var banners = document.querySelectorAll('div[data-testid="feature-banner"]');
+                for (var j = 0; j < banners.length; j++) {
+                  var bt = (banners[j].textContent || '').toLowerCase();
+                  if (bt.indexOf('lost connection') !== -1 || bt.indexOf('failed to establish websocket') !== -1) {
+                    banners[j].style.setProperty('display', 'none', 'important');
+                  }
+                }
+                var composer = document.querySelector('[contenteditable="true"]');
+                var hasDraft = composer && (composer.textContent || '').trim().length > 0;
+                var lastAt = parseInt(sessionStorage.getItem('agy_ws_recover_at') || '0', 10);
+                if (!hasDraft && Date.now() - lastAt > 12000) {
+                  sessionStorage.setItem('agy_ws_recover_at', String(Date.now()));
+                  window.location.reload();
+                }
+              }).catch(function() {});
+            } catch (e) {}
           }
-        } catch (e) {}
+          recoverIfLostBanner();
+          try {
+            if (Array.isArray(window.__agyRecoverTimers)) {
+              for (var t = 0; t < window.__agyRecoverTimers.length; t++) {
+                clearTimeout(window.__agyRecoverTimers[t]);
+              }
+            }
+            window.__agyRecoverTimers = [
+              setTimeout(recoverIfLostBanner, 1200),
+              setTimeout(recoverIfLostBanner, 3000)
+            ];
+          } catch (e) {}
+        })();
         """
         Task {
             _ = try? await webView.evaluateJavaScript(script)
@@ -903,8 +930,14 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            // Automatically recover if iOS reclaims the background WebContent process.
-            webView.reload()
+            // Ensure the local loopback listener is alive before reloading after iOS reclaims WebContent.
+            Task { @MainActor in
+                let oldPort = viewModel.gateway.port
+                _ = await viewModel.ensureGatewayStartedAndRecoverIfNeeded(forceProbe: true)
+                if viewModel.gateway.port == oldPort {
+                    webView.reload()
+                }
+            }
         }
 
         func webView(

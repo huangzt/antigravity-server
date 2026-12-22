@@ -35,7 +35,10 @@ final class AppViewModel: ObservableObject {
     private var enteredBackgroundAt: Date?
     private var needsReconnectRecovery = false
     private var shouldResetConnectionsOnRecovery = false
+    private var shouldForceFullResetOnRecovery = false
     private var isReconnectingAfterWeakNet = false
+    private var gatewayEnsureTask: Task<Bool, Never>?
+    private var gatewayEnsureIncludesProbe = false
     private var reconnectRetryTask: Task<Void, Never>?
     private var lastAPNSReady = false
     private var lastAPNSHint: String?
@@ -116,26 +119,64 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func ensureGatewayStartedAndRecoverIfNeeded() async {
-        do {
-            let port = try await gateway.ensureStarted()
-            let previousPort = lastBoundGatewayPort
-            lastBoundGatewayPort = port
-            gatewayReady = (port > 0)
-            bridge.configureLocalGateway(
-                host: "127.0.0.1",
-                gateCookieName: LocalGateway.localGateCookieName,
-                gateToken: gateway.gateToken
-            )
-            if hasLoadedInitialPage && previousPort != 0 && port != previousPort {
-                let path = await bridge.currentPath()
-                if let reloadURL = gateway.url(forPath: path) {
-                    bridge.load(url: reloadURL)
-                }
+    @discardableResult
+    func ensureGatewayStartedAndRecoverIfNeeded(forceProbe: Bool = false) async -> Bool {
+        if let existing = gatewayEnsureTask {
+            let restartedByExisting = await existing.value
+            if !forceProbe || restartedByExisting || gatewayEnsureIncludesProbe {
+                return restartedByExisting
             }
-        } catch {
-            gatewayReady = false
         }
+        gatewayEnsureIncludesProbe = forceProbe
+        let task = Task { @MainActor () -> Bool in
+            do {
+                var didRestartListener = false
+                let previousPort = lastBoundGatewayPort
+                let port: UInt16
+                if forceProbe && gateway.port > 0 {
+                    let alive = await gateway.probeListenerAlive(timeout: 0.35)
+                    if !alive {
+                        port = try await gateway.restartListener()
+                        didRestartListener = true
+                    } else {
+                        port = try await gateway.ensureStarted()
+                    }
+                } else {
+                    port = try await gateway.ensureStarted()
+                }
+                lastBoundGatewayPort = port
+                gatewayReady = (port > 0)
+                bridge.configureLocalGateway(
+                    host: "127.0.0.1",
+                    gateCookieName: LocalGateway.localGateCookieName,
+                    gateToken: gateway.gateToken
+                )
+                if didRestartListener {
+                    needsReconnectRecovery = true
+                    shouldResetConnectionsOnRecovery = true
+                    shouldForceFullResetOnRecovery = true
+                }
+                if hasLoadedInitialPage && previousPort != 0 && port != previousPort {
+                    let path = await bridge.currentPath()
+                    if let reloadURL = gateway.url(forPath: path) {
+                        bridge.load(url: reloadURL)
+                    }
+                } else if hasLoadedInitialPage && didRestartListener {
+                    bridge.notifyNetworkRecovered()
+                }
+                return didRestartListener
+            } catch {
+                gatewayReady = false
+                return false
+            }
+        }
+        gatewayEnsureTask = task
+        let result = await task.value
+        if gatewayEnsureTask == task {
+            gatewayEnsureTask = nil
+            gatewayEnsureIncludesProbe = false
+        }
+        return result
     }
 
     private func migrateLegacyWebViewSessionIfNeeded() async {
@@ -165,7 +206,7 @@ final class AppViewModel: ObservableObject {
 
     func onWillEnterForeground() {
         Task {
-            await ensureGatewayStartedAndRecoverIfNeeded()
+            await ensureGatewayStartedAndRecoverIfNeeded(forceProbe: true)
         }
     }
 
@@ -311,13 +352,19 @@ final class AppViewModel: ObservableObject {
         }
 
         Task {
-            await ensureGatewayStartedAndRecoverIfNeeded()
+            let longBackground = awayDuration >= 60.0
+            let didRestartListener = await ensureGatewayStartedAndRecoverIfNeeded(
+                forceProbe: awayDuration >= 5.0 || (hasLoadedInitialPage && activeOrigin == nil)
+            )
 
             // Returning from background / weak network: proactively mark recovery so stale
             // half-open TCP/WebSocket tunnels get flushed instead of staying frozen.
-            if hasLoadedInitialPage && activeOrigin != nil && awayDuration >= 10.0 && gateway.needsReconnectAfterBackground(awayDuration: awayDuration) {
+            if hasLoadedInitialPage && (longBackground || didRestartListener || (activeOrigin != nil && awayDuration >= 10.0 && gateway.needsReconnectAfterBackground(awayDuration: awayDuration))) {
                 needsReconnectRecovery = true
                 shouldResetConnectionsOnRecovery = true
+                if longBackground || didRestartListener {
+                    shouldForceFullResetOnRecovery = true
+                }
             }
 
             // Warm resume: jump deep link in-place and re-probe routes if stale or recovering.
@@ -415,9 +462,11 @@ final class AppViewModel: ObservableObject {
         let wasOffline = isOffline
         let wasRecovering = needsReconnectRecovery || wasOffline
         let shouldReset = shouldResetConnectionsOnRecovery || wasOffline
+        let forceFullReset = shouldForceFullResetOnRecovery
         isOffline = false
         needsReconnectRecovery = false
         shouldResetConnectionsOnRecovery = false
+        shouldForceFullResetOnRecovery = false
         cancelReconnectRetryLoop()
         let current = activeOrigin
 
@@ -458,9 +507,14 @@ final class AppViewModel: ObservableObject {
             activeLatencyMs = target.latencyMs
             if gateway.activeUpstream != target.origin {
                 gateway.setUpstream(target.origin)
-            } else if wasRecovering {
+            }
+            if wasRecovering {
                 if shouldReset {
-                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false, forceCloseWebSockets: false)
+                    if forceFullReset {
+                        gateway.resetConnectionsForReconnect(minTaskAge: 0, includeStaticAssets: true, forceCloseWebSockets: true)
+                    } else {
+                        gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false, forceCloseWebSockets: false)
+                    }
                 }
                 bridge.notifyNetworkRecovered()
                 if showToastOnSwitch, shouldReset, let ms = target.latencyMs {
@@ -491,7 +545,11 @@ final class AppViewModel: ObservableObject {
         } else {
             if wasRecovering {
                 if shouldReset {
-                    gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false, forceCloseWebSockets: false)
+                    if forceFullReset {
+                        gateway.resetConnectionsForReconnect(minTaskAge: 0, includeStaticAssets: true, forceCloseWebSockets: true)
+                    } else {
+                        gateway.resetConnectionsForReconnect(minTaskAge: 4.0, includeStaticAssets: false, forceCloseWebSockets: false)
+                    }
                 }
                 bridge.notifyNetworkRecovered()
                 if showToastOnSwitch, shouldReset {
@@ -586,7 +644,7 @@ final class AppViewModel: ObservableObject {
         // If loading failed (for example, walked out of Wi-Fi while on LAN or listener stopped), recover immediately.
         guard config.hasAnyRoute else { return }
         Task {
-            await ensureGatewayStartedAndRecoverIfNeeded()
+            await ensureGatewayStartedAndRecoverIfNeeded(forceProbe: true)
             await evaluateAndConnect(forceSwitch: true, showToastOnSwitch: true)
         }
     }

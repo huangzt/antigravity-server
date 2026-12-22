@@ -106,6 +106,53 @@ class LocalGateway(
         }
     }
 
+    /** 真实回环 TCP 探测，防止系统长静默后监听 socket 假活。 */
+    fun probeListenerAlive(timeoutMs: Long = 350L): Boolean {
+        val currentPort = synchronized(lock) {
+            val ss = serverSocket
+            if (ss == null || ss.isClosed || boundPort <= 0) return false
+            boundPort
+        }
+        return try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", currentPort), timeoutMs.toInt().coerceAtLeast(50))
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun drainWebSockets(): List<WebSocketTunnelPair> {
+        val out = ArrayList<WebSocketTunnelPair>()
+        val iter = activeWebSockets.entries.iterator()
+        while (iter.hasNext()) {
+            val e = iter.next()
+            if (activeWebSockets.remove(e.key, e.value)) {
+                out.add(e.value)
+            }
+        }
+        return out
+    }
+
+    /** 关闭旧监听与陈旧连接并重建回环监听，保留 activeUpstream 与 gateToken。 */
+    fun restartListener(): Int {
+        val wsToClose: List<WebSocketTunnelPair>
+        val tasksToCancel: List<ActiveHttpTask>
+        val oldSocket: ServerSocket?
+        synchronized(lock) {
+            oldSocket = serverSocket
+            serverSocket = null
+            wsToClose = drainWebSockets()
+            tasksToCancel = ArrayList(activeTasks.values)
+        }
+        runCatching { oldSocket?.close() }
+        wsToClose.forEach { it.close() }
+        tasksToCancel.forEach { cancelHttpTask(it) }
+        runCatching { Thread.sleep(80L) }
+        return ensureStarted()
+    }
+
     fun stop() {
         val waiters: List<CompletableDeferred<String?>>
         val routeWaiters: List<CompletableDeferred<String?>>
@@ -121,9 +168,8 @@ class LocalGateway(
             upstreamWaiters.clear()
             routeWaiters = routeChangeWaiters.values.map { it.second }
             routeChangeWaiters.clear()
-            wsToClose = activeWebSockets.values.toList()
-            activeWebSockets.clear()
-            tasksToCancel = activeTasks.values.toList()
+            wsToClose = drainWebSockets()
+            tasksToCancel = ArrayList(activeTasks.values)
         }
         runCatching { ss?.close() }
         waiters.forEach { it.complete(null) }
@@ -193,8 +239,7 @@ class LocalGateway(
                 }
             }
             if (changed) {
-                wsToClose = activeWebSockets.values.toList()
-                activeWebSockets.clear()
+                wsToClose = drainWebSockets()
                 tasksToCancel = activeTasks.values.filter { !it.upstreamOrigin.equals(norm, ignoreCase = true) }
             } else {
                 wsToClose = emptyList()
@@ -227,7 +272,7 @@ class LocalGateway(
         val wsToClose = synchronized(lock) {
             val lastWs = lastInboundWSActivityAtMs.get()
             val shouldCloseWS = forceCloseWebSockets || lastWs == 0L || now - lastWs >= 5_000L
-            if (shouldCloseWS) activeWebSockets.values.toList().also { activeWebSockets.clear() } else emptyList()
+            if (shouldCloseWS) drainWebSockets() else emptyList()
         }
         val tasksToCancel = activeTasks.values.filter { task ->
             if (!includeStaticAssets && task.isCacheableCandidate) return@filter false

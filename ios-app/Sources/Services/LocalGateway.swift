@@ -452,6 +452,75 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
     }
 
+    /// Real loopback TCP connect probe to detect silently reclaimed NWListeners
+    /// after long iOS background suspension.
+    func probeListenerAlive(timeout: TimeInterval = 0.35) async -> Bool {
+        let targetPort: UInt16? = lock.withLock {
+            guard isListenerReady, listener != nil, boundPort > 0 else { return nil }
+            return boundPort
+        }
+        guard let targetPort, let nwPort = NWEndpoint.Port(rawValue: targetPort) else {
+            return false
+        }
+        let conn = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
+        return await withCheckedContinuation { cont in
+            let once = OnceContinuation<Bool, Never>(cont)
+            conn.stateUpdateHandler = { [weak conn] state in
+                switch state {
+                case .ready:
+                    conn?.cancel()
+                    once.resume(returning: true)
+                case .failed, .cancelled:
+                    conn?.cancel()
+                    once.resume(returning: false)
+                default:
+                    break
+                }
+            }
+            conn.start(queue: connectionQueue)
+            connectionQueue.asyncAfter(deadline: .now() + timeout) { [weak conn] in
+                conn?.cancel()
+                once.resume(returning: false)
+            }
+        }
+    }
+
+    /// Cancels the existing listener and pre-sleep sockets, waits briefly for the
+    /// kernel to release port 18765, then rebinds while preserving upstream & gateToken.
+    @discardableResult
+    func restartListener() async throws -> UInt16 {
+        let snapshot: (listener: NWListener?, wsPairs: [WebSocketTunnelPair], tasks: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
+            let l = listener
+            listener = nil
+            isListenerReady = false
+            let wsPairs = Array(activeWebSockets.values)
+            activeWebSockets.removeAll()
+            let tasks = Array(activeTasks.values)
+            return (l, wsPairs, tasks)
+        }
+
+        snapshot.listener?.cancel()
+        for pair in snapshot.wsPairs {
+            pair.client.cancel()
+            pair.upstream.cancel()
+        }
+        for entry in snapshot.tasks {
+            entry.ctx.markCancelledByRouteSwitch()
+            entry.ctx.completion.resume(returning: false)
+            entry.ctx.clientConnection.cancel()
+            entry.task.cancel()
+        }
+        await streamingSession.reset()
+
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
+        do {
+            return try await startListener(onPort: Self.preferredPort)
+        } catch {
+            return try await startListener(onPort: 0)
+        }
+    }
+
     func stop() {
         let snapshot: (listener: NWListener?, waiters: [OnceContinuation<String?, Never>], routeWaiters: [OnceContinuation<String?, Never>], wsPairs: [WebSocketTunnelPair], tasks: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
             let l = listener

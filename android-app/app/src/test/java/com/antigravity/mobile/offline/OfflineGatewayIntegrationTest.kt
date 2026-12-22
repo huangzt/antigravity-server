@@ -521,8 +521,22 @@ class OfflineGatewayIntegrationTest {
             assertTrue("expected B:failover in: $msgF", msgF.startsWith("B:failover|"))
             gateway.onUpstreamFailed = null
             wsF.close()
+            // 16. Loopback listener liveness probe & restartListener preserves upstream and serves HTTP + WS
+            val aliveBefore = gateway.probeListenerAlive(350L)
+            assertTrue("listener should be alive before restart", aliveBefore)
+            gateway.switchUpstream(srvB.origin)
+            val restartedPort = gateway.restartListener()
+            assertTrue("restarted port must be > 0", restartedPort > 0)
+            assertTrue("listener should be alive after restart", gateway.probeListenerAlive(350L))
+            val (postRestartCode, postRestartBody) = httpReq(restartedPort, path = "/api/echo", headers = gateHeader)
+            assertEquals(200, postRestartCode)
+            assertTrue("expected B after restart in: $postRestartBody", postRestartBody.contains("\"label\":\"B\""))
+            val (wsRestart, msgRestart) = wsExchange(restartedPort, gateway.gateToken, "afterRestart")
+            assertTrue("expected B:afterRestart in: $msgRestart", msgRestart.startsWith("B:afterRestart|"))
+            wsRestart.close()
         } finally {
             gateway.stop()
+            assertFalse("listener should not be alive after stop", gateway.probeListenerAlive(200L))
             srvA.close()
             srvB.close()
             tmpDir.deleteRecursively()
@@ -573,8 +587,11 @@ class OfflineGatewayIntegrationTest {
     fun networkRecoveredScriptIncludesStylesheetRetryAndBlankReload() {
         val js = WebPolicy.buildNetworkRecoveredScript()
         assertTrue(js.contains("new Event('online')"))
+        assertTrue(js.contains("new Event('focus')"))
         assertTrue(js.contains("link[rel~=\"stylesheet\"]"))
         assertTrue(js.contains("cloneNode(false)"))
         assertTrue(js.contains("root.children.length === 0"))
+        assertTrue(js.contains("window.__agyRecoverTimers"))
+        assertTrue(js.contains("recoverIfLostBanner"))
     }
 }
