@@ -326,6 +326,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private var activeTasks: [Int: (task: URLSessionDataTask, ctx: ProxyTaskContext)] = [:]
     private var activeWebSockets: [UUID: WebSocketTunnelPair] = [:]
     private var lastUpstreamFailureAt: Date = .distantPast
+    private var lastInboundWSActivityAt: Date = .distantPast
     private var lastFirstHTMLNotifyAt: Date = .distantPast
 
     private lazy var streamingSession: URLSession = {
@@ -536,6 +537,48 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             entry.ctx.clientConnection.cancel()
             entry.task.cancel()
         }
+    }
+
+    /// Returns true if the gateway likely holds stale/dead upstream sockets
+    /// after returning from background or a weak-network outage.
+    func needsReconnectAfterBackground(awayDuration: TimeInterval) -> Bool {
+        lock.withLock {
+            if activeWebSockets.isEmpty {
+                return true
+            }
+            if awayDuration >= 20.0 {
+                return true
+            }
+            if Date().timeIntervalSince(lastInboundWSActivityAt) >= 15.0 {
+                return true
+            }
+            if Date().timeIntervalSince(lastUpstreamFailureAt) <= awayDuration + 5.0 {
+                return true
+            }
+            return false
+        }
+    }
+
+    /// Drops zombie WebSocket tunnels and flushes pooled HTTP keep-alive
+    /// connections without changing the active upstream origin or reloading WKWebView.
+    func resetConnectionsForReconnect() {
+        let snapshot: (wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
+            let ws = Array(activeWebSockets.values)
+            activeWebSockets.removeAll()
+            let tasks = Array(activeTasks.values)
+            return (ws, tasks)
+        }
+        for pair in snapshot.wsToClose {
+            pair.client.cancel()
+            pair.upstream.cancel()
+        }
+        for entry in snapshot.tasksToCancel {
+            entry.ctx.markCancelledByRouteSwitch()
+            entry.ctx.completion.resume(returning: false)
+            entry.ctx.clientConnection.cancel()
+            entry.task.cancel()
+        }
+        streamingSession.reset {}
     }
 
     func waitForUpstream(timeout: TimeInterval = 5.0) async -> String? {
@@ -1102,6 +1145,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         let tunnelId = UUID()
         lock.withLock {
             activeWebSockets[tunnelId] = WebSocketTunnelPair(client: clientConn, upstream: upstreamConn)
+            lastInboundWSActivityAt = Date()
         }
 
         let cleanup: @Sendable () -> Void = { [weak self] in
@@ -1117,8 +1161,8 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             }
         }
 
-        pumpRaw(from: clientConn, to: upstreamConn, onDone: cleanup)
-        pumpRaw(from: upstreamConn, to: clientConn, onDone: cleanup)
+        pumpRaw(from: clientConn, to: upstreamConn, isInbound: false, onDone: cleanup)
+        pumpRaw(from: upstreamConn, to: clientConn, isInbound: true, onDone: cleanup)
     }
 
     private func connectUpstream(_ conn: NWConnection, timeout: TimeInterval) async throws {
@@ -1143,7 +1187,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
     }
 
-    private func pumpRaw(from src: NWConnection, to dst: NWConnection, onDone: @escaping @Sendable () -> Void) {
+    private func pumpRaw(from src: NWConnection, to dst: NWConnection, isInbound: Bool, onDone: @escaping @Sendable () -> Void) {
         src.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] content, _, isComplete, error in
             guard let self else {
                 onDone()
@@ -1154,11 +1198,16 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 return
             }
             if let data = content, !data.isEmpty {
+                if isInbound {
+                    self.lock.withLock {
+                        self.lastInboundWSActivityAt = Date()
+                    }
+                }
                 dst.send(content: data, completion: .contentProcessed { sendErr in
                     if sendErr != nil || isComplete {
                         onDone()
                     } else {
-                        self.pumpRaw(from: src, to: dst, onDone: onDone)
+                        self.pumpRaw(from: src, to: dst, isInbound: isInbound, onDone: onDone)
                     }
                 })
                 return
@@ -1166,7 +1215,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             if isComplete {
                 onDone()
             } else {
-                self.pumpRaw(from: src, to: dst, onDone: onDone)
+                self.pumpRaw(from: src, to: dst, isInbound: isInbound, onDone: onDone)
             }
         }
     }

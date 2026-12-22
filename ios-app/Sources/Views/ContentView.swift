@@ -8,7 +8,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            bgColor.ignoresSafeArea()
+            viewModel.launchBackgroundColor.ignoresSafeArea()
 
             if !viewModel.config.hasAnyRoute {
                 OnboardingView(viewModel: viewModel)
@@ -31,6 +31,11 @@ struct ContentView: View {
                             .ignoresSafeArea(.container, edges: .top)
                         }
                     }
+                }
+
+                if viewModel.showLaunchOverlay && !viewModel.isOffline {
+                    launchOverlay
+                        .transition(.opacity)
                 }
 
                 if viewModel.isOffline {
@@ -107,6 +112,8 @@ struct ContentView: View {
                 viewModel.onSceneBecomeActive()
             } else if phase == .inactive {
                 viewModel.onSceneWillBackground()
+            } else if phase == .background {
+                viewModel.onSceneEnteredBackground()
             }
         }
         .onAppear {
@@ -117,6 +124,44 @@ struct ContentView: View {
         .onOpenURL { url in
             viewModel.handleIncomingURL(url)
         }
+    }
+
+    private var launchOverlay: some View {
+        let isDark = viewModel.launchIsDark
+        return ZStack {
+            viewModel.launchBackgroundColor.ignoresSafeArea()
+            VStack(spacing: 18) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 79 / 255, green: 142 / 255, blue: 247 / 255),
+                                    Color(red: 139 / 255, green: 92 / 255, blue: 246 / 255),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 58, height: 58)
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 27, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .shadow(color: Color(red: 79 / 255, green: 142 / 255, blue: 247 / 255).opacity(isDark ? 0.3 : 0.2), radius: 14, y: 6)
+
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(isDark ? Color.white.opacity(0.75) : Color.black.opacity(0.55))
+                    Text(viewModel.isReconnectingAfterWeakNet ? "正在重新连接…" : "正在打开…")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(isDark ? Color.white.opacity(0.7) : Color.black.opacity(0.55))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
     }
 
     private var offlineOverlay: some View {

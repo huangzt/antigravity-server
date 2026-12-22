@@ -18,6 +18,10 @@ final class AppViewModel: ObservableObject {
     @Published var offlineBundleSizeBytes: Int64 = 0
     @Published var pendingUpdateVersion: String?
     @Published var isCheckingBundleUpdate: Bool = false
+    @Published var showLaunchOverlay: Bool = false
+    @Published var isReconnectingAfterWeakNet: Bool = false
+    @Published var savedThemeBgHex: String?
+    @Published var savedThemeIsDark: Bool?
 
     let bridge = WebViewControllerBridge()
     let bundleStore = OfflineBundleStore()
@@ -30,21 +34,122 @@ final class AppViewModel: ObservableObject {
     private var hasLoadedInitialPage = false
     private var gatewayReady = false
     private var lastBoundGatewayPort: UInt16 = 0
+    private var isInForeground = true
+    private var enteredBackgroundAt: Date?
+    private var needsReconnectRecovery = false
+    private var reconnectRetryTask: Task<Void, Never>?
+    private var launchOverlayTimeoutTask: Task<Void, Never>?
     private var lastAPNSReady = false
     private var lastAPNSHint: String?
     private var dismissedPendingVersion: String?
     private var toastTask: Task<Void, Never>?
     private var pendingAutoEnrollToken: String?
 
+    private static let themeBgHexKey = "agy_last_theme_bg_hex_v1"
+    private static let themeIsDarkKey = "agy_last_theme_is_dark_v1"
+
     init() {
-        self.config = ServerConfig.load()
+        let loaded = ServerConfig.load()
+        self.config = loaded
+        self.showLaunchOverlay = loaded.hasAnyRoute
+        self.savedThemeBgHex = UserDefaults.standard.string(forKey: Self.themeBgHexKey)
+        if UserDefaults.standard.object(forKey: Self.themeIsDarkKey) != nil {
+            self.savedThemeIsDark = UserDefaults.standard.bool(forKey: Self.themeIsDarkKey)
+        }
         refreshOfflineCacheStats()
         setupObservers()
         setupGatewayCallbacks()
         pathWatcher.start()
+        if self.showLaunchOverlay {
+            scheduleLaunchOverlayTimeout()
+        }
         Task {
             await ensureGatewayStartedAndRecoverIfNeeded()
         }
+    }
+
+    var launchBackgroundUIColor: UIColor {
+        if let hex = savedThemeBgHex, let parsed = Self.color(fromHex: hex) {
+            return parsed
+        }
+        if let isDark = savedThemeIsDark {
+            return isDark ? UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1) : .white
+        }
+        return UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(red: 11 / 255.0, green: 11 / 255.0, blue: 14 / 255.0, alpha: 1)
+                : .systemBackground
+        }
+    }
+
+    var launchBackgroundColor: Color {
+        Color(uiColor: launchBackgroundUIColor)
+    }
+
+    var launchIsDark: Bool {
+        if let isDark = savedThemeIsDark {
+            return isDark
+        }
+        return UITraitCollection.current.userInterfaceStyle == .dark
+    }
+
+    func updateSavedTheme(bgHex: String?, isDark: Bool?) {
+        var changed = false
+        if let hex = bgHex?.trimmingCharacters(in: .whitespacesAndNewlines),
+           Self.color(fromHex: hex) != nil,
+           hex.caseInsensitiveCompare(savedThemeBgHex ?? "") != .orderedSame {
+            savedThemeBgHex = hex
+            UserDefaults.standard.set(hex, forKey: Self.themeBgHexKey)
+            changed = true
+        }
+        if let isDark, savedThemeIsDark != isDark {
+            savedThemeIsDark = isDark
+            UserDefaults.standard.set(isDark, forKey: Self.themeIsDarkKey)
+            changed = true
+        }
+        if changed {
+            bridge.applyBackgroundColor(launchBackgroundUIColor)
+        }
+    }
+
+    func markWebAppReady(bgHex: String?, isDark: Bool?) {
+        updateSavedTheme(bgHex: bgHex, isDark: isDark)
+        dismissLaunchOverlay()
+    }
+
+    func onWebContentTerminated() {
+        showLaunchOverlay = true
+        scheduleLaunchOverlayTimeout()
+    }
+
+    private func scheduleLaunchOverlayTimeout() {
+        launchOverlayTimeoutTask?.cancel()
+        launchOverlayTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.dismissLaunchOverlay()
+            }
+        }
+    }
+
+    private func dismissLaunchOverlay() {
+        launchOverlayTimeoutTask?.cancel()
+        launchOverlayTimeoutTask = nil
+        guard showLaunchOverlay else { return }
+        withAnimation(.easeOut(duration: 0.22)) {
+            showLaunchOverlay = false
+        }
+    }
+
+    private static func color(fromHex raw: String) -> UIColor? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let val = UInt32(s, radix: 16) else { return nil }
+        let r = CGFloat((val >> 16) & 0xFF) / 255.0
+        let g = CGFloat((val >> 8) & 0xFF) / 255.0
+        let b = CGFloat(val & 0xFF) / 255.0
+        return UIColor(red: r, green: g, blue: b, alpha: 1)
     }
 
     var shouldShowPendingUpdateBanner: Bool {
@@ -67,6 +172,10 @@ final class AppViewModel: ObservableObject {
         gateway.onUpstreamFailed = { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.config.hasAnyRoute else { return }
+                self.needsReconnectRecovery = true
+                if self.isInForeground {
+                    self.scheduleReconnectRetryLoop()
+                }
                 guard !self.isRouting, Date().timeIntervalSince(self.lastRouteCheckAt) >= 2.0 else { return }
                 await self.evaluateAndConnect(forceSwitch: true, showToastOnSwitch: true)
             }
@@ -81,9 +190,15 @@ final class AppViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.config.hasAnyRoute else { return }
                 if isSatisfied {
-                    await self.evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
-                } else if self.activeOrigin != nil {
-                    self.showToast("网络已断开，等待恢复连接…")
+                    self.needsReconnectRecovery = true
+                    if self.isInForeground {
+                        await self.evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
+                    }
+                } else {
+                    self.needsReconnectRecovery = true
+                    if self.activeOrigin != nil {
+                        self.showToast("网络已断开，等待恢复连接…")
+                    }
                 }
             }
         }
@@ -237,6 +352,10 @@ final class AppViewModel: ObservableObject {
     }
 
     func onSceneBecomeActive() {
+        isInForeground = true
+        let awayDuration = enteredBackgroundAt.map { Date().timeIntervalSince($0) } ?? 0
+        enteredBackgroundAt = nil
+
         PushCoordinator.shared.clearBadge()
         PushCoordinator.shared.refreshAuthorizationStatus()
         LiveActivityManager.shared.reconcileExistingActivities()
@@ -282,20 +401,67 @@ final class AppViewModel: ObservableObject {
         Task {
             await ensureGatewayStartedAndRecoverIfNeeded()
 
-            // Warm resume: jump deep link in-place and re-probe routes if stale.
-            if activeOrigin != nil && !isOffline {
+            // Returning from background / weak network: proactively mark recovery so stale
+            // half-open TCP/WebSocket tunnels get flushed instead of staying frozen.
+            if awayDuration >= 10.0 && gateway.needsReconnectAfterBackground(awayDuration: awayDuration) {
+                needsReconnectRecovery = true
+            }
+
+            // Warm resume: jump deep link in-place and re-probe routes if stale or recovering.
+            if activeOrigin != nil && !isOffline && !needsReconnectRecovery {
                 openPendingDeepLinkIfPossible()
                 if Date().timeIntervalSince(lastBundleCheckAt) >= 300.0 {
                     Task {
                         await checkOfflineBundleUpdate(force: false)
                     }
                 }
-                if Date().timeIntervalSince(lastRouteCheckAt) < 8.0 {
+                if Date().timeIntervalSince(lastRouteCheckAt) < 8.0 && awayDuration < 8.0 {
                     return
                 }
             }
             await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
         }
+    }
+
+    func onSceneEnteredBackground() {
+        isInForeground = false
+        enteredBackgroundAt = Date()
+        cancelReconnectRetryLoop()
+    }
+
+    private func scheduleReconnectRetryLoop() {
+        guard isInForeground, config.hasAnyRoute, reconnectRetryTask == nil else { return }
+        isReconnectingAfterWeakNet = true
+        reconnectRetryTask = Task { [weak self] in
+            let delays: [UInt64] = [1_500, 3_000, 5_000, 8_000, 12_000]
+            var attempt = 0
+            while !Task.isCancelled {
+                let ms = delays[min(attempt, delays.count - 1)]
+                attempt += 1
+                try? await Task.sleep(nanoseconds: ms * 1_000_000)
+                guard !Task.isCancelled else { break }
+                guard let self else { break }
+                let stillNeeds = await MainActor.run {
+                    self.isInForeground && (self.activeOrigin == nil || self.needsReconnectRecovery)
+                }
+                if !stillNeeds { break }
+                await self.evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                self?.reconnectRetryTask = nil
+                if self?.activeOrigin != nil && self?.needsReconnectRecovery == false {
+                    self?.isReconnectingAfterWeakNet = false
+                }
+            }
+        }
+    }
+
+    private func cancelReconnectRetryLoop() {
+        reconnectRetryTask?.cancel()
+        reconnectRetryTask = nil
+        isReconnectingAfterWeakNet = false
     }
 
     func evaluateAndConnect(forceSwitch: Bool, showToastOnSwitch: Bool) async {
@@ -310,20 +476,29 @@ final class AppViewModel: ObservableObject {
         probeResults = all
 
         guard let target = best else {
+            let wasAlreadyRetrying = isReconnectingAfterWeakNet
+            needsReconnectRecovery = true
             if hasLoadedInitialPage && activeOrigin == nil {
                 gateway.failAllWaiters()
-                showToast("当前网络暂不可达，请检查 Wi-Fi 或蜂窝网络")
+                if !wasAlreadyRetrying {
+                    showToast("当前网络暂不可达，正在自动重试…")
+                }
             } else if !hasLoadedInitialPage && !bundleStore.hasActiveBundle {
                 isOffline = true
             } else if activeOrigin == nil {
                 isOffline = true
-            } else {
-                showToast("当前网络暂不可达，请检查 Wi-Fi 或蜂窝网络")
+            } else if !wasAlreadyRetrying {
+                showToast("当前网络暂不可达，正在自动重试…")
             }
+            scheduleReconnectRetryLoop()
             return
         }
 
+        let wasOffline = isOffline
+        let wasRecovering = needsReconnectRecovery || wasOffline
         isOffline = false
+        needsReconnectRecovery = false
+        cancelReconnectRetryLoop()
         let current = activeOrigin
 
         if current == nil || !hasLoadedInitialPage {
@@ -343,6 +518,8 @@ final class AppViewModel: ObservableObject {
             if !alreadyShowingShell, let deepLink, let localURL = gateway.url(forPath: deepLink) {
                 bridge.load(url: localURL)
             } else if alreadyShowingShell {
+                // Trigger online event + blank-root recovery if initial RPCs failed while offline.
+                bridge.notifyNetworkRecovered()
                 Task {
                     await syncDiscoveredLANRoutes()
                     await registerAPNSIfPossible()
@@ -361,6 +538,12 @@ final class AppViewModel: ObservableObject {
             activeLatencyMs = target.latencyMs
             if gateway.activeUpstream != target.origin {
                 gateway.setUpstream(target.origin)
+            } else if wasRecovering {
+                gateway.resetConnectionsForReconnect()
+                bridge.notifyNetworkRecovered()
+                if showToastOnSwitch, let ms = target.latencyMs {
+                    showToast("已恢复连接\(target.kind.displayName) · \(ms)ms")
+                }
             }
             pushNativeBridgeState()
             openPendingDeepLinkIfPossible()
@@ -384,6 +567,13 @@ final class AppViewModel: ObservableObject {
         if shouldSwitch {
             await switchToRoute(target.origin, kind: target.kind, latencyMs: target.latencyMs, currentReachable: currentStillAlive, showToast: showToastOnSwitch)
         } else {
+            if wasRecovering {
+                gateway.resetConnectionsForReconnect()
+                bridge.notifyNetworkRecovered()
+                if showToastOnSwitch {
+                    showToast("已恢复连接\(activeKind.displayName)")
+                }
+            }
             openPendingDeepLinkIfPossible()
         }
     }
@@ -412,8 +602,11 @@ final class AppViewModel: ObservableObject {
             if let localURL = gateway.url(forPath: deepLink ?? "/") {
                 bridge.load(url: localURL)
             }
-        } else if let deepLink {
-            await bridge.navigateInPlace(path: deepLink, fallbackOrigin: gateway.baseOrigin)
+        } else {
+            bridge.notifyNetworkRecovered()
+            if let deepLink {
+                await bridge.navigateInPlace(path: deepLink, fallbackOrigin: gateway.baseOrigin)
+            }
         }
 
         if shouldToast {
@@ -440,6 +633,7 @@ final class AppViewModel: ObservableObject {
 
         // Skip post-auth sync while on login page; clear stale saved session cookie if redirected to login
         if url.path.hasPrefix("/__agy/login") {
+            dismissLaunchOverlay()
             LiveActivityManager.shared.clearSavedSession()
             if let tok = pendingAutoEnrollToken {
                 pendingAutoEnrollToken = nil
