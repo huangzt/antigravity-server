@@ -1792,3 +1792,155 @@ func TestProxyHTTPUpstreamAndWSRelay(t *testing.T) {
 		t.Fatalf("WS upstream saw Origin=%q Token=%q, want Origin=%q Token=%q", gotWSOrigin, gotWSToken, wantOrigin, wantToken)
 	}
 }
+
+func TestProxyGzipMainJSAnd304(t *testing.T) {
+	largeBundle := stubBundle + strings.Repeat("var pad='0123456789abcdef';", 400)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/main.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = w.Write([]byte(largeBundle))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(indexHTML))
+	})
+	ls := httptest.NewTLSServer(mux)
+	t.Cleanup(ls.Close)
+
+	front, _ := newTestProxy(t, ls)
+
+	// 1. gzip requested -> compressed response + Vary: Accept-Encoding
+	gzReq, err := http.NewRequest(http.MethodGet, front.URL+"/main.js?agy=k1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gzReq.Header.Set("Accept-Encoding", "gzip")
+	gzResp, err := http.DefaultClient.Do(gzReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gzResp.Body.Close()
+	if gzResp.StatusCode != http.StatusOK {
+		t.Fatalf("gzip status = %d", gzResp.StatusCode)
+	}
+	if gzResp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", gzResp.Header.Get("Content-Encoding"))
+	}
+	if !strings.Contains(strings.Join(gzResp.Header.Values("Vary"), ","), "Accept-Encoding") {
+		t.Fatalf("missing Vary: Accept-Encoding, got %v", gzResp.Header.Values("Vary"))
+	}
+	tag := gzResp.Header.Get("ETag")
+	if tag == "" {
+		t.Fatal("missing ETag on gzipped /main.js")
+	}
+	gzBytes, err := io.ReadAll(gzResp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gzBytes) >= len(largeBundle) {
+		t.Fatalf("expected gzipped bundle (%d) smaller than raw (%d)", len(gzBytes), len(largeBundle))
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	if err != nil {
+		t.Fatalf("gunzip open: %v", err)
+	}
+	unzipped, err := io.ReadAll(zr)
+	_ = zr.Close()
+	if err != nil {
+		t.Fatalf("gunzip read: %v", err)
+	}
+
+	// 2. identity requested (served from memory fast-path) -> uncompressed exact match
+	idReq, _ := http.NewRequest(http.MethodGet, front.URL+"/main.js?agy=k1", nil)
+	idReq.Header.Set("Accept-Encoding", "identity")
+	idResp, err := http.DefaultClient.Do(idReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idResp.Body.Close()
+	if idResp.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("identity Content-Encoding = %q, want empty", idResp.Header.Get("Content-Encoding"))
+	}
+	rawBytes, _ := io.ReadAll(idResp.Body)
+	if !bytes.Equal(unzipped, rawBytes) {
+		t.Fatalf("gunzipped bytes (%d) do not match identity bytes (%d)", len(unzipped), len(rawBytes))
+	}
+
+	// 3. gzip fast-path also returns gzip and honors If-None-Match 304
+	gzReq2, _ := http.NewRequest(http.MethodGet, front.URL+"/main.js?agy=k1", nil)
+	gzReq2.Header.Set("Accept-Encoding", "gzip")
+	gzResp2, err := http.DefaultClient.Do(gzReq2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gzBytes2, _ := io.ReadAll(gzResp2.Body)
+	gzResp2.Body.Close()
+	if gzResp2.Header.Get("Content-Encoding") != "gzip" || !bytes.Equal(gzBytes, gzBytes2) {
+		t.Fatalf("fast-path gzip mismatch: encoding=%q len=%d vs %d", gzResp2.Header.Get("Content-Encoding"), len(gzBytes2), len(gzBytes))
+	}
+
+	inmReq, _ := http.NewRequest(http.MethodGet, front.URL+"/main.js?agy=k1", nil)
+	inmReq.Header.Set("Accept-Encoding", "gzip")
+	inmReq.Header.Set("If-None-Match", tag)
+	inmResp, err := http.DefaultClient.Do(inmReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inmResp.Body.Close()
+	if inmResp.StatusCode != http.StatusNotModified {
+		t.Fatalf("If-None-Match status = %d, want 304", inmResp.StatusCode)
+	}
+}
+
+func TestProxyEnsureBundleSnapshotAndCSRFNormalizedHash(t *testing.T) {
+	makeLS := func(csrf string) *httptest.Server {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/main.js", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte(stubBundle))
+		})
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><html><head><script>window.__APP_CONFIG__={"csrfToken":"` + csrf + `"};</script></head><body><script src="/main.js"></script></body></html>`))
+		})
+		ls := httptest.NewTLSServer(mux)
+		t.Cleanup(ls.Close)
+		return ls
+	}
+
+	ls1 := makeLS("token-one")
+	p1, err := New(Options{
+		TargetPort:      upstreamPort(t, ls1),
+		TargetCSRFToken: "token-one",
+		Patch:           patches.Options{MobileUX: true, CacheKey: "k1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p1.Close)
+	s1 := p1.EnsureBundleSnapshot(context.Background())
+	if !s1.MainJSReady || s1.MainJSETag == "" || s1.HTMLHash == "" || s1.CSRFToken != "token-one" {
+		t.Fatalf("unexpected snapshot s1: %+v", s1)
+	}
+
+	ls2 := makeLS("token-two-rotated")
+	p2, err := New(Options{
+		TargetPort:      upstreamPort(t, ls2),
+		TargetCSRFToken: "token-two-rotated",
+		Patch:           patches.Options{MobileUX: true, CacheKey: "k1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p2.Close)
+	s2 := p2.EnsureBundleSnapshot(context.Background())
+	if s2.CSRFToken != "token-two-rotated" {
+		t.Fatalf("expected rotated CSRFToken, got %q", s2.CSRFToken)
+	}
+	if s2.HTMLHash != s1.HTMLHash {
+		t.Fatalf("CSRF rotation must not change HTMLHash: %q vs %q", s1.HTMLHash, s2.HTMLHash)
+	}
+	if s2.MainJSETag != s1.MainJSETag {
+		t.Fatalf("MainJSETag changed unexpectedly: %q vs %q", s1.MainJSETag, s2.MainJSETag)
+	}
+}

@@ -1,6 +1,7 @@
 package powertools
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -797,5 +798,106 @@ func TestClientScriptIncludesOrchestratorExecutorMenu(t *testing.T) {
 	}
 	if strings.Contains(orchestratorScript, "·") {
 		t.Fatalf("orchestrator.js must not contain middle dot separator")
+	}
+}
+
+func TestMobileManifestEndpoint(t *testing.T) {
+	pluginDir := t.TempDir()
+	libDir := filepath.Join(pluginDir, "lib")
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	i18nPath := filepath.Join(libDir, "native-i18n.js")
+	if err := os.WriteFile(i18nPath, []byte("window.__i18n=1;"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cur := BundleManifestSource{
+		CacheKey:   "ck1",
+		MainJSETag: `"etag-a"`,
+		HTMLHash:   "htmlhash1",
+		CSRFToken:  "csrf-1",
+	}
+	h := &Handler{pluginDir: pluginDir}
+	h.WithBundleSource(func(context.Context) BundleManifestSource {
+		return cur
+	})
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	fetch := func() struct {
+		SchemaVersion int      `json:"schemaVersion"`
+		BundleVersion string   `json:"bundleVersion"`
+		CacheKey      string   `json:"cacheKey"`
+		MainJSPath    string   `json:"mainJsPath"`
+		MainJSETag    string   `json:"mainJsEtag"`
+		HTMLHash      string   `json:"htmlHash"`
+		CSRFToken     string   `json:"csrfToken"`
+		PreloadPaths  []string `json:"preloadPaths"`
+	} {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, MobileManifestAPIPath, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("manifest status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("manifest Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+		}
+		var out struct {
+			SchemaVersion int      `json:"schemaVersion"`
+			BundleVersion string   `json:"bundleVersion"`
+			CacheKey      string   `json:"cacheKey"`
+			MainJSPath    string   `json:"mainJsPath"`
+			MainJSETag    string   `json:"mainJsEtag"`
+			HTMLHash      string   `json:"htmlHash"`
+			CSRFToken     string   `json:"csrfToken"`
+			PreloadPaths  []string `json:"preloadPaths"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode manifest: %v", err)
+		}
+		return out
+	}
+
+	if IsPublicPath(MobileManifestAPIPath) {
+		t.Fatal("mobile manifest must remain behind session auth")
+	}
+
+	recPost := httptest.NewRecorder()
+	mux.ServeHTTP(recPost, httptest.NewRequest(http.MethodPost, MobileManifestAPIPath, nil))
+	if recPost.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST manifest status = %d, want 405", recPost.Code)
+	}
+
+	m1 := fetch()
+	if m1.SchemaVersion != 1 || m1.BundleVersion == "" || m1.MainJSPath != "/main.js?agy=ck1" || m1.CSRFToken != "csrf-1" {
+		t.Fatalf("unexpected m1: %+v", m1)
+	}
+	if len(m1.PreloadPaths) < 7 || m1.PreloadPaths[0] != "/" || m1.PreloadPaths[1] != "/main.js?agy=ck1" {
+		t.Fatalf("unexpected preloadPaths: %+v", m1.PreloadPaths)
+	}
+
+	// Changing only CSRFToken must NOT change bundleVersion.
+	cur.CSRFToken = "csrf-2-rotated"
+	m2 := fetch()
+	if m2.CSRFToken != "csrf-2-rotated" || m2.BundleVersion != m1.BundleVersion {
+		t.Fatalf("CSRF rotation changed bundleVersion: %+v vs %+v", m1, m2)
+	}
+
+	// Changing MainJSETag MUST change bundleVersion.
+	cur.MainJSETag = `"etag-b"`
+	m3 := fetch()
+	if m3.BundleVersion == m1.BundleVersion {
+		t.Fatalf("expected bundleVersion change when MainJSETag changes: %s", m3.BundleVersion)
+	}
+
+	// Changing i18n file MUST change bundleVersion.
+	if err := os.WriteFile(i18nPath, []byte("window.__i18n=2222;"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m4 := fetch()
+	if m4.BundleVersion == m3.BundleVersion {
+		t.Fatalf("expected bundleVersion change when i18n.js changes: %s", m4.BundleVersion)
 	}
 }

@@ -9,6 +9,7 @@ package proxy
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -29,10 +30,37 @@ import (
 	"time"
 
 	"github.com/AFSlayer/antigravity-server/internal/auth"
+	"github.com/AFSlayer/antigravity-server/internal/httpenc"
 	"github.com/AFSlayer/antigravity-server/internal/patches"
 	"github.com/AFSlayer/antigravity-server/internal/powertools"
 	"github.com/AFSlayer/antigravity-server/internal/webpush"
 )
+
+const mainJSGzipMinBytes = 4096
+
+type clientAcceptsGzipKey struct{}
+
+func withClientAcceptsGzip(ctx context.Context, accepts bool) context.Context {
+	return context.WithValue(ctx, clientAcceptsGzipKey{}, accepts)
+}
+
+func clientAcceptsGzip(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(clientAcceptsGzipKey{}).(bool)
+	return v
+}
+
+// BundleSnapshot describes the currently cached patched frontend bundle metadata
+// used by the mobile offline cache manifest endpoint.
+type BundleSnapshot struct {
+	CacheKey    string
+	MainJSETag  string
+	MainJSReady bool
+	HTMLHash    string
+	CSRFToken   string
+}
 
 // ReportFunc receives the patch outcome the first time each document is served.
 type ReportFunc func(target patches.Target, report patches.Report)
@@ -77,10 +105,12 @@ type Proxy struct {
 	lastActivityNs      atomic.Int64
 	mainJSMu            sync.RWMutex
 	cachedMainJS        []byte
+	cachedMainJSGzip    []byte
 	cachedMainTag       string
 
 	htmlMu              sync.RWMutex
 	cachedHTML          []byte
+	cachedHTMLHash      string
 	cachedHTMLMissingWS bool
 
 	closed    chan struct{}
@@ -237,17 +267,23 @@ func (p *Proxy) Handler() http.Handler {
 			if p.redirectStaleBundle(w, r) {
 				return
 			}
-			cached, tag := p.cachedBundle()
+			cached, cachedGz, tag := p.cachedBundle()
 			if cached != nil {
 				setBundleValidators(w.Header(), tag)
+				httpenc.AddVary(w.Header())
 				if etagMatches(r.Header.Get("If-None-Match"), tag) {
 					w.WriteHeader(http.StatusNotModified)
 					return
 				}
+				out := cached
+				if len(cachedGz) > 0 && httpenc.AcceptsGzip(r.Header.Get("Accept-Encoding")) {
+					w.Header().Set("Content-Encoding", "gzip")
+					out = cachedGz
+				}
 				w.Header().Set("Content-Type", "application/javascript")
-				w.Header().Set("Content-Length", strconv.Itoa(len(cached)))
+				w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 				if r.Method == http.MethodGet {
-					_, _ = w.Write(cached)
+					_, _ = w.Write(out)
 				}
 				return
 			}
@@ -266,6 +302,9 @@ func (p *Proxy) Handler() http.Handler {
 			}
 		}
 
+		if wantsPatch(r) && httpenc.AcceptsGzip(r.Header.Get("Accept-Encoding")) {
+			r = r.WithContext(withClientAcceptsGzip(r.Context(), true))
+		}
 		p.handler.ServeHTTP(w, r)
 	})
 }
@@ -367,14 +406,22 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 	}
 
 	if target == patches.MainJS {
-		cached, tag := p.cachedBundle()
+		cached, cachedGz, tag := p.cachedBundle()
 		if cached != nil {
 			_ = resp.Body.Close()
-			resp.Body = io.NopCloser(bytes.NewReader(cached))
-			resp.ContentLength = int64(len(cached))
-			resp.Header.Set("Content-Length", strconv.Itoa(len(cached)))
-			resp.Header.Set("Content-Type", "application/javascript")
 			setBundleValidators(resp.Header, tag)
+			httpenc.AddVary(resp.Header)
+			out := cached
+			if len(cachedGz) > 0 && resp.Request != nil && clientAcceptsGzip(resp.Request.Context()) {
+				resp.Header.Set("Content-Encoding", "gzip")
+				out = cachedGz
+			} else {
+				resp.Header.Del("Content-Encoding")
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(out))
+			resp.ContentLength = int64(len(out))
+			resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
+			resp.Header.Set("Content-Type", "application/javascript")
 			return nil
 		}
 	}
@@ -403,32 +450,45 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 	p.report(target, report)
 
 	var tag string
+	var gz []byte
 	if target == patches.MainJS {
 		tag = bundleETag(patched)
+		if len(patched) >= mainJSGzipMinBytes {
+			gz = gzipBytes(patched)
+		}
 		if resp.Request != nil && resp.Request.Method == http.MethodGet && len(body) > 0 {
 			p.mainJSMu.Lock()
 			p.cachedMainJS = patched
+			p.cachedMainJSGzip = gz
 			p.cachedMainTag = tag
 			p.mainJSMu.Unlock()
 		}
 	} else if target == patches.HTML && resp.Request != nil && resp.Request.Method == http.MethodGet && resp.Request.URL.Path == "/" && len(body) > 0 {
+		htmlHash := shortContentHash(normalizeHTMLForHash(patched))
 		p.htmlMu.Lock()
 		p.cachedHTML = patched
+		p.cachedHTMLHash = htmlHash
 		p.cachedHTMLMissingWS = opts.WebSocketTransportMissing
 		p.htmlMu.Unlock()
 	}
 
-	resp.Body = io.NopCloser(bytes.NewReader(patched))
-	resp.ContentLength = int64(len(patched))
-	resp.Header.Set("Content-Length", strconv.Itoa(len(patched)))
-
+	outBody := patched
 	if target == patches.HTML {
 		resp.Header.Set("Cache-Control", "no-store")
 		resp.Header.Del("ETag")
 		resp.Header.Del("Last-Modified")
 	} else {
 		setBundleValidators(resp.Header, tag)
+		httpenc.AddVary(resp.Header)
+		if len(gz) > 0 && resp.Request != nil && clientAcceptsGzip(resp.Request.Context()) {
+			resp.Header.Set("Content-Encoding", "gzip")
+			outBody = gz
+		}
 	}
+
+	resp.Body = io.NopCloser(bytes.NewReader(outBody))
+	resp.ContentLength = int64(len(outBody))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(outBody)))
 
 	return nil
 }
@@ -438,6 +498,38 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 // desktop app (causing main.js to throw "Missing LS CSRF token cookie" in a
 // remote browser).
 var emptyAppConfigCSRFRe = regexp.MustCompile(`"csrfToken"\s*:\s*""`)
+
+// anyAppConfigCSRFRe matches any quoted csrfToken field value so HTML hashing
+// ignores per-restart CSRF rotation when computing the offline bundle version.
+var anyAppConfigCSRFRe = regexp.MustCompile(`"csrfToken"\s*:\s*"(?:\\.|[^"\\])*"`)
+
+func normalizeHTMLForHash(html []byte) []byte {
+	if !bytes.Contains(html, []byte("__APP_CONFIG__")) {
+		return html
+	}
+	return anyAppConfigCSRFRe.ReplaceAll(html, []byte(`"csrfToken":""`))
+}
+
+func shortContentHash(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:8])
+}
+
+func gzipBytes(src []byte) []byte {
+	var buf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		return nil
+	}
+	if _, err := gw.Write(src); err != nil {
+		_ = gw.Close()
+		return nil
+	}
+	if err := gw.Close(); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
 
 // injectAppConfigCSRFToken populates an empty csrfToken in window.__APP_CONFIG__
 // with the discovered upstream token so the web bundle can initialize RPCs,
@@ -585,7 +677,7 @@ func (p *Proxy) redirectStaleBundle(w http.ResponseWriter, r *http.Request) bool
 	if current == "" || requested == "" || requested == current {
 		return false
 	}
-	if _, tag := p.cachedBundle(); etagMatches(r.Header.Get("If-None-Match"), tag) {
+	if _, _, tag := p.cachedBundle(); etagMatches(r.Header.Get("If-None-Match"), tag) {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -593,10 +685,10 @@ func (p *Proxy) redirectStaleBundle(w http.ResponseWriter, r *http.Request) bool
 	return true
 }
 
-func (p *Proxy) cachedBundle() ([]byte, string) {
+func (p *Proxy) cachedBundle() ([]byte, []byte, string) {
 	p.mainJSMu.RLock()
 	defer p.mainJSMu.RUnlock()
-	return p.cachedMainJS, p.cachedMainTag
+	return p.cachedMainJS, p.cachedMainJSGzip, p.cachedMainTag
 }
 
 func (p *Proxy) cachedRootHTML() []byte {
@@ -606,6 +698,74 @@ func (p *Proxy) cachedRootHTML() []byte {
 		return nil
 	}
 	return p.cachedHTML
+}
+
+// BundleSnapshot returns the currently cached patched bundle metadata without
+// issuing any upstream requests.
+func (p *Proxy) BundleSnapshot() BundleSnapshot {
+	p.mainJSMu.RLock()
+	mainReady := p.cachedMainJS != nil
+	mainTag := p.cachedMainTag
+	p.mainJSMu.RUnlock()
+
+	p.htmlMu.RLock()
+	htmlHash := ""
+	if p.cachedHTML != nil && p.cachedHTMLMissingWS == p.wsTransportMissing.Load() {
+		htmlHash = p.cachedHTMLHash
+	}
+	p.htmlMu.RUnlock()
+
+	return BundleSnapshot{
+		CacheKey:    p.opts.Patch.CacheKey,
+		MainJSETag:  mainTag,
+		MainJSReady: mainReady,
+		HTMLHash:    htmlHash,
+		CSRFToken:   p.opts.TargetCSRFToken,
+	}
+}
+
+// EnsureBundleSnapshot returns the cached bundle metadata, fetching and patching
+// /main.js and/or / from the upstream language server on demand if missing.
+func (p *Proxy) EnsureBundleSnapshot(parent context.Context) BundleSnapshot {
+	snap := p.BundleSnapshot()
+	if snap.MainJSReady && snap.HTMLHash != "" {
+		return snap
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+
+	if !snap.MainJSReady {
+		_ = p.fetchAndPatchPath(ctx, "/main.js", "")
+	}
+	if snap.HTMLHash == "" {
+		_ = p.fetchAndPatchPath(ctx, "/", "text/html")
+	}
+	return p.BundleSnapshot()
+}
+
+func (p *Proxy) fetchAndPatchPath(ctx context.Context, path, accept string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.target.String()+path, nil)
+	if err != nil {
+		return err
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	if p.opts.TargetCSRFToken != "" {
+		req.Header.Set("x-codeium-csrf-token", p.opts.TargetCSRFToken)
+	}
+	resp, err := p.transport.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return fmt.Errorf("language server answered %s for %s", resp.Status, path)
+	}
+	return p.modifyResponse(resp)
 }
 
 // staticAssetCacheControl lets browsers reuse unpatched static assets (render-

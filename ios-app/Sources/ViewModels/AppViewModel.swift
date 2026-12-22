@@ -1,6 +1,7 @@
 import Combine
 import SwiftUI
 import UIKit
+import WebKit
 
 @MainActor
 final class AppViewModel: ObservableObject {
@@ -13,16 +14,132 @@ final class AppViewModel: ObservableObject {
     @Published var isOffline: Bool = false
     @Published var showSettingsSheet: Bool = false
     @Published var toastMessage: String?
+    @Published var offlineBundleVersion: String?
+    @Published var offlineBundleSizeBytes: Int64 = 0
+    @Published var pendingUpdateVersion: String?
+    @Published var isCheckingBundleUpdate: Bool = false
 
     let bridge = WebViewControllerBridge()
+    let bundleStore = OfflineBundleStore()
+    lazy var gateway = LocalGateway(bundleStore: bundleStore)
+    private let pathWatcher = NetworkPathWatcher()
     private var cancellables = Set<AnyCancellable>()
     private var lastRouteCheckAt: Date = .distantPast
+    private var lastBundleCheckAt: Date = .distantPast
+    private var hasStartedInitialBoot = false
+    private var hasLoadedInitialPage = false
+    private var gatewayReady = false
+    private var lastBoundGatewayPort: UInt16 = 0
+    private var lastAPNSReady = false
+    private var lastAPNSHint: String?
+    private var dismissedPendingVersion: String?
     private var toastTask: Task<Void, Never>?
     private var pendingAutoEnrollToken: String?
 
     init() {
         self.config = ServerConfig.load()
+        refreshOfflineCacheStats()
         setupObservers()
+        setupGatewayCallbacks()
+        pathWatcher.start()
+        Task {
+            await ensureGatewayStartedAndRecoverIfNeeded()
+        }
+    }
+
+    var shouldShowPendingUpdateBanner: Bool {
+        guard let pending = pendingUpdateVersion else { return false }
+        return pending != dismissedPendingVersion
+    }
+
+    private func setupGatewayCallbacks() {
+        gateway.onAuthExpired = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                LiveActivityManager.shared.clearSavedSession()
+                let curPath = await self.bridge.currentPath()
+                if !curPath.hasPrefix("/__agy/login"),
+                   let loginURL = self.gateway.url(forPath: "/__agy/login") {
+                    self.bridge.load(url: loginURL)
+                }
+            }
+        }
+        gateway.onUpstreamFailed = { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.config.hasAnyRoute else { return }
+                guard !self.isRouting, Date().timeIntervalSince(self.lastRouteCheckAt) >= 2.0 else { return }
+                await self.evaluateAndConnect(forceSwitch: true, showToastOnSwitch: true)
+            }
+        }
+        gateway.onFirstLiveHTMLServed = { [weak self] in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                await self?.checkOfflineBundleUpdate(force: false)
+            }
+        }
+        pathWatcher.onPathChanged = { [weak self] isSatisfied in
+            Task { @MainActor in
+                guard let self, self.config.hasAnyRoute else { return }
+                if isSatisfied {
+                    await self.evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
+                } else if self.activeOrigin != nil {
+                    self.showToast("网络已断开，等待恢复连接…")
+                }
+            }
+        }
+    }
+
+    func ensureGatewayStartedAndRecoverIfNeeded() async {
+        do {
+            let port = try await gateway.ensureStarted()
+            let previousPort = lastBoundGatewayPort
+            lastBoundGatewayPort = port
+            gatewayReady = (port > 0)
+            bridge.configureLocalGateway(
+                host: "127.0.0.1",
+                gateCookieName: LocalGateway.localGateCookieName,
+                gateToken: gateway.gateToken
+            )
+            if hasLoadedInitialPage && previousPort != 0 && port != previousPort {
+                let path = await bridge.currentPath()
+                if let reloadURL = gateway.url(forPath: path) {
+                    bridge.load(url: reloadURL)
+                }
+            }
+        } catch {
+            gatewayReady = false
+        }
+    }
+
+    private func migrateLegacyWebViewSessionIfNeeded() async {
+        guard SessionCookieStore.shared.load() == nil else { return }
+        let cookies = await withCheckedContinuation { (cont: CheckedContinuation<[HTTPCookie], Never>) in
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { list in
+                cont.resume(returning: list)
+            }
+        }
+        let allowedHosts = Set(config.allOrigins.compactMap { URLComponents(string: $0.origin)?.host?.lowercased() })
+        guard !allowedHosts.isEmpty else { return }
+        let now = Date()
+        let picked = cookies
+            .filter { c in
+                guard c.name == "agy_session", !c.value.isEmpty else { return false }
+                if let exp = c.expiresDate, exp <= now { return false }
+                let domain = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                return allowedHosts.contains { host in
+                    host == domain || host.hasSuffix("." + domain)
+                }
+            }
+            .max(by: { ($0.expiresDate ?? .distantFuture) < ($1.expiresDate ?? .distantFuture) })
+        if let picked {
+            SessionCookieStore.shared.save(picked.value)
+        }
+    }
+
+    func onWillEnterForeground() {
+        Task {
+            await ensureGatewayStartedAndRecoverIfNeeded()
+        }
     }
 
     private func setupObservers() {
@@ -89,20 +206,33 @@ final class AppViewModel: ObservableObject {
         isOffline = false
         showSettingsSheet = false
         lastRouteCheckAt = Date()
+        hasStartedInitialBoot = true
+        hasLoadedInitialPage = true
 
-        let token = comps.queryItems?.first(where: { $0.name == "t" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if comps.path == "/__agy/login", !token.isEmpty, let fullURL = comps.url {
-            pendingAutoEnrollToken = token
-            bridge.load(url: fullURL)
-            showToast("扫码成功，正在自动登录…")
-            return nil
-        }
+        Task {
+            await ensureGatewayStartedAndRecoverIfNeeded()
+            gateway.switchUpstream(to: origin)
+            pushNativeBridgeState()
 
-        pendingAutoEnrollToken = nil
-        if let url = URL(string: origin + "/") {
-            bridge.load(url: url)
+            let token = comps.queryItems?.first(where: { $0.name == "t" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if comps.path == "/__agy/login", !token.isEmpty {
+                pendingAutoEnrollToken = token
+                LiveActivityManager.shared.clearSavedSession()
+                var loginComps = URLComponents()
+                loginComps.path = "/__agy/login"
+                loginComps.queryItems = [URLQueryItem(name: "t", value: token)]
+                if let loginURL = gateway.url(forPath: loginComps.string ?? "/__agy/login") {
+                    bridge.load(url: loginURL)
+                }
+                showToast("扫码成功，正在自动登录…")
+            } else {
+                pendingAutoEnrollToken = nil
+                if let homeURL = gateway.url(forPath: "/") {
+                    bridge.load(url: homeURL)
+                }
+                showToast("已自动配置服务器地址")
+            }
         }
-        showToast("已自动配置服务器地址")
         return nil
     }
 
@@ -111,19 +241,61 @@ final class AppViewModel: ObservableObject {
         PushCoordinator.shared.refreshAuthorizationStatus()
         LiveActivityManager.shared.reconcileExistingActivities()
         guard config.hasAnyRoute else { return }
+
+        // Keep Live Activity server sync independent so it never delays cold-start shell rendering.
         Task {
             await LiveActivityManager.shared.syncActiveActivitiesFromServer(force: false)
         }
 
-        // If a push notification was just tapped while already connected, jump in-place immediately
-        // without waiting for network probing or triggering a full page reload.
-        if activeOrigin != nil && !isOffline {
-            openPendingDeepLinkIfPossible()
-            if Date().timeIntervalSince(lastRouteCheckAt) < 12.0 {
-                return
+        // Guard synchronously against duplicate onAppear + scenePhase triggers on cold start.
+        if !hasStartedInitialBoot {
+            hasStartedInitialBoot = true
+            Task {
+                await ensureGatewayStartedAndRecoverIfNeeded()
+                await migrateLegacyWebViewSessionIfNeeded()
+
+                let initialPath = PushCoordinator.shared.consumeDeepLinkPath() ?? "/"
+                dismissEndedLiveActivityIfConversation(initialPath)
+                if bundleStore.hasActiveBundle && SessionCookieStore.shared.load() != nil {
+                    let seedOrigin = config.lastActiveOrigin ?? config.allOrigins.first?.origin
+                    if let seedOrigin {
+                        activeOrigin = seedOrigin
+                        activeKind = config.routeKind(for: seedOrigin)
+                        gateway.setUpstream(seedOrigin)
+                    }
+                    if let localURL = gateway.url(forPath: initialPath) {
+                        hasLoadedInitialPage = true
+                        bridge.load(url: localURL)
+                    }
+                    Task {
+                        await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: false)
+                        await checkOfflineBundleUpdate(force: false)
+                    }
+                    return
+                }
+                if !initialPath.isEmpty && initialPath != "/" {
+                    PushCoordinator.shared.pendingDeepLinkPath = initialPath
+                }
+                await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
             }
+            return
         }
+
         Task {
+            await ensureGatewayStartedAndRecoverIfNeeded()
+
+            // Warm resume: jump deep link in-place and re-probe routes if stale.
+            if activeOrigin != nil && !isOffline {
+                openPendingDeepLinkIfPossible()
+                if Date().timeIntervalSince(lastBundleCheckAt) >= 300.0 {
+                    Task {
+                        await checkOfflineBundleUpdate(force: false)
+                    }
+                }
+                if Date().timeIntervalSince(lastRouteCheckAt) < 8.0 {
+                    return
+                }
+            }
             await evaluateAndConnect(forceSwitch: false, showToastOnSwitch: true)
         }
     }
@@ -131,6 +303,7 @@ final class AppViewModel: ObservableObject {
     func evaluateAndConnect(forceSwitch: Bool, showToastOnSwitch: Bool) async {
         guard config.hasAnyRoute else { return }
         guard !isRouting else { return }
+        await ensureGatewayStartedAndRecoverIfNeeded()
         isRouting = true
         lastRouteCheckAt = Date()
         defer { isRouting = false }
@@ -139,7 +312,9 @@ final class AppViewModel: ObservableObject {
         probeResults = all
 
         guard let target = best else {
-            if activeOrigin == nil {
+            if !hasLoadedInitialPage && !bundleStore.hasActiveBundle {
+                isOffline = true
+            } else if activeOrigin == nil {
                 isOffline = true
             } else {
                 showToast("当前网络暂不可达，请检查 Wi-Fi 或蜂窝网络")
@@ -150,7 +325,7 @@ final class AppViewModel: ObservableObject {
         isOffline = false
         let current = activeOrigin
 
-        if current == nil {
+        if current == nil || !hasLoadedInitialPage {
             let deepLink = PushCoordinator.shared.consumeDeepLinkPath() ?? "/"
             dismissEndedLiveActivityIfConversation(deepLink)
             activeOrigin = target.origin
@@ -158,8 +333,11 @@ final class AppViewModel: ObservableObject {
             activeLatencyMs = target.latencyMs
             config.lastActiveOrigin = target.origin
             config.save()
-            if let url = URL(string: target.origin + deepLink) {
-                bridge.load(url: url)
+            hasLoadedInitialPage = true
+            gateway.setUpstream(target.origin)
+            pushNativeBridgeState()
+            if let localURL = gateway.url(forPath: deepLink) {
+                bridge.load(url: localURL)
             }
             if showToastOnSwitch, let ms = target.latencyMs {
                 showToast("已连接\(target.kind.displayName) · \(ms)ms")
@@ -170,6 +348,10 @@ final class AppViewModel: ObservableObject {
         if current == target.origin {
             activeKind = target.kind
             activeLatencyMs = target.latencyMs
+            if gateway.activeUpstream != target.origin {
+                gateway.setUpstream(target.origin)
+            }
+            pushNativeBridgeState()
             openPendingDeepLinkIfPossible()
             return
         }
@@ -197,6 +379,7 @@ final class AppViewModel: ObservableObject {
 
     func switchToRoute(_ targetOrigin: String, kind: RouteKind, latencyMs: Int?, currentReachable: Bool, showToast shouldToast: Bool) async {
         guard let norm = ServerConfig.normalizeOrigin(targetOrigin) else { return }
+        await ensureGatewayStartedAndRecoverIfNeeded()
         let deepLink = PushCoordinator.shared.consumeDeepLinkPath()
         if let deepLink {
             dismissEndedLiveActivityIfConversation(deepLink)
@@ -209,25 +392,24 @@ final class AppViewModel: ObservableObject {
         config.lastActiveOrigin = norm
         config.save()
 
-        if currentReachable {
-            await bridge.handoff(to: norm, overridePath: deepLink)
-        } else {
-            let path: String
-            if let deepLink {
-                path = deepLink
-            } else {
-                path = await bridge.currentPath()
+        // Hot-swap upstream in LocalGateway: zero page reload, zero white flash, draft preserved.
+        gateway.switchUpstream(to: norm)
+        pushNativeBridgeState()
+
+        if !hasLoadedInitialPage {
+            hasLoadedInitialPage = true
+            if let localURL = gateway.url(forPath: deepLink ?? "/") {
+                bridge.load(url: localURL)
             }
-            if let url = URL(string: norm + path) {
-                bridge.load(url: url)
-            }
+        } else if let deepLink {
+            await bridge.navigateInPlace(path: deepLink, fallbackOrigin: gateway.baseOrigin)
         }
 
         if shouldToast {
             if let ms = latencyMs {
-                showToast("已切换至\(kind.displayName) · \(ms)ms")
+                showToast("已无感切换至\(kind.displayName) · \(ms)ms")
             } else {
-                showToast("已切换至\(kind.displayName)")
+                showToast("已无感切换至\(kind.displayName)")
             }
         }
     }
@@ -241,14 +423,8 @@ final class AppViewModel: ObservableObject {
     }
 
     func onPageLoaded(url: URL?) {
-        guard let url, let scheme = url.scheme, let host = url.host else { return }
-        var origin = "\(scheme)://\(host)"
-        if let port = url.port {
-            let isDefault = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
-            if !isDefault { origin += ":\(port)" }
-        }
-        activeOrigin = origin
-        activeKind = config.routeKind(for: origin)
+        guard let url else { return }
+        // Never overwrite activeOrigin with the loopback gateway URL (127.0.0.1).
         isOffline = false
 
         // Skip post-auth sync while on login page; clear stale saved session cookie if redirected to login
@@ -263,31 +439,133 @@ final class AppViewModel: ObservableObject {
             return
         }
 
+        pushNativeBridgeState()
         Task {
-            await LiveActivityManager.shared.syncSessionCookies(from: bridge.currentWebView, activeOrigin: origin)
+            await LiveActivityManager.shared.syncSessionCookies(from: bridge.currentWebView, activeOrigin: activeOrigin)
             await syncDiscoveredLANRoutes()
             await registerAPNSIfPossible()
             await syncLiveActivityTokensIfPossible()
             await LiveActivityManager.shared.syncActiveActivitiesFromServer(force: false)
             openPendingDeepLinkIfPossible()
+            await checkOfflineBundleUpdate(force: false)
         }
     }
 
     func onPageLoadFailed(url: URL?) {
-        // If current route failed (for example, walked out of Wi-Fi while on LAN), failover immediately
+        // If loading failed (for example, walked out of Wi-Fi while on LAN or listener stopped), recover immediately.
         guard config.hasAnyRoute else { return }
         Task {
+            await ensureGatewayStartedAndRecoverIfNeeded()
             await evaluateAndConnect(forceSwitch: true, showToastOnSwitch: true)
         }
     }
 
     func openPendingDeepLinkIfPossible() {
-        guard let origin = activeOrigin,
+        guard gatewayReady || gateway.port > 0,
               let path = PushCoordinator.shared.consumeDeepLinkPath() else { return }
         dismissEndedLiveActivityIfConversation(path)
+        let fallback = gateway.baseOrigin
         Task {
-            await bridge.navigateInPlace(path: path, fallbackOrigin: origin)
+            await bridge.navigateInPlace(path: path, fallbackOrigin: fallback)
         }
+    }
+
+    func refreshOfflineCacheStats() {
+        offlineBundleVersion = bundleStore.activeVersion
+        pendingUpdateVersion = bundleStore.pendingVersion
+        offlineBundleSizeBytes = bundleStore.diskUsageBytes()
+    }
+
+    func checkOfflineBundleUpdate(force: Bool) async {
+        guard let upstream = activeOrigin ?? gateway.activeUpstream,
+              let session = SessionCookieStore.shared.load(),
+              !session.isEmpty else {
+            return
+        }
+        if !force && Date().timeIntervalSince(lastBundleCheckAt) < 60.0 {
+            return
+        }
+        guard !isCheckingBundleUpdate else { return }
+        isCheckingBundleUpdate = true
+        lastBundleCheckAt = Date()
+        defer {
+            isCheckingBundleUpdate = false
+            refreshOfflineCacheStats()
+        }
+
+        let result = await bundleStore.syncIfNeeded(upstreamOrigin: upstream, sessionToken: session)
+        refreshOfflineCacheStats()
+        switch result {
+        case .installedFirstTime:
+            pushNativeBridgeState()
+            if force {
+                showToast("离线界面已缓存完成")
+            }
+        case .csrfUpdated:
+            if force {
+                showToast("已是最新界面版本")
+            }
+        case .updateReady(let version):
+            if dismissedPendingVersion != version || force {
+                dismissedPendingVersion = nil
+            }
+            pendingUpdateVersion = version
+            if force {
+                showToast("发现新版本界面，点击顶部提示即可更新")
+            }
+        case .upToDate:
+            if force {
+                showToast("已是最新界面版本")
+            }
+        case .unsupportedServer:
+            if force {
+                showToast("电脑端 agy-server 需升级以支持离线缓存")
+            }
+        case .unauthorized:
+            if force {
+                showToast("请先登录后再检查更新")
+            }
+        case .failed(let msg):
+            if force {
+                showToast("检查更新失败：\(msg)")
+            }
+        }
+    }
+
+    func applyPendingBundleUpdate() {
+        if bundleStore.activatePendingVersion() {
+            dismissedPendingVersion = nil
+            refreshOfflineCacheStats()
+            pushNativeBridgeState()
+            if let homeURL = gateway.url(forPath: "/") {
+                bridge.load(url: homeURL)
+            }
+            showToast("已切换到新版本界面")
+        }
+    }
+
+    func dismissPendingUpdateBanner() {
+        dismissedPendingVersion = pendingUpdateVersion
+    }
+
+    func clearOfflineBundleCache() {
+        bundleStore.clearAll()
+        dismissedPendingVersion = nil
+        refreshOfflineCacheStats()
+        pushNativeBridgeState()
+        showToast("已清理离线界面缓存")
+    }
+
+    private func pushNativeBridgeState() {
+        bridge.syncNativeBridgeState(
+            apnsEnabled: config.pushEnabled,
+            apnsReady: config.pushEnabled ? lastAPNSReady : false,
+            apnsHint: config.pushEnabled ? lastAPNSHint : nil,
+            activeOrigin: activeOrigin,
+            activeKind: activeKind.rawValue,
+            activeLatencyMs: activeLatencyMs,
+            offlineVersion: bundleStore.activeVersion
+        )
     }
 
     private func dismissEndedLiveActivityIfConversation(_ path: String) {
@@ -329,7 +607,9 @@ final class AppViewModel: ObservableObject {
     func registerAPNSIfPossible() async {
         guard activeOrigin != nil else { return }
         if !config.pushEnabled {
-            bridge.syncNativeBridgeState(apnsEnabled: false, apnsReady: false, apnsHint: nil)
+            lastAPNSReady = false
+            lastAPNSHint = nil
+            pushNativeBridgeState()
             return
         }
         guard let token = PushCoordinator.shared.deviceTokenHex else {
@@ -339,7 +619,9 @@ final class AppViewModel: ObservableObject {
             } else {
                 hint = "正在向系统申请推送权限，真机签名运行后会自动激活。"
             }
-            bridge.syncNativeBridgeState(apnsEnabled: true, apnsReady: false, apnsHint: hint)
+            lastAPNSReady = false
+            lastAPNSHint = hint
+            pushNativeBridgeState()
             return
         }
         let res = await bridge.registerAPNS(
@@ -350,13 +632,13 @@ final class AppViewModel: ObservableObject {
         if res.ok {
             PushCoordinator.shared.serverAPNSConfigured = res.configured
             if res.configured {
-                bridge.syncNativeBridgeState(apnsEnabled: true, apnsReady: true, apnsHint: nil)
+                lastAPNSReady = true
+                lastAPNSHint = nil
+                pushNativeBridgeState()
             } else {
-                bridge.syncNativeBridgeState(
-                    apnsEnabled: true,
-                    apnsReady: false,
-                    apnsHint: "设备已登记，请在 Mac 端配置 ~/.agy-remote/apns.json 后重启 agy-server 即可开启原生推送。"
-                )
+                lastAPNSReady = false
+                lastAPNSHint = "设备已登记，请在 Mac 端配置 ~/.agy-remote/apns.json 后重启 agy-server 即可开启原生推送。"
+                pushNativeBridgeState()
             }
         }
     }
@@ -376,7 +658,9 @@ final class AppViewModel: ObservableObject {
                 if let token = PushCoordinator.shared.deviceTokenHex {
                     _ = await bridge.unregisterAPNS(token: token)
                 }
-                bridge.syncNativeBridgeState(apnsEnabled: false, apnsReady: false, apnsHint: nil)
+                lastAPNSReady = false
+                lastAPNSHint = nil
+                pushNativeBridgeState()
                 showToast("已关闭本机推送通知")
             }
         }

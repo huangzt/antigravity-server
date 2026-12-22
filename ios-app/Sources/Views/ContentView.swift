@@ -38,6 +38,41 @@ struct ContentView: View {
                 }
             }
 
+            if viewModel.shouldShowPendingUpdateBanner {
+                VStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.blue)
+                        Text("界面有新版本")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Button("立即更新") {
+                            viewModel.applyPendingBundleUpdate()
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        Button {
+                            viewModel.dismissPendingUpdateBanner()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("稍后更新")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                    .padding(.top, 10)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             if let toast = viewModel.toastMessage {
                 VStack {
                     HStack(spacing: 8) {
@@ -63,6 +98,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $viewModel.showSettingsSheet) {
             NativeSettingsSheet(viewModel: viewModel)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            viewModel.onWillEnterForeground()
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {

@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
+@MainActor
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     weak var delegate: WKScriptMessageHandler?
     init(_ delegate: WKScriptMessageHandler) {
@@ -16,14 +17,24 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 final class WebViewControllerBridge {
     weak var webView: WKWebView?
     private var pendingURL: URL?
+    private var gateHost: String = "127.0.0.1"
+    private var gateCookieName: String?
+    private var gateToken: String?
+    private var installedGateToken: String?
 
     var currentWebView: WKWebView? { webView }
+
+    func configureLocalGateway(host: String, gateCookieName: String, gateToken: String) {
+        self.gateHost = host
+        self.gateCookieName = gateCookieName
+        self.gateToken = gateToken
+    }
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
         if let pendingURL {
             self.pendingURL = nil
-            webView.load(URLRequest(url: pendingURL, cachePolicy: .useProtocolCachePolicy))
+            load(url: pendingURL)
         }
     }
 
@@ -32,7 +43,41 @@ final class WebViewControllerBridge {
             pendingURL = url
             return
         }
-        webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
+        ensureGateCookieInstalled(on: webView) {
+            webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
+        }
+    }
+
+    private func ensureGateCookieInstalled(on webView: WKWebView, completion: @escaping () -> Void) {
+        guard let name = gateCookieName,
+              let token = gateToken,
+              !name.isEmpty,
+              !token.isEmpty else {
+            completion()
+            return
+        }
+        if installedGateToken == token {
+            completion()
+            return
+        }
+        let props: [HTTPCookiePropertyKey: Any] = [
+            .domain: gateHost,
+            .path: "/",
+            .name: name,
+            .value: token,
+            .discard: "TRUE",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE",
+        ]
+        guard let cookie = HTTPCookie(properties: props) else {
+            completion()
+            return
+        }
+        webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in
+            Task { @MainActor in
+                self?.installedGateToken = token
+                completion()
+            }
+        }
     }
 
     /// Navigates to a relative path (e.g. `/c/<id>`) inside the already-running
@@ -326,17 +371,38 @@ final class WebViewControllerBridge {
         return (false, "发送失败，请确认已登录并配置好服务端推送密钥")
     }
 
-    func syncNativeBridgeState(apnsEnabled: Bool, apnsReady: Bool, apnsHint: String?) {
+    func syncNativeBridgeState(
+        apnsEnabled: Bool,
+        apnsReady: Bool,
+        apnsHint: String?,
+        activeOrigin: String? = nil,
+        activeKind: String? = nil,
+        activeLatencyMs: Int? = nil,
+        offlineVersion: String? = nil
+    ) {
         guard let webView else { return }
         let script = """
         if (window.__agyNativeApp && typeof window.__agyNativeApp._updateState === 'function') {
-          window.__agyNativeApp._updateState({ apnsEnabled, apnsReady, apnsHint: apnsHint || '' });
+          var patch = { apnsEnabled, apnsReady, apnsHint: apnsHint || '' };
+          if (activeOrigin !== '') patch.activeOrigin = activeOrigin;
+          if (activeKind !== '') patch.activeKind = activeKind;
+          if (activeLatencyMs >= 0) patch.activeLatencyMs = activeLatencyMs;
+          if (offlineVersion !== '') patch.offlineVersion = offlineVersion;
+          window.__agyNativeApp._updateState(patch);
         }
         """
         Task {
             _ = try? await webView.callAsyncJavaScript(
                 script,
-                arguments: ["apnsEnabled": apnsEnabled, "apnsReady": apnsReady, "apnsHint": apnsHint ?? ""],
+                arguments: [
+                    "apnsEnabled": apnsEnabled,
+                    "apnsReady": apnsReady,
+                    "apnsHint": apnsHint ?? "",
+                    "activeOrigin": activeOrigin ?? "",
+                    "activeKind": activeKind ?? "",
+                    "activeLatencyMs": activeLatencyMs ?? -1,
+                    "offlineVersion": offlineVersion ?? "",
+                ],
                 in: nil,
                 contentWorld: .page
             )
@@ -628,7 +694,7 @@ struct WebViewContainer: UIViewRepresentable {
     private static let nativeBridgeJS = """
     (function () {
       if (window.__agyNativeApp && window.__agyNativeApp.isNative) return;
-      var _state = { apnsEnabled: true, apnsReady: false, apnsHint: "" };
+      var _state = { apnsEnabled: true, apnsReady: false, apnsHint: "", activeOrigin: "", activeKind: "", activeLatencyMs: null, offlineVersion: "" };
       function post(payload) {
         try {
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) {
@@ -667,6 +733,7 @@ struct WebViewContainer: UIViewRepresentable {
     })();
     """
 
+    @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         private let viewModel: AppViewModel
         weak var hostView: WebViewHostView?
@@ -783,16 +850,19 @@ struct WebViewContainer: UIViewRepresentable {
             requestMediaCapturePermissionFor origin: WKSecurityOrigin,
             initiatedByFrame frame: WKFrameInfo,
             type: WKMediaCaptureType,
-            decisionHandler: @escaping (WKPermissionDecision) -> Void
+            decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
         ) {
-            Task { @MainActor in
-                let host = origin.host.lowercased()
-                var allowedHosts = Set(viewModel.config.allOrigins.compactMap { URLComponents(string: $0.origin)?.host?.lowercased() })
-                if let active = viewModel.activeOrigin, let ah = URLComponents(string: active)?.host?.lowercased() {
-                    allowedHosts.insert(ah)
+            let host = origin.host.lowercased()
+            var allowedHosts: Set<String> = ["127.0.0.1", "localhost"]
+            for entry in viewModel.config.allOrigins {
+                if let h = URLComponents(string: entry.origin)?.host?.lowercased() {
+                    allowedHosts.insert(h)
                 }
-                decisionHandler(allowedHosts.contains(host) ? .grant : .prompt)
             }
+            if let active = viewModel.activeOrigin, let ah = URLComponents(string: active)?.host?.lowercased() {
+                allowedHosts.insert(ah)
+            }
+            decisionHandler(allowedHosts.contains(host) ? .grant : .prompt)
         }
 
         func webView(
@@ -803,7 +873,10 @@ struct WebViewContainer: UIViewRepresentable {
         ) -> WKWebView? {
             if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
                 if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                    UIApplication.shared.open(url)
+                    let host = url.host?.lowercased() ?? ""
+                    if host != "127.0.0.1" && host != "localhost" {
+                        UIApplication.shared.open(url)
+                    }
                 }
             }
             return nil
@@ -813,7 +886,7 @@ struct WebViewContainer: UIViewRepresentable {
             _ webView: WKWebView,
             runJavaScriptAlertPanelWithMessage message: String,
             initiatedByFrame frame: WKFrameInfo,
-            completionHandler: @escaping () -> Void
+            completionHandler: @escaping @MainActor () -> Void
         ) {
             guard let top = Self.topViewController() else {
                 completionHandler()
@@ -828,7 +901,7 @@ struct WebViewContainer: UIViewRepresentable {
             _ webView: WKWebView,
             runJavaScriptConfirmPanelWithMessage message: String,
             initiatedByFrame frame: WKFrameInfo,
-            completionHandler: @escaping (Bool) -> Void
+            completionHandler: @escaping @MainActor (Bool) -> Void
         ) {
             guard let top = Self.topViewController() else {
                 completionHandler(false)

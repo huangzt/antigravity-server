@@ -30,29 +30,32 @@ import (
 
 	"github.com/AFSlayer/antigravity-server/internal/auth"
 	"github.com/AFSlayer/antigravity-server/internal/config"
+	"github.com/AFSlayer/antigravity-server/internal/customplugins"
 	"github.com/AFSlayer/antigravity-server/internal/lsproc"
+	"github.com/AFSlayer/antigravity-server/internal/webpush"
 )
 
 const (
-	ClientScriptPath   = "/__agy/powertools/client.js"
-	I18nScriptPath     = "/__agy/powertools/i18n.js"
-	ZhTWScriptPath     = "/__agy/powertools/zh-tw.js"
-	OverviewAPIPath    = "/__agy/api/powertools/overview"
-	ContextAPIPath     = "/__agy/api/powertools/context"
-	LocaleAPIPath      = "/__agy/api/powertools/locale"
-	ProjectsAPIPath    = "/__agy/api/powertools/projects"
-	NetworkAPIPath     = "/__agy/api/powertools/network"
-	PingAPIPath        = "/__agy/api/powertools/ping"
-	HandoffAPIPath     = "/__agy/api/powertools/handoff"
-	HandoffRedeemPath  = "/__agy/handoff"
-	RefreshQuotaPath   = "/__agy/api/powertools/refresh-quotas"
-	SwitchAccountPath  = "/__agy/api/powertools/switch-account"
-	nodeBridgeTimeout  = 45 * time.Second
-	contextBridgeLimit = 10 * time.Second
-	contextCacheTTL    = 2 * time.Second
-	projectsCacheTTL   = 15 * time.Second
-	handoffTTL         = 45 * time.Second
-	maxHandoffTokens   = 64
+	ClientScriptPath      = "/__agy/powertools/client.js"
+	I18nScriptPath        = "/__agy/powertools/i18n.js"
+	ZhTWScriptPath        = "/__agy/powertools/zh-tw.js"
+	OverviewAPIPath       = "/__agy/api/powertools/overview"
+	ContextAPIPath        = "/__agy/api/powertools/context"
+	LocaleAPIPath         = "/__agy/api/powertools/locale"
+	ProjectsAPIPath       = "/__agy/api/powertools/projects"
+	NetworkAPIPath        = "/__agy/api/powertools/network"
+	PingAPIPath           = "/__agy/api/powertools/ping"
+	HandoffAPIPath        = "/__agy/api/powertools/handoff"
+	HandoffRedeemPath     = "/__agy/handoff"
+	RefreshQuotaPath      = "/__agy/api/powertools/refresh-quotas"
+	SwitchAccountPath     = "/__agy/api/powertools/switch-account"
+	MobileManifestAPIPath = "/__agy/api/mobile/manifest"
+	nodeBridgeTimeout     = 45 * time.Second
+	contextBridgeLimit    = 10 * time.Second
+	contextCacheTTL       = 2 * time.Second
+	projectsCacheTTL      = 15 * time.Second
+	handoffTTL            = 45 * time.Second
+	maxHandoffTokens      = 64
 )
 
 // IsPublicPath reports whether path should bypass session auth (the CORS ping
@@ -342,6 +345,15 @@ type handoffEntry struct {
 	nextPath  string
 }
 
+// BundleManifestSource supplies the upstream bundle identifiers and current
+// CSRF token surfaced by GET /__agy/api/mobile/manifest.
+type BundleManifestSource struct {
+	CacheKey   string
+	MainJSETag string
+	HTMLHash   string
+	CSRFToken  string
+}
+
 // Handler serves the powertools mobile UI assets and quota/account APIs.
 type Handler struct {
 	instance       *lsproc.Instance
@@ -353,6 +365,7 @@ type Handler struct {
 	lanURL         string
 	listenPort     int
 	sessionStarter func(http.ResponseWriter, *http.Request) error
+	bundleSource   func(context.Context) BundleManifestSource
 	opMu           sync.Mutex // serializes refresh/switch Node calls
 	ctxMu          sync.Mutex
 	ctxCache       map[string]cachedContext
@@ -420,6 +433,13 @@ func (h *Handler) WithSessionStarter(fn func(http.ResponseWriter, *http.Request)
 	return h
 }
 
+// WithBundleSource wires the proxy's patched bundle snapshot into the
+// authenticated mobile offline cache manifest endpoint.
+func (h *Handler) WithBundleSource(fn func(context.Context) BundleManifestSource) *Handler {
+	h.bundleSource = fn
+	return h
+}
+
 // Register mounts powertools routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(ClientScriptPath, h.handleClientScript)
@@ -435,6 +455,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc(HandoffRedeemPath, h.handleRedeemHandoff)
 	mux.HandleFunc(RefreshQuotaPath, h.handleRefreshQuotas)
 	mux.HandleFunc(SwitchAccountPath, h.handleSwitchAccount)
+	mux.HandleFunc(MobileManifestAPIPath, h.handleMobileManifest)
 }
 
 func (h *Handler) checkSameOrigin(w http.ResponseWriter, r *http.Request) bool {
@@ -1804,6 +1825,68 @@ if (action === 'refresh') {
 		}
 	}
 	return map[string]any{"ok": true}, nil
+}
+
+func fileStamp(path string) string {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		return "none"
+	}
+	return fmt.Sprintf("%d:%d", st.ModTime().UnixNano(), st.Size())
+}
+
+func (h *Handler) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed"})
+		return
+	}
+	var src BundleManifestSource
+	if h.bundleSource != nil {
+		src = h.bundleSource(r.Context())
+	}
+	i18nStamp := fileStamp(h.i18nFilePath())
+	zhTWStamp := fileStamp(filepath.Join(h.pluginDir, "lib", "zh-tw.mjs"))
+
+	sum := sha256.New()
+	for _, part := range []string{
+		src.CacheKey,
+		src.MainJSETag,
+		src.HTMLHash,
+		ClientScriptURL,
+		webpush.ClientScriptURL,
+		customplugins.LoaderURL,
+		i18nStamp,
+		zhTWStamp,
+	} {
+		sum.Write([]byte(part))
+		sum.Write([]byte{0})
+	}
+	bundleVersion := hex.EncodeToString(sum.Sum(nil)[:8])
+
+	mainJSPath := "/main.js"
+	if src.CacheKey != "" {
+		mainJSPath = "/main.js?agy=" + url.QueryEscape(src.CacheKey)
+	}
+	preloadPaths := []string{
+		"/",
+		mainJSPath,
+		ClientScriptURL,
+		webpush.ClientScriptURL,
+		customplugins.LoaderURL,
+		I18nScriptPath,
+		ZhTWScriptPath,
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"schemaVersion": 1,
+		"bundleVersion": bundleVersion,
+		"cacheKey":      src.CacheKey,
+		"mainJsPath":    mainJSPath,
+		"mainJsEtag":    src.MainJSETag,
+		"htmlHash":      src.HTMLHash,
+		"csrfToken":     src.CSRFToken,
+		"preloadPaths":  preloadPaths,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

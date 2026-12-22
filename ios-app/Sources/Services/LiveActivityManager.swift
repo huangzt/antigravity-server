@@ -20,57 +20,6 @@ private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate 
     }
 }
 
-private enum SessionCookieKeychain {
-    private static let service = "com.antigravity.mobile.session"
-    private static let account = "agy_session_v1"
-
-    static func save(_ value: String) {
-        guard let data = value.data(using: .utf8), !value.isEmpty else {
-            delete()
-            return
-        }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-        var attrs = query
-        attrs[kSecValueData as String] = data
-        // Readable even when the device is locked and woken in background by Push-to-Start.
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(attrs as CFDictionary, nil)
-    }
-
-    static func load() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let str = String(data: data, encoding: .utf8),
-              !str.isEmpty else {
-            return nil
-        }
-        return str
-    }
-
-    static func delete() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-    }
-}
-
 @MainActor
 final class LiveActivityManager: ObservableObject {
     static let shared = LiveActivityManager()
@@ -178,12 +127,12 @@ final class LiveActivityManager: ObservableObject {
         }) ?? validSessions.max(by: { ($0.expiresDate ?? .distantFuture) < ($1.expiresDate ?? .distantFuture) })
 
         if let picked {
-            SessionCookieKeychain.save(picked.value)
+            SessionCookieStore.shared.save(picked.value)
         }
     }
 
     func clearSavedSession() {
-        SessionCookieKeychain.delete()
+        SessionCookieStore.shared.delete()
         serverSynced = false
     }
 
@@ -231,6 +180,26 @@ final class LiveActivityManager: ObservableObject {
         #endif
     }
 
+    #if canImport(ActivityKit)
+    @available(iOS 16.2, *)
+    nonisolated private static func endActivity(id: String) async {
+        if let act = Activity<AgentActivityAttributes>.activities.first(where: { $0.id == id }) {
+            await act.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    @available(iOS 16.2, *)
+    nonisolated private static func updateActivity(
+        id: String,
+        state: AgentActivityAttributes.ContentState,
+        staleDate: Date?
+    ) async {
+        if let act = Activity<AgentActivityAttributes>.activities.first(where: { $0.id == id }) {
+            await act.update(.init(state: state, staleDate: staleDate))
+        }
+    }
+    #endif
+
     /// Immediately removes any ended/completed Live Activity for cascadeId when
     /// the user opens that conversation so Lock Screen stays clean.
     func dismissEndedActivity(for cascadeId: String) {
@@ -241,8 +210,9 @@ final class LiveActivityManager: ObservableObject {
             for activity in Activity<AgentActivityAttributes>.activities where activity.attributes.cascadeId == cid {
                 let st = activity.content.state.status
                 if activity.activityState == .ended || st == "COMPLETED" || st == "FAILED" || st == "CANCELLED" {
+                    let actId = activity.id
                     Task {
-                        await activity.end(nil, dismissalPolicy: .immediate)
+                        await Self.endActivity(id: actId)
                     }
                 }
             }
@@ -263,7 +233,7 @@ final class LiveActivityManager: ObservableObject {
                     activeActivityTokens.removeValue(forKey: cid)
                 }
                 Task {
-                    await activity.end(nil, dismissalPolicy: .immediate)
+                    await Self.endActivity(id: actId)
                 }
             }
         }
@@ -274,9 +244,10 @@ final class LiveActivityManager: ObservableObject {
         #if canImport(ActivityKit)
         if #available(iOS 16.2, *) {
             for activity in Activity<AgentActivityAttributes>.activities {
-                cancelTasks(for: activity.id)
+                let actId = activity.id
+                cancelTasks(for: actId)
                 Task {
-                    await activity.end(nil, dismissalPolicy: .immediate)
+                    await Self.endActivity(id: actId)
                 }
             }
         }
@@ -437,8 +408,9 @@ final class LiveActivityManager: ObservableObject {
             guard !item.cascadeId.isEmpty, let state = item.decodedState else { continue }
             let staleDate = Date().addingTimeInterval(30 * 60)
             if let existing = aliveByCascade[item.cascadeId] {
+                let existingId = existing.id
                 Task {
-                    await existing.update(.init(state: state, staleDate: staleDate))
+                    await Self.updateActivity(id: existingId, state: state, staleDate: staleDate)
                 }
                 attachObservers(to: existing)
                 continue
@@ -447,13 +419,13 @@ final class LiveActivityManager: ObservableObject {
 
             // Evict oldest retained completed cards if total cards would hit iOS's per-app limit.
             while currentAliveCount + retainedEnded.count >= Self.maxConcurrentCards, !retainedEnded.isEmpty {
-                let oldest = retainedEnded.removeFirst()
-                await oldest.end(nil, dismissalPolicy: .immediate)
+                let oldestId = retainedEnded.removeFirst().id
+                await Self.endActivity(id: oldestId)
             }
             // Also dismiss any retained ended card for this exact cascade before starting a fresh run.
             if let sameIdx = retainedEnded.firstIndex(where: { $0.attributes.cascadeId == item.cascadeId }) {
-                let oldSame = retainedEnded.remove(at: sameIdx)
-                await oldSame.end(nil, dismissalPolicy: .immediate)
+                let oldSameId = retainedEnded.remove(at: sameIdx).id
+                await Self.endActivity(id: oldSameId)
             }
 
             let title = state.conversationTitle.isEmpty ? "Antigravity Agent" : state.conversationTitle
@@ -477,7 +449,7 @@ final class LiveActivityManager: ObservableObject {
     private func fetchActiveSnapshots() async -> [ActiveSnapshotItem]? {
         let origins = candidateOrigins()
         guard !origins.isEmpty else { return nil }
-        let sessionValue = SessionCookieKeychain.load()
+        let sessionValue = SessionCookieStore.shared.load()
 
         for entry in origins {
             let origin = entry.origin
@@ -562,16 +534,18 @@ final class LiveActivityManager: ObservableObject {
             attachObservers(to: winner)
 
             for duplicate in sorted.dropFirst() {
-                cancelTasks(for: duplicate.id)
+                let dupId = duplicate.id
+                cancelTasks(for: dupId)
                 Task {
-                    await duplicate.end(nil, dismissalPolicy: .immediate)
+                    await Self.endActivity(id: dupId)
                 }
             }
             // Dismiss any retained .ended cards for the same conversation once a fresh run starts.
             for staleEnded in Activity<AgentActivityAttributes>.activities
                 where staleEnded.attributes.cascadeId == cid && staleEnded.activityState == .ended && staleEnded.id != winner.id {
+                let staleId = staleEnded.id
                 Task {
-                    await staleEnded.end(nil, dismissalPolicy: .immediate)
+                    await Self.endActivity(id: staleId)
                 }
             }
         }
@@ -594,8 +568,9 @@ final class LiveActivityManager: ObservableObject {
                 keptEnded.append(newest)
             }
             for older in sortedEnded.dropFirst() {
+                let olderId = older.id
                 Task {
-                    await older.end(nil, dismissalPolicy: .immediate)
+                    await Self.endActivity(id: olderId)
                 }
             }
         }
@@ -606,8 +581,9 @@ final class LiveActivityManager: ObservableObject {
             if keptEnded.count > allowedEnded {
                 let sortedByRecent = keptEnded.sorted { $0.content.state.lastUpdated > $1.content.state.lastUpdated }
                 for overflow in sortedByRecent.dropFirst(allowedEnded) {
+                    let overflowId = overflow.id
                     Task {
-                        await overflow.end(nil, dismissalPolicy: .immediate)
+                        await Self.endActivity(id: overflowId)
                     }
                 }
             }
@@ -784,7 +760,7 @@ final class LiveActivityManager: ObservableObject {
         guard !origins.isEmpty else {
             return (false, nil, "尚未配置服务器地址")
         }
-        let sessionValue = SessionCookieKeychain.load()
+        let sessionValue = SessionCookieStore.shared.load()
 
         var lastError: String?
         for entry in origins {

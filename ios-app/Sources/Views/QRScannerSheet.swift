@@ -181,28 +181,91 @@ private struct QRCameraPreview: UIViewControllerRepresentable {
     }
 }
 
+private final class ScannerSessionController: @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "com.antigravity.qr.session")
+    private var isConfigured = false
+    private var hasAcceptedCode = false
+
+    func configure(delegate: QRScannerViewController, onFailure: @escaping @Sendable (String) -> Void) {
+        queue.async { [weak self, weak delegate] in
+            guard let self, !self.isConfigured else { return }
+            self.session.beginConfiguration()
+
+            guard let device = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: device),
+                  self.session.canAddInput(input) else {
+                self.session.commitConfiguration()
+                onFailure("当前设备不支持相机扫码（请使用真机，或返回手动输入地址）")
+                return
+            }
+            self.session.addInput(input)
+
+            let output = AVCaptureMetadataOutput()
+            guard self.session.canAddOutput(output) else {
+                self.session.commitConfiguration()
+                onFailure("无法初始化二维码识别组件")
+                return
+            }
+            self.session.addOutput(output)
+            if let delegate {
+                output.setMetadataObjectsDelegate(delegate, queue: DispatchQueue.main)
+            }
+            output.metadataObjectTypes = [.qr]
+
+            self.session.commitConfiguration()
+            self.isConfigured = true
+            self.session.startRunning()
+        }
+    }
+
+    func startIfReady() {
+        queue.async { [weak self] in
+            guard let self, self.isConfigured, !self.session.isRunning, !self.hasAcceptedCode else { return }
+            self.session.startRunning()
+        }
+    }
+
+    func stop() {
+        queue.async { [weak self] in
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+        }
+    }
+
+    func markAcceptedAndStop() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.hasAcceptedCode = true
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+}
+
 private final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onCode: ((String) -> Bool)?
     var onFailure: ((String) -> Void)?
 
-    private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.antigravity.qr.session")
+    private let controller = ScannerSessionController()
     private var previewLayer: AVCaptureVideoPreviewLayer?
-    private var isConfigured = false
     private var hasAcceptedCode = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
 
-        let preview = AVCaptureVideoPreviewLayer(session: session)
+        let preview = AVCaptureVideoPreviewLayer(session: controller.session)
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.bounds
         view.layer.addSublayer(preview)
         previewLayer = preview
 
-        sessionQueue.async { [weak self] in
-            self?.configureSession()
+        controller.configure(delegate: self) { [weak self] msg in
+            Task { @MainActor in
+                self?.onFailure?(msg)
+            }
         }
     }
 
@@ -213,19 +276,13 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        sessionQueue.async { [weak self] in
-            guard let self, self.isConfigured, !self.session.isRunning, !self.hasAcceptedCode else { return }
-            self.session.startRunning()
-        }
+        controller.startIfReady()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         setTorch(false)
-        sessionQueue.async { [weak self] in
-            guard let self, self.session.isRunning else { return }
-            self.session.stopRunning()
-        }
+        controller.stop()
     }
 
     func setTorch(_ on: Bool) {
@@ -237,55 +294,27 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         } catch {}
     }
 
-    private func configureSession() {
-        guard !isConfigured else { return }
-        session.beginConfiguration()
-
-        guard let device = AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input) else {
-            session.commitConfiguration()
-            DispatchQueue.main.async {
-                self.onFailure?("当前设备不支持相机扫码（请使用真机，或返回手动输入地址）")
-            }
-            return
-        }
-        session.addInput(input)
-
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else {
-            session.commitConfiguration()
-            DispatchQueue.main.async {
-                self.onFailure?("无法初始化二维码识别组件")
-            }
-            return
-        }
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
-        output.metadataObjectTypes = [.qr]
-
-        session.commitConfiguration()
-        isConfigured = true
-        session.startRunning()
-    }
-
-    func metadataOutput(
+    nonisolated func metadataOutput(
         _ output: AVCaptureMetadataOutput,
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
-        guard !hasAcceptedCode else { return }
-        for obj in metadataObjects {
+        let values: [String] = metadataObjects.compactMap { obj in
             guard let readable = obj as? AVMetadataMachineReadableCodeObject,
                   readable.type == .qr,
                   let val = readable.stringValue,
-                  !val.isEmpty else { continue }
-            if onCode?(val) == true {
-                hasAcceptedCode = true
-                sessionQueue.async { [weak self] in
-                    self?.session.stopRunning()
+                  !val.isEmpty else { return nil }
+            return val
+        }
+        guard !values.isEmpty else { return }
+        MainActor.assumeIsolated {
+            guard !hasAcceptedCode else { return }
+            for val in values {
+                if onCode?(val) == true {
+                    hasAcceptedCode = true
+                    controller.markAcceptedAndStop()
+                    break
                 }
-                break
             }
         }
     }

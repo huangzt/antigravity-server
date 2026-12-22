@@ -14,6 +14,7 @@ struct NativeSettingsSheet: View {
     @State private var isSendingTestLA: Bool = false
     @State private var lanError: String?
     @State private var showScanner: Bool = false
+    @State private var showClearCacheConfirm: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -254,6 +255,62 @@ struct NativeSettingsSheet: View {
                     Text("Agent 开始干活时，锁屏和灵动岛会自动亮起实时进度卡片；任务完成后灵动岛自动收起，锁屏「已完成」卡片会保留 10 分钟，轻点即可直达对话。")
                 }
 
+                Section {
+                    HStack {
+                        Text("缓存状态")
+                        Spacer()
+                        Text(offlineCacheStatusText)
+                            .font(.subheadline)
+                            .foregroundStyle(viewModel.offlineBundleVersion != nil ? .green : .secondary)
+                    }
+
+                    if let ver = viewModel.offlineBundleVersion, !ver.isEmpty {
+                        HStack {
+                            Text("当前版本")
+                            Spacer()
+                            Text(String(ver.prefix(8)))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if viewModel.pendingUpdateVersion != nil {
+                        Button {
+                            viewModel.applyPendingBundleUpdate()
+                            dismiss()
+                        } label: {
+                            Label("立即更新到新界面", systemImage: "sparkles")
+                                .foregroundStyle(.blue)
+                        }
+                    }
+
+                    Button {
+                        Task {
+                            await viewModel.checkOfflineBundleUpdate(force: true)
+                        }
+                    } label: {
+                        HStack {
+                            Label(viewModel.isCheckingBundleUpdate ? "正在检查更新…" : "检查界面更新", systemImage: "arrow.triangle.2.circlepath")
+                            if viewModel.isCheckingBundleUpdate {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(viewModel.isCheckingBundleUpdate)
+
+                    Button(role: .destructive) {
+                        showClearCacheConfirm = true
+                    } label: {
+                        Label("清理离线缓存", systemImage: "trash")
+                    }
+                    .disabled(viewModel.offlineBundleVersion == nil && viewModel.offlineBundleSizeBytes == 0)
+                } header: {
+                    Text("离线界面缓存")
+                } footer: {
+                    Text("界面文件每个版本只需下载一次。重开 App 可秒开，切换 Wi-Fi 与蜂窝网络时也不会刷新页面或丢失草稿。")
+                }
+
                 Section("页面") {
                     Button {
                         viewModel.bridge.reload()
@@ -276,7 +333,16 @@ struct NativeSettingsSheet: View {
                 pushEnabled = viewModel.config.pushEnabled
                 liveActivityEnabled = viewModel.config.liveActivityEnabled
                 liveActivity.refreshSystemStatus()
+                viewModel.refreshOfflineCacheStats()
             }
+        }
+        .alert("清理离线界面缓存？", isPresented: $showClearCacheConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("清理", role: .destructive) {
+                viewModel.clearOfflineBundleCache()
+            }
+        } message: {
+            Text("清理后下次连接 Mac 会重新下载一份最新界面文件，不影响你的对话记录与登录状态。")
         }
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { code in
@@ -347,5 +413,13 @@ struct NativeSettingsSheet: View {
             return .green
         }
         return .orange
+    }
+
+    private var offlineCacheStatusText: String {
+        guard viewModel.offlineBundleVersion != nil else {
+            return "尚未缓存"
+        }
+        let mb = Double(viewModel.offlineBundleSizeBytes) / (1024.0 * 1024.0)
+        return String(format: "已缓存 · %.1f MB", max(0.1, mb))
     }
 }

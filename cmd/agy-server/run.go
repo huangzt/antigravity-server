@@ -564,6 +564,15 @@ func (r *runner) start(runCtx context.Context) error {
 		WithListenPort(r.cfg.Port).
 		WithLANURL(r.cfg.LANURL).
 		WithSessionStarter(authenticator.StartSession).
+		WithBundleSource(func(ctx context.Context) powertools.BundleManifestSource {
+			snap := p.EnsureBundleSnapshot(ctx)
+			return powertools.BundleManifestSource{
+				CacheKey:   snap.CacheKey,
+				MainJSETag: snap.MainJSETag,
+				HTMLHash:   snap.HTMLHash,
+				CSRFToken:  snap.CSRFToken,
+			}
+		}).
 		Register(publicMux)
 
 	if vapid, verr := webpush.LoadOrCreateVAPID(r.cfg.Path("webpush-vapid.json")); verr != nil {

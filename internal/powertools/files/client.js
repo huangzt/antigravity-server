@@ -5532,6 +5532,24 @@
     }
   }
 
+  function isLoopbackOrigin(origin) {
+    return /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(String(origin || ""));
+  }
+
+  function getEffectiveOrigin() {
+    var nativeApp = window.__agyNativeApp;
+    if (nativeApp && nativeApp.isNative && typeof nativeApp.getState === "function") {
+      try {
+        var st = nativeApp.getState();
+        var active = st && normalizeOrigin(st.activeOrigin);
+        if (active) return active;
+      } catch (e) {}
+    }
+    return location.origin;
+  }
+
+  var switchResetTimer = null;
+
   function loadCustomRoutes() {
     try {
       var raw = localStorage.getItem(KEY_CUSTOM_ROUTES);
@@ -5571,7 +5589,7 @@
   }
 
   function probeSingleRoute(route) {
-    var curOrigin = location.origin;
+    var curOrigin = getEffectiveOrigin();
     if (route.origin === curOrigin) {
       route.status = "current";
       route.latencyMs = 0;
@@ -5660,6 +5678,8 @@
 
   function refreshNetworkRoutes(runProbe) {
     return api("/__agy/api/powertools/network").then(function (d) {
+      var curOrig = getEffectiveOrigin();
+      var isNativeApp = Boolean(window.__agyNativeApp && window.__agyNativeApp.isNative);
       var list = [];
       var seen = {};
       var serverRoutes = (d && Array.isArray(d.endpoints)) ? d.endpoints : [];
@@ -5673,7 +5693,7 @@
           kind: serverRoutes[i].kind || "lan",
           iface: serverRoutes[i].iface || "",
           custom: false,
-          status: orig === location.origin ? "current" : "checking",
+          status: orig === curOrig ? "current" : "checking",
           latencyMs: null
         });
       }
@@ -5687,15 +5707,15 @@
           kind: "custom",
           iface: "",
           custom: true,
-          status: custom[j] === location.origin ? "current" : "checking",
+          status: custom[j] === curOrig ? "current" : "checking",
           latencyMs: null
         });
       }
-      if (!seen[location.origin]) {
+      if (curOrig && !seen[curOrig] && !(isNativeApp && isLoopbackOrigin(curOrig))) {
         list.unshift({
-          url: location.origin,
-          origin: location.origin,
-          kind: location.protocol === "https:" ? "public" : "lan",
+          url: curOrig,
+          origin: curOrig,
+          kind: curOrig.indexOf("https://") === 0 ? "public" : "lan",
           iface: "",
           custom: false,
           status: "current",
@@ -5722,9 +5742,23 @@
   }
 
   function switchNetworkRoute(targetOrigin) {
-    if (!targetOrigin || targetOrigin === location.origin) return;
+    var curOrig = getEffectiveOrigin();
+    if (!targetOrigin || targetOrigin === curOrig) return;
     networkState.switchingUrl = targetOrigin;
     if (sheetOpen) renderSheet();
+    var nativeApp = window.__agyNativeApp;
+    if (nativeApp && nativeApp.isNative && typeof nativeApp.switchRoute === "function") {
+      nativeApp.switchRoute(targetOrigin);
+      if (switchResetTimer) clearTimeout(switchResetTimer);
+      switchResetTimer = setTimeout(function () {
+        switchResetTimer = null;
+        if (networkState.switchingUrl === targetOrigin) {
+          networkState.switchingUrl = "";
+          if (sheetOpen && activeTab === "settings") renderSheet();
+        }
+      }, 2500);
+      return;
+    }
     var nextPath = (location.pathname || "/") + (location.search || "");
     api("/__agy/api/powertools/handoff", {
       method: "POST",
@@ -5809,6 +5843,24 @@
     if (ev.key === "Escape" && sheetOpen) closeSheet();
   });
   window.addEventListener("agy-native-state-change", function () {
+    if (switchResetTimer) {
+      clearTimeout(switchResetTimer);
+      switchResetTimer = null;
+    }
+    networkState.switchingUrl = "";
+    var curOrig = getEffectiveOrigin();
+    if (Array.isArray(networkState.routes)) {
+      for (var i = 0; i < networkState.routes.length; i++) {
+        var r = networkState.routes[i];
+        if (r.origin === curOrig) {
+          r.status = "current";
+          r.latencyMs = 0;
+        } else if (r.status === "current") {
+          r.status = "online";
+          r.latencyMs = null;
+        }
+      }
+    }
     if (sheetOpen && activeTab === "settings") renderSheet();
   });
 
