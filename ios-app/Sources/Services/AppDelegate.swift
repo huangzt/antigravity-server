@@ -11,7 +11,34 @@ final class PushCoordinator: ObservableObject {
     @Published var pendingDeepLinkPath: String?
     @Published var serverAPNSConfigured: Bool?
 
+    private lazy var resolvedIsSandbox: Bool = Self.detectAPNSSandbox()
+
     var isSandbox: Bool {
+        resolvedIsSandbox
+    }
+
+    private static func detectAPNSSandbox() -> Bool {
+        if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let data = try? Data(contentsOf: url),
+           let start = data.range(of: Data("<plist".utf8))?.lowerBound,
+           let endRange = data.range(of: Data("</plist>".utf8), in: start..<data.endIndex),
+           let plist = try? PropertyListSerialization.propertyList(
+               from: data[start..<endRange.upperBound],
+               options: [],
+               format: nil
+           ) as? [String: Any],
+           let entitlements = plist["Entitlements"] as? [String: Any],
+           let apsEnv = (entitlements["aps-environment"] as? String)?
+               .trimmingCharacters(in: .whitespacesAndNewlines)
+               .lowercased() {
+            if apsEnv == "development" {
+                return true
+            }
+            if apsEnv == "production" {
+                return false
+            }
+        }
+        // Fallback when embedded.mobileprovision is absent (Simulator, TestFlight, App Store).
         #if DEBUG
         return true
         #else
