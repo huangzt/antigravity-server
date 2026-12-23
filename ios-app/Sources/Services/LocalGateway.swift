@@ -1001,6 +1001,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 
         var urlReq = URLRequest(url: upstreamURL)
         urlReq.httpMethod = req.method
+        urlReq.timeoutInterval = Self.isLikelyStreamingRequest(req) ? 300 : 15
         if !body.isEmpty {
             urlReq.httpBody = body
         }
@@ -1071,6 +1072,20 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             }
             task.resume()
         }
+    }
+
+    private static func isLikelyStreamingRequest(_ req: ParsedHTTPRequest) -> Bool {
+        if let accept = req.header("Accept")?.lowercased(), accept.contains("text/event-stream") {
+            return true
+        }
+        if let ct = req.header("Content-Type")?.lowercased(), ct.contains("application/connect+") {
+            return true
+        }
+        let lowerPath = req.pathOnly.lowercased()
+        return lowerPath.contains("stream")
+            || lowerPath.contains("subscribe")
+            || lowerPath.contains("watch")
+            || lowerPath.contains("events")
     }
 
     private func buildUpstreamCookieHeader(from values: [String], isSidecar: Bool) -> String? {

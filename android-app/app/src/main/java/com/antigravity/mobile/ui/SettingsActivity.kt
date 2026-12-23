@@ -64,6 +64,8 @@ class SettingsActivity : ComponentActivity() {
 
     private var updatingSwitches = false
     private var lastLoadedPublicUrl: String? = null
+    private var showUnreachableRoutes = false
+    private lateinit var pruneUnreachableLanBtn: Button
 
     private val scanQr = registerForActivityResult(QrScanActivity.Contract()) { raw ->
         if (raw == null) return@registerForActivityResult
@@ -282,8 +284,20 @@ class SettingsActivity : ComponentActivity() {
             }
             addView(addRow)
 
+            pruneUnreachableLanBtn = secondaryButton("清理不可达地址") {
+                vm.pruneUnreachableLANURLs()
+            }.apply {
+                visibility = View.GONE
+                setTextColor(colorRes(R.color.agy_danger))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(10) }
+            }
+            addView(pruneUnreachableLanBtn)
+
             addView(TextView(context).apply {
-                text = "登录成功后，App 会自动同步电脑当前的 Wi-Fi 和有线局域网地址。"
+                text = "连上电脑后会自动更新当前局域网 IP 并淘汰过期地址；手动添加的地址与 HTTPS 内网域名会长期保留。"
                 textSize = 12f
                 setTextColor(colorRes(R.color.agy_text_secondary))
                 layoutParams = LinearLayout.LayoutParams(
@@ -560,8 +574,17 @@ class SettingsActivity : ComponentActivity() {
             all.map { r -> Triple(r.origin, r.kind, "待测速") to true }
         }
 
-        items.forEachIndexed { idx, (info, reachable) ->
-            if (idx > 0) routesContainer.addView(dividerView())
+        val reachableItems = items.filter { (info, reachable) ->
+            reachable || ui.activeOrigin?.equals(info.first, ignoreCase = true) == true
+        }
+        val unreachableItems = items.filter { (info, reachable) ->
+            !reachable && ui.activeOrigin?.equals(info.first, ignoreCase = true) != true
+        }
+
+        var rowIndex = 0
+        fun addRouteRow(info: Triple<String, RouteKind, String>, reachable: Boolean) {
+            if (rowIndex > 0) routesContainer.addView(dividerView())
+            rowIndex++
             val (origin, kind, statusLabel) = info
             val isActive = ui.activeOrigin?.equals(origin, ignoreCase = true) == true
             val row = LinearLayout(this).apply {
@@ -620,12 +643,48 @@ class SettingsActivity : ComponentActivity() {
             }
             routesContainer.addView(row)
         }
+
+        reachableItems.forEach { (info, reachable) -> addRouteRow(info, reachable) }
+        if (unreachableItems.isNotEmpty()) {
+            if (reachableItems.isEmpty()) {
+                unreachableItems.forEach { (info, reachable) -> addRouteRow(info, reachable) }
+            } else {
+                if (rowIndex > 0) routesContainer.addView(dividerView())
+                rowIndex++
+                val toggleRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(2), dp(8), dp(2), dp(8))
+                    isClickable = true
+                    setOnClickListener {
+                        showUnreachableRoutes = !showUnreachableRoutes
+                        renderRoutes(ui)
+                    }
+                    addView(TextView(context).apply {
+                        text = "不可达线路（${unreachableItems.size} 个）"
+                        textSize = 13f
+                        setTextColor(colorRes(R.color.agy_text_secondary))
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    addView(TextView(context).apply {
+                        text = if (showUnreachableRoutes) "收起 ▴" else "展开 ▾"
+                        textSize = 12f
+                        setTextColor(colorRes(R.color.agy_text_secondary))
+                    })
+                }
+                routesContainer.addView(toggleRow)
+                if (showUnreachableRoutes) {
+                    unreachableItems.forEach { (info, reachable) -> addRouteRow(info, reachable) }
+                }
+            }
+        }
     }
 
     private fun renderLanList(ui: AppUiState) {
         lanListContainer.removeAllViews()
         val lans = ui.config.lanURLs
         if (lans.isEmpty()) {
+            pruneUnreachableLanBtn.visibility = View.GONE
             lanListContainer.addView(TextView(this).apply {
                 text = "暂无局域网地址"
                 textSize = 13f
@@ -659,6 +718,11 @@ class SettingsActivity : ComponentActivity() {
                 })
             }
             lanListContainer.addView(row)
+        }
+        val pruneableCount = vm.pruneableUnreachableLANOrigins(ui).size
+        pruneUnreachableLanBtn.visibility = if (pruneableCount > 0) View.VISIBLE else View.GONE
+        if (pruneableCount > 0) {
+            pruneUnreachableLanBtn.text = "清理不可达地址（${pruneableCount} 个）"
         }
     }
 

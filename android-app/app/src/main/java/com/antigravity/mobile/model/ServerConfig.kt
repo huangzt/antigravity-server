@@ -44,6 +44,7 @@ data class RouteOrigin(val origin: String, val kind: RouteKind)
 data class ServerConfig(
     val publicURL: String = "",
     val lanURLs: List<String> = emptyList(),
+    val manualLANURLs: List<String> = emptyList(),
     val preferLAN: Boolean = true,
     val offlineModeEnabled: Boolean = true,
     val pushEnabled: Boolean = true,
@@ -83,14 +84,16 @@ data class ServerConfig(
     fun secured(): ServerConfig {
         val pub = publicURL.takeIf { it.isNotEmpty() }?.let { upgradeToHttpsIfNeeded(it) } ?: publicURL
         val lans = lanURLs.map { upgradeToHttpsIfNeeded(it) }.distinctBy { it.lowercase() }
+        val manualLans = manualLANURLs.map { upgradeToHttpsIfNeeded(it) }.distinctBy { it.lowercase() }
         val last = lastActiveOrigin?.let { upgradeToHttpsIfNeeded(it) }
-        val next = copy(publicURL = pub, lanURLs = lans, lastActiveOrigin = last)
+        val next = copy(publicURL = pub, lanURLs = lans, manualLANURLs = manualLans, lastActiveOrigin = last)
         return if (next == this) this else next
     }
 
     fun toJson(): String = JSONObject().apply {
         put("publicURL", publicURL)
         put("lanURLs", JSONArray(lanURLs))
+        put("manualLANURLs", JSONArray(manualLANURLs))
         put("preferLAN", preferLAN)
         put("offlineModeEnabled", offlineModeEnabled)
         put("pushEnabled", pushEnabled)
@@ -116,9 +119,11 @@ data class ServerConfig(
         fun fromJson(json: String): ServerConfig? = try {
             val o = JSONObject(json)
             val lan = o.optJSONArray("lanURLs")
+            val manualLan = o.optJSONArray("manualLANURLs")
             ServerConfig(
                 publicURL = o.optString("publicURL", ""),
                 lanURLs = if (lan == null) emptyList() else List(lan.length()) { lan.optString(it) }.filter { it.isNotEmpty() },
+                manualLANURLs = if (manualLan == null) emptyList() else List(manualLan.length()) { manualLan.optString(it) }.filter { it.isNotEmpty() },
                 preferLAN = o.optBoolean("preferLAN", true),
                 offlineModeEnabled = o.optBoolean("offlineModeEnabled", true),
                 pushEnabled = o.optBoolean("pushEnabled", true),

@@ -207,6 +207,37 @@ class NetworkRouterTest {
         assertEquals(listOf("http://172.16.0.9:8080"), merged.lanURLs)
     }
 
+    @Test fun mergeDiscoveredRoutesPrunesStaleAutoLanButKeepsManualHttpsAndActive() {
+        val cfg = ServerConfig(
+            publicURL = "https://mac.example.com:8444",
+            lanURLs = listOf(
+                "https://lan.example.com:8443",
+                "http://192.168.1.19:8765",  // 手动添加，需保留
+                "http://172.20.10.2:8765",   // 过期热点 DHCP，应自动清理
+                "http://172.16.100.30:8765", // 过期公司 DHCP，应自动清理
+                "http://192.168.3.99:8765",  // 当前活跃连接，需保留
+            ),
+            manualLANURLs = listOf("http://192.168.1.19:8765"),
+        )
+        val merged = NetworkRouter.mergeDiscoveredRoutes(
+            config = cfg,
+            discovered = listOf(
+                NetworkRouter.DiscoveredRoute("https://lan.example.com:8443", "lan"),
+                NetworkRouter.DiscoveredRoute("http://192.168.3.21:8765", "lan"),
+            ),
+            activeOrigin = "http://192.168.3.99:8765",
+        )!!
+        assertEquals(
+            listOf(
+                "https://lan.example.com:8443",
+                "http://192.168.1.19:8765",
+                "http://192.168.3.99:8765",
+                "http://192.168.3.21:8765",
+            ),
+            merged.lanURLs,
+        )
+    }
+
     // ---- 交接 URL
 
     @Test fun buildHandoffUrlEncodesParams() {

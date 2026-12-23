@@ -190,7 +190,7 @@ final class AppViewModel: ObservableObject {
                     if let reloadURL = gateway.url(forPath: path) {
                         bridge.load(url: reloadURL)
                     }
-                } else if hasLoadedInitialPage && didRestartListener {
+                } else if hasLoadedInitialPage && didRestartListener && gateway.activeUpstream != nil {
                     bridge.notifyNetworkRecovered()
                 }
                 return didRestartListener
@@ -267,6 +267,7 @@ final class AppViewModel: ObservableObject {
         }
         if let lan = ServerConfig.normalizeOrigin(lanRaw) {
             next.lanURLs = [lan]
+            next.manualLANURLs = [lan]
         }
         next.preferLAN = true
         config = next
@@ -289,6 +290,9 @@ final class AppViewModel: ObservableObject {
         if isLAN {
             if !next.lanURLs.contains(origin) {
                 next.lanURLs.insert(origin, at: 0)
+            }
+            if !next.manualLANURLs.contains(origin) {
+                next.manualLANURLs.insert(origin, at: 0)
             }
         } else {
             next.publicURL = origin
@@ -455,6 +459,9 @@ final class AppViewModel: ObservableObject {
                     }
                 }
                 if Date().timeIntervalSince(lastRouteCheckAt) < 8.0 && awayDuration < 8.0 && !pathChangedWhileAway {
+                    if config.offlineModeEnabled && hasLoadedInitialPage {
+                        bridge.recoverIfBlankRoot()
+                    }
                     return
                 }
             }
@@ -822,6 +829,10 @@ final class AppViewModel: ObservableObject {
             return
         }
 
+        if config.offlineModeEnabled && url.host == "127.0.0.1" {
+            bridge.scheduleBlankRootCheck()
+        }
+
         // Wait until evaluateAndConnect resolves the real upstream before issuing sync APIs.
         guard activeOrigin != nil else { return }
 
@@ -1052,28 +1063,69 @@ final class AppViewModel: ObservableObject {
     private func syncDiscoveredLANRoutes() async {
         let discovered = await bridge.fetchDiscoveredRoutes()
         guard !discovered.isEmpty else { return }
-        var updated = config
-        var changed = false
+
+        var discoveredLAN: [String] = []
+        var discoveredPublic: String?
         for item in discovered {
             guard let norm = ServerConfig.normalizeOrigin(item.url) else { continue }
             let isLAN = item.kind == "lan" || item.kind == "vpn" || ServerConfig.isLANOrigin(norm)
             if isLAN {
-                if !updated.lanURLs.contains(norm) {
+                if !discoveredLAN.contains(where: { $0.caseInsensitiveCompare(norm) == .orderedSame }) {
                     if norm.lowercased().hasPrefix("https://") {
-                        updated.lanURLs.insert(norm, at: 0)
+                        discoveredLAN.insert(norm, at: 0)
                     } else {
-                        updated.lanURLs.append(norm)
+                        discoveredLAN.append(norm)
                     }
-                    changed = true
                 }
-            } else if updated.publicURL.isEmpty {
-                updated.publicURL = norm
+            } else if discoveredPublic == nil {
+                discoveredPublic = norm
+            }
+        }
+
+        var updated = config
+        var changed = false
+
+        if updated.publicURL.isEmpty, let pub = discoveredPublic {
+            updated.publicURL = pub
+            changed = true
+        }
+
+        // Replace stale auto-discovered DHCP IPs with the Mac's current live LAN list,
+        // while always keeping user-entered/QR addresses, fixed HTTPS LAN domains, and
+        // the currently active route.
+        if !discoveredLAN.isEmpty {
+            let manualSet = Set(updated.manualLANURLs.map { $0.lowercased() })
+            let activeLower = activeOrigin?.lowercased()
+            let preserved = updated.lanURLs.filter { entry in
+                let lower = entry.lowercased()
+                return manualSet.contains(lower)
+                    || lower.hasPrefix("https://")
+                    || (activeLower != nil && lower == activeLower)
+            }
+
+            var merged: [String] = []
+            func appendUnique(_ u: String) {
+                if !merged.contains(where: { $0.caseInsensitiveCompare(u) == .orderedSame }) {
+                    merged.append(u)
+                }
+            }
+            for u in discoveredLAN where u.lowercased().hasPrefix("https://") { appendUnique(u) }
+            for u in preserved where u.lowercased().hasPrefix("https://") { appendUnique(u) }
+            for u in preserved where !u.lowercased().hasPrefix("https://") { appendUnique(u) }
+            for u in discoveredLAN where !u.lowercased().hasPrefix("https://") { appendUnique(u) }
+
+            if merged != updated.lanURLs {
+                updated.lanURLs = merged
                 changed = true
             }
         }
+
         if changed {
             config = updated
             config.save()
+            // Drop probe rows for pruned stale LAN IPs immediately.
+            let validSet = Set(updated.allOrigins.map { $0.origin.lowercased() })
+            probeResults.removeAll { !validSet.contains($0.origin.lowercased()) }
         }
     }
 
@@ -1211,8 +1263,13 @@ final class AppViewModel: ObservableObject {
     func addLANURL(_ raw: String) -> Bool {
         guard let norm = ServerConfig.normalizeOrigin(raw) else { return false }
         var next = config
-        if !next.lanURLs.contains(norm) {
+        if !next.lanURLs.contains(where: { $0.caseInsensitiveCompare(norm) == .orderedSame }) {
             next.lanURLs.append(norm)
+        }
+        if !next.manualLANURLs.contains(where: { $0.caseInsensitiveCompare(norm) == .orderedSame }) {
+            next.manualLANURLs.append(norm)
+        }
+        if next != config {
             config = next
             config.save()
         }
@@ -1221,9 +1278,48 @@ final class AppViewModel: ObservableObject {
 
     func removeLANURL(_ origin: String) {
         var next = config
-        next.lanURLs.removeAll { $0 == origin }
+        next.lanURLs.removeAll { $0.caseInsensitiveCompare(origin) == .orderedSame }
+        next.manualLANURLs.removeAll { $0.caseInsensitiveCompare(origin) == .orderedSame }
         config = next
         config.save()
+        probeResults.removeAll { $0.origin.caseInsensitiveCompare(origin) == .orderedSame }
+    }
+
+    /// Temporary HTTP LAN IPs currently known to be unreachable (excluding active route
+    /// and fixed HTTPS LAN domains), eligible for one-tap cleanup as long as at least
+    /// one route remains configured.
+    var pruneableUnreachableLANOrigins: [String] {
+        let unreachableSet = Set(
+            probeResults
+                .filter { $0.kind == .lan && !$0.reachable }
+                .map { $0.origin.lowercased() }
+        )
+        guard !unreachableSet.isEmpty else { return [] }
+        let activeLower = activeOrigin?.lowercased()
+        let candidates = config.lanURLs.filter { u in
+            let lower = u.lowercased()
+            return unreachableSet.contains(lower)
+                && !lower.hasPrefix("https://")
+                && lower != activeLower
+        }
+        let remainingCount = (config.publicURL.isEmpty ? 0 : 1) + (config.lanURLs.count - candidates.count)
+        guard remainingCount > 0 else { return [] }
+        return candidates
+    }
+
+    @discardableResult
+    func pruneUnreachableLANURLs() -> Int {
+        let toRemove = pruneableUnreachableLANOrigins
+        guard !toRemove.isEmpty else { return 0 }
+        let removeSet = Set(toRemove.map { $0.lowercased() })
+        var next = config
+        next.lanURLs.removeAll { removeSet.contains($0.lowercased()) }
+        next.manualLANURLs.removeAll { removeSet.contains($0.lowercased()) }
+        config = next
+        config.save()
+        probeResults.removeAll { removeSet.contains($0.origin.lowercased()) }
+        showToast("已清理 \(toRemove.count) 个不可达局域网地址")
+        return toRemove.count
     }
 
     func setPreferLAN(_ prefer: Bool) {

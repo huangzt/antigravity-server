@@ -29,6 +29,8 @@ struct RouteProbeResult: Identifiable, Equatable {
 struct ServerConfig: Codable, Equatable {
     var publicURL: String = ""
     var lanURLs: [String] = []
+    /// User-entered / QR-scanned LAN addresses that auto-discovery must never prune.
+    var manualLANURLs: [String] = []
     var preferLAN: Bool = true
     var offlineModeEnabled: Bool = true
     var pushEnabled: Bool = true
@@ -38,6 +40,7 @@ struct ServerConfig: Codable, Equatable {
     init(
         publicURL: String = "",
         lanURLs: [String] = [],
+        manualLANURLs: [String] = [],
         preferLAN: Bool = true,
         offlineModeEnabled: Bool = true,
         pushEnabled: Bool = true,
@@ -46,6 +49,7 @@ struct ServerConfig: Codable, Equatable {
     ) {
         self.publicURL = publicURL
         self.lanURLs = lanURLs
+        self.manualLANURLs = manualLANURLs
         self.preferLAN = preferLAN
         self.offlineModeEnabled = offlineModeEnabled
         self.pushEnabled = pushEnabled
@@ -57,6 +61,7 @@ struct ServerConfig: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         publicURL = try c.decodeIfPresent(String.self, forKey: .publicURL) ?? ""
         lanURLs = try c.decodeIfPresent([String].self, forKey: .lanURLs) ?? []
+        manualLANURLs = try c.decodeIfPresent([String].self, forKey: .manualLANURLs) ?? []
         preferLAN = try c.decodeIfPresent(Bool.self, forKey: .preferLAN) ?? true
         offlineModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .offlineModeEnabled) ?? true
         pushEnabled = try c.decodeIfPresent(Bool.self, forKey: .pushEnabled) ?? true

@@ -245,29 +245,62 @@ object NetworkRouter {
 
     /**
      * 把发现的地址合并进 config；无变化返回 null。对照 iOS AppViewModel.syncDiscoveredLANRoutes：
-     * kind 为 lan/vpn 或地址本身像局域网 → 加进 lanURLs（HTTPS 插到最前，HTTP 追加到末尾）；
-     * 其他地址只在还没有公网地址时填进 publicURL。
+     * - 用 Mac 当前实时上报的临时局域网 IP 替换旧自动发现的过期 DHCP IP，避免无限累积；
+     * - 始终保留用户手动输入/扫码保存的地址（manualLANURLs）、HTTPS 内网域名与当前正在使用的 activeOrigin；
+     * - HTTPS 局域网地址排在最前，HTTP 在后；公网地址只在为空时自动填入。
      */
-    fun mergeDiscoveredRoutes(config: ServerConfig, discovered: List<DiscoveredRoute>): ServerConfig? {
+    fun mergeDiscoveredRoutes(
+        config: ServerConfig,
+        discovered: List<DiscoveredRoute>,
+        activeOrigin: String? = null,
+    ): ServerConfig? {
         if (discovered.isEmpty()) return null
-        val lan = config.lanURLs.toMutableList()
-        var publicURL = config.publicURL
-        var changed = false
+        val discoveredLAN = mutableListOf<String>()
+        var discoveredPublic: String? = null
         for (item in discovered) {
             // 服务端上报的 http://公网 也升级成 https://，与用户手填时的规则一致
             val norm = ServerConfig.normalizeSecureOrigin(item.url)?.origin ?: continue
             val isLAN = item.kind == "lan" || item.kind == "vpn" || ServerConfig.isLANOrigin(norm)
             if (isLAN) {
-                if (lan.none { it.equals(norm, ignoreCase = true) }) {
-                    if (norm.lowercase().startsWith("https://")) lan.add(0, norm) else lan.add(norm)
-                    changed = true
+                if (discoveredLAN.none { it.equals(norm, ignoreCase = true) }) {
+                    if (norm.lowercase().startsWith("https://")) discoveredLAN.add(0, norm) else discoveredLAN.add(norm)
                 }
-            } else if (publicURL.isEmpty()) {
-                publicURL = norm
+            } else if (discoveredPublic == null) {
+                discoveredPublic = norm
+            }
+        }
+
+        var publicURL = config.publicURL
+        var changed = false
+        if (publicURL.isEmpty() && discoveredPublic != null) {
+            publicURL = discoveredPublic
+            changed = true
+        }
+
+        var nextLan = config.lanURLs
+        if (discoveredLAN.isNotEmpty()) {
+            val manualSet = config.manualLANURLs.map { it.lowercase() }.toSet()
+            val activeLower = activeOrigin?.lowercase()
+            val preserved = config.lanURLs.filter { entry ->
+                val lower = entry.lowercase()
+                manualSet.contains(lower) ||
+                    lower.startsWith("https://") ||
+                    (activeLower != null && lower == activeLower)
+            }
+            val merged = mutableListOf<String>()
+            fun appendUnique(u: String) {
+                if (merged.none { it.equals(u, ignoreCase = true) }) merged.add(u)
+            }
+            discoveredLAN.filter { it.lowercase().startsWith("https://") }.forEach(::appendUnique)
+            preserved.filter { it.lowercase().startsWith("https://") }.forEach(::appendUnique)
+            preserved.filter { !it.lowercase().startsWith("https://") }.forEach(::appendUnique)
+            discoveredLAN.filter { !it.lowercase().startsWith("https://") }.forEach(::appendUnique)
+            if (merged != config.lanURLs) {
+                nextLan = merged
                 changed = true
             }
         }
-        return if (changed) config.copy(publicURL = publicURL, lanURLs = lan) else null
+        return if (changed) config.copy(publicURL = publicURL, lanURLs = nextLan) else null
     }
 
     // ---------------------------------------------------------------- 免密交接

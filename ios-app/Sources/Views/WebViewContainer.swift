@@ -78,7 +78,7 @@ final class WebViewControllerBridge {
         }
     }
 
-    private func ensureGateCookieInstalled(on webView: WKWebView, completion: @escaping () -> Void) {
+    private func ensureGateCookieInstalled(on webView: WKWebView, force: Bool = false, completion: @escaping () -> Void) {
         guard let name = gateCookieName,
               let token = gateToken,
               !name.isEmpty,
@@ -86,7 +86,7 @@ final class WebViewControllerBridge {
             completion()
             return
         }
-        if installedGateToken == token {
+        if !force && installedGateToken == token {
             completion()
             return
         }
@@ -95,7 +95,7 @@ final class WebViewControllerBridge {
             .path: "/",
             .name: name,
             .value: token,
-            .discard: "TRUE",
+            .expires: Date(timeIntervalSinceNow: 7 * 24 * 3600),
             HTTPCookiePropertyKey("HttpOnly"): "TRUE",
         ]
         guard let cookie = HTTPCookie(properties: props) else {
@@ -107,6 +107,86 @@ final class WebViewControllerBridge {
                 self?.installedGateToken = token
                 completion()
             }
+        }
+    }
+
+    func reloadAfterProcessTermination() {
+        guard let webView else { return }
+        if webView.url?.host == gateHost {
+            ensureGateCookieInstalled(on: webView, force: true) {
+                webView.reload()
+            }
+        } else {
+            webView.reload()
+        }
+    }
+
+    /// Checks whether React failed to mount `#root` (blank screen with only Powertools ✨)
+    /// and automatically reloads once the upstream ping confirms the server is healthy.
+    func recoverIfBlankRoot() {
+        guard let webView else { return }
+        let script = """
+        (function () {
+          try {
+            if (location.pathname.indexOf('/__agy/') === 0) return;
+            var root = document.getElementById('root');
+            if (!root || root.children.length > 0) return;
+            var lastAt = parseInt(sessionStorage.getItem('agy_blank_root_reload_at') || '0', 10);
+            if (Date.now() - lastAt < 12000) return;
+            fetch('/__agy/api/powertools/ping', { cache: 'no-store' }).then(function(r) {
+              if (!r || !r.ok) return;
+              var cur = document.getElementById('root');
+              if (cur && cur.children.length === 0) {
+                sessionStorage.setItem('agy_blank_root_reload_at', String(Date.now()));
+                window.location.reload();
+              }
+            }).catch(function() {});
+          } catch (e) {}
+        })();
+        """
+        Task {
+            _ = try? await webView.evaluateJavaScript(script)
+        }
+    }
+
+    /// Schedules delayed blank-`#root` self-heal checks after a loopback page finishes loading.
+    func scheduleBlankRootCheck() {
+        guard let webView else { return }
+        let script = """
+        (function () {
+          try {
+            if (location.pathname.indexOf('/__agy/') === 0) return;
+            if (Array.isArray(window.__agyBlankRootTimers)) {
+              for (var i = 0; i < window.__agyBlankRootTimers.length; i++) {
+                clearTimeout(window.__agyBlankRootTimers[i]);
+              }
+            }
+            function checkBlank() {
+              try {
+                if (location.pathname.indexOf('/__agy/') === 0) return;
+                var root = document.getElementById('root');
+                if (!root || root.children.length > 0) return;
+                var lastAt = parseInt(sessionStorage.getItem('agy_blank_root_reload_at') || '0', 10);
+                if (Date.now() - lastAt < 12000) return;
+                fetch('/__agy/api/powertools/ping', { cache: 'no-store' }).then(function(r) {
+                  if (!r || !r.ok) return;
+                  var cur = document.getElementById('root');
+                  if (cur && cur.children.length === 0) {
+                    sessionStorage.setItem('agy_blank_root_reload_at', String(Date.now()));
+                    window.location.reload();
+                  }
+                }).catch(function() {});
+              } catch (e) {}
+            }
+            window.__agyBlankRootTimers = [
+              setTimeout(checkBlank, 2500),
+              setTimeout(checkBlank, 6000)
+            ];
+          } catch (e) {}
+        })();
+        """
+        Task {
+            _ = try? await webView.evaluateJavaScript(script)
         }
     }
 
@@ -964,7 +1044,8 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            // Ensure the local loopback listener is alive before reloading after iOS reclaims WebContent.
+            // Ensure the local loopback listener AND upstream route are ready before
+            // reloading after iOS reclaims WebContent during multi-hour background sleep.
             Task { @MainActor in
                 guard viewModel.config.offlineModeEnabled else {
                     webView.reload()
@@ -972,8 +1053,15 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 let oldPort = viewModel.gateway.port
                 _ = await viewModel.ensureGatewayStartedAndRecoverIfNeeded(forceProbe: true)
+                if viewModel.gateway.activeUpstream == nil {
+                    if !viewModel.isRouting {
+                        await viewModel.evaluateAndConnect(forceSwitch: false, showToastOnSwitch: false)
+                    } else {
+                        _ = await viewModel.gateway.waitForUpstream(timeout: 2.5)
+                    }
+                }
                 if viewModel.gateway.port == oldPort {
-                    webView.reload()
+                    viewModel.bridge.reloadAfterProcessTermination()
                 }
             }
         }

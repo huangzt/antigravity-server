@@ -267,7 +267,7 @@ class AppViewModel(private val app: Application) {
             if (hasLoadedInitialPage && previousPort != 0 && port != previousPort) {
                 val path = currentPagePath()
                 send(WebCommand.Load(gateway.url(path)))
-            } else if (hasLoadedInitialPage && didRestartListener) {
+            } else if (hasLoadedInitialPage && didRestartListener && gateway.activeUpstream != null) {
                 send(WebCommand.NotifyNetworkRecovered)
             }
             didRestartListener
@@ -358,6 +358,7 @@ class AppViewModel(private val app: Application) {
             c.copy(
                 publicURL = pub?.origin ?: c.publicURL,
                 lanURLs = if (lans.isNotEmpty()) lans else c.lanURLs,
+                manualLANURLs = if (lans.isNotEmpty()) lans else c.manualLANURLs,
                 preferLAN = true,
             )
         }
@@ -377,6 +378,7 @@ class AppViewModel(private val app: Application) {
         updateConfig { c ->
             c.copy(
                 lanURLs = if (isLAN && c.lanURLs.none { it.equals(origin, ignoreCase = true) }) listOf(origin) + c.lanURLs else c.lanURLs,
+                manualLANURLs = if (isLAN && c.manualLANURLs.none { it.equals(origin, ignoreCase = true) }) listOf(origin) + c.manualLANURLs else c.manualLANURLs,
                 publicURL = if (isLAN) c.publicURL else origin,
                 preferLAN = true,
                 lastActiveOrigin = origin,
@@ -1179,15 +1181,60 @@ class AppViewModel(private val app: Application) {
     fun addLANURL(raw: String): Boolean {
         val secure = ServerConfig.normalizeSecureOrigin(raw) ?: return false
         val norm = secure.origin
-        if (config.lanURLs.none { it.equals(norm, ignoreCase = true) }) {
-            updateConfig { it.copy(lanURLs = it.lanURLs + norm) }
+        updateConfig { c ->
+            val nextLans = if (c.lanURLs.none { it.equals(norm, ignoreCase = true) }) c.lanURLs + norm else c.lanURLs
+            val nextManual = if (c.manualLANURLs.none { it.equals(norm, ignoreCase = true) }) c.manualLANURLs + norm else c.manualLANURLs
+            c.copy(lanURLs = nextLans, manualLANURLs = nextManual)
         }
         if (secure.upgraded) showToast(UPGRADED_TOAST)
         return true
     }
 
     fun removeLANURL(origin: String) {
-        updateConfig { c -> c.copy(lanURLs = c.lanURLs.filterNot { it.equals(origin, ignoreCase = true) }) }
+        updateConfig { c ->
+            c.copy(
+                lanURLs = c.lanURLs.filterNot { it.equals(origin, ignoreCase = true) },
+                manualLANURLs = c.manualLANURLs.filterNot { it.equals(origin, ignoreCase = true) },
+            )
+        }
+        _state.update { s ->
+            s.copy(probeResults = s.probeResults.filterNot { it.origin.equals(origin, ignoreCase = true) })
+        }
+    }
+
+    /** 当前测速已确认不可达、且非活跃/非 HTTPS 的临时局域网 IP（至少保留 1 条兜底线路）。 */
+    fun pruneableUnreachableLANOrigins(ui: AppUiState = _state.value): List<String> {
+        val unreachableSet = ui.probeResults
+            .filter { it.kind == RouteKind.LAN && !it.reachable }
+            .map { it.origin.lowercase() }
+            .toSet()
+        if (unreachableSet.isEmpty()) return emptyList()
+        val activeLower = ui.activeOrigin?.lowercase()
+        val candidates = ui.config.lanURLs.filter { u ->
+            val lower = u.lowercase()
+            unreachableSet.contains(lower) &&
+                !lower.startsWith("https://") &&
+                lower != activeLower
+        }
+        val remaining = (if (ui.config.publicURL.isEmpty()) 0 else 1) + (ui.config.lanURLs.size - candidates.size)
+        return if (remaining > 0) candidates else emptyList()
+    }
+
+    fun pruneUnreachableLANURLs(): Int {
+        val toRemove = pruneableUnreachableLANOrigins()
+        if (toRemove.isEmpty()) return 0
+        val removeSet = toRemove.map { it.lowercase() }.toSet()
+        updateConfig { c ->
+            c.copy(
+                lanURLs = c.lanURLs.filterNot { removeSet.contains(it.lowercase()) },
+                manualLANURLs = c.manualLANURLs.filterNot { removeSet.contains(it.lowercase()) },
+            )
+        }
+        _state.update { s ->
+            s.copy(probeResults = s.probeResults.filterNot { removeSet.contains(it.origin.lowercase()) })
+        }
+        showToast("已清理 ${toRemove.size} 个不可达局域网地址")
+        return toRemove.size
     }
 
     fun setPreferLAN(prefer: Boolean) {
@@ -1231,8 +1278,12 @@ class AppViewModel(private val app: Application) {
     /** 对照 iOS syncDiscoveredLANRoutes。 */
     private suspend fun syncDiscoveredLANRoutes(origin: String) {
         val discovered = NetworkRouter.fetchDiscoveredRoutes(origin)
-        val merged = NetworkRouter.mergeDiscoveredRoutes(config, discovered) ?: return
+        val merged = NetworkRouter.mergeDiscoveredRoutes(config, discovered, activeOrigin = _state.value.activeOrigin) ?: return
         updateConfig { c -> c.copy(publicURL = merged.publicURL, lanURLs = merged.lanURLs) }
+        val validSet = merged.allOrigins.map { it.origin.lowercase() }.toSet()
+        _state.update { s ->
+            s.copy(probeResults = s.probeResults.filter { validSet.contains(it.origin.lowercase()) })
+        }
     }
 
     private fun dismissEndedStatusIfConversation(path: String) {

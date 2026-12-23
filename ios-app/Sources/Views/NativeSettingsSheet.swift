@@ -16,6 +16,7 @@ struct NativeSettingsSheet: View {
     @State private var lanError: String?
     @State private var showScanner: Bool = false
     @State private var showClearCacheConfirm: Bool = false
+    @State private var showUnreachableRoutes: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -67,44 +68,37 @@ struct NativeSettingsSheet: View {
                 }
 
                 if !viewModel.probeResults.isEmpty {
+                    let reachableRoutes = viewModel.probeResults.filter { $0.reachable || $0.origin == viewModel.activeOrigin }
+                    let unreachableRoutes = viewModel.probeResults.filter { !$0.reachable && $0.origin != viewModel.activeOrigin }
                     Section("可用线路（点击立即切换）") {
-                        ForEach(viewModel.probeResults) { item in
-                            Button {
-                                guard item.origin != viewModel.activeOrigin else { return }
-                                let curAlive = viewModel.probeResults.first(where: { $0.origin == viewModel.activeOrigin })?.reachable ?? false
-                                Task {
-                                    await viewModel.switchToRoute(
-                                        item.origin,
-                                        kind: item.kind,
-                                        latencyMs: item.latencyMs,
-                                        currentReachable: curAlive,
-                                        showToast: true
-                                    )
-                                    dismiss()
+                        ForEach(reachableRoutes) { item in
+                            routeProbeRow(item)
+                        }
+
+                        if !unreachableRoutes.isEmpty {
+                            if reachableRoutes.isEmpty {
+                                ForEach(unreachableRoutes) { item in
+                                    routeProbeRow(item)
                                 }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.displayHost)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                        Text(item.kind.displayName)
-                                            .font(.caption)
+                            } else {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        showUnreachableRoutes.toggle()
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text("不可达线路（\(unreachableRoutes.count) 个）")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        Image(systemName: showUnreachableRoutes ? "chevron.up" : "chevron.down")
+                                            .font(.caption.weight(.semibold))
                                             .foregroundStyle(.secondary)
                                     }
-                                    Spacer()
-                                    if item.origin == viewModel.activeOrigin {
-                                        Text("当前")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.green)
-                                    } else if item.reachable, let ms = item.latencyMs {
-                                        Text("\(ms)ms")
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.green)
-                                    } else {
-                                        Text("不可达")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                }
+                                if showUnreachableRoutes {
+                                    ForEach(unreachableRoutes) { item in
+                                        routeProbeRow(item)
                                     }
                                 }
                             }
@@ -158,10 +152,18 @@ struct NativeSettingsSheet: View {
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
+                    let pruneableCount = viewModel.pruneableUnreachableLANOrigins.count
+                    if pruneableCount > 0 {
+                        Button(role: .destructive) {
+                            viewModel.pruneUnreachableLANURLs()
+                        } label: {
+                            Label("清理不可达地址（\(pruneableCount) 个）", systemImage: "trash")
+                        }
+                    }
                 } header: {
                     Text("局域网直连地址")
                 } footer: {
-                    Text("登录成功后，App 也会自动同步 Mac 当前的 Wi-Fi / 有线局域网地址。")
+                    Text("连上电脑后会自动更新 Mac 当前的局域网 IP 并淘汰过期地址；手动添加的地址与 HTTPS 内网域名会长期保留。")
                 }
 
                 Section("iPhone 原生推送") {
@@ -364,6 +366,48 @@ struct NativeSettingsSheet: View {
                     viewModel.showToast(err)
                 } else {
                     dismiss()
+                }
+            }
+        }
+    }
+
+    private func routeProbeRow(_ item: RouteProbeResult) -> some View {
+        Button {
+            guard item.origin != viewModel.activeOrigin else { return }
+            let curAlive = viewModel.probeResults.first(where: { $0.origin == viewModel.activeOrigin })?.reachable ?? false
+            Task {
+                await viewModel.switchToRoute(
+                    item.origin,
+                    kind: item.kind,
+                    latencyMs: item.latencyMs,
+                    currentReachable: curAlive,
+                    showToast: true
+                )
+                dismiss()
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.displayHost)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text(item.kind.displayName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if item.origin == viewModel.activeOrigin {
+                    Text("当前")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
+                } else if item.reachable, let ms = item.latencyMs {
+                    Text("\(ms)ms")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.green)
+                } else {
+                    Text("不可达")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

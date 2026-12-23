@@ -498,6 +498,18 @@ class LocalGateway(
         }
     }
 
+    private fun isLikelyStreamingRequest(req: ParsedHTTPRequest): Boolean {
+        val accept = req.header("Accept")?.lowercase().orEmpty()
+        if (accept.contains("text/event-stream")) return true
+        val ct = req.header("Content-Type")?.lowercase().orEmpty()
+        if (ct.contains("application/connect+")) return true
+        val path = req.pathOnly.lowercase()
+        return path.contains("stream") ||
+            path.contains("subscribe") ||
+            path.contains("watch") ||
+            path.contains("events")
+    }
+
     private fun isAuthorizedLocalRequest(req: ParsedHTTPRequest): Boolean {
         if (req.isSidecarCapabilityRequest) return true
         val cookies = parseCookieHeader(req.headerValues("Cookie"))
@@ -548,7 +560,7 @@ class LocalGateway(
                 taskRecord.connection = this
                 requestMethod = req.method
                 connectTimeout = if (ServerConfig.isLANOrigin(upstreamOrigin)) 2_000 else 6_000
-                readTimeout = 300_000
+                readTimeout = if (isLikelyStreamingRequest(req)) 300_000 else 15_000
                 useCaches = false
                 instanceFollowRedirects = false
                 for ((name, value) in req.headers) {
