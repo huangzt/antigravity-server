@@ -45,6 +45,7 @@ data class ServerConfig(
     val publicURL: String = "",
     val lanURLs: List<String> = emptyList(),
     val preferLAN: Boolean = true,
+    val offlineModeEnabled: Boolean = true,
     val pushEnabled: Boolean = true,
     val liveActivityEnabled: Boolean = true,
     val lastActiveOrigin: String? = null,
@@ -91,6 +92,7 @@ data class ServerConfig(
         put("publicURL", publicURL)
         put("lanURLs", JSONArray(lanURLs))
         put("preferLAN", preferLAN)
+        put("offlineModeEnabled", offlineModeEnabled)
         put("pushEnabled", pushEnabled)
         put("liveActivityEnabled", liveActivityEnabled)
         lastActiveOrigin?.let { put("lastActiveOrigin", it) }
@@ -118,6 +120,7 @@ data class ServerConfig(
                 publicURL = o.optString("publicURL", ""),
                 lanURLs = if (lan == null) emptyList() else List(lan.length()) { lan.optString(it) }.filter { it.isNotEmpty() },
                 preferLAN = o.optBoolean("preferLAN", true),
+                offlineModeEnabled = o.optBoolean("offlineModeEnabled", true),
                 pushEnabled = o.optBoolean("pushEnabled", true),
                 liveActivityEnabled = o.optBoolean("liveActivityEnabled", true),
                 lastActiveOrigin = o.optString("lastActiveOrigin").takeIf { it.isNotEmpty() },

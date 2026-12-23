@@ -288,9 +288,50 @@ private final class ProxyTaskContext: @unchecked Sendable {
     }
 }
 
-private struct WebSocketTunnelPair {
+private final class WebSocketTunnelPair: @unchecked Sendable {
     let client: NWConnection
     let upstream: NWConnection
+    private let lock = NSLock()
+    private var viabilityWork: DispatchWorkItem?
+    private var closed = false
+
+    init(client: NWConnection, upstream: NWConnection) {
+        self.client = client
+        self.upstream = upstream
+    }
+
+    var isClosed: Bool {
+        lock.withLock { closed }
+    }
+
+    func setViabilityWork(_ work: DispatchWorkItem?) {
+        let prev: DispatchWorkItem? = lock.withLock {
+            let old = viabilityWork
+            if closed {
+                viabilityWork = nil
+                work?.cancel()
+            } else {
+                viabilityWork = work
+            }
+            return old
+        }
+        prev?.cancel()
+    }
+
+    func cancel() {
+        let work: DispatchWorkItem? = lock.withLock {
+            guard !closed else { return nil }
+            closed = true
+            let w = viabilityWork
+            viabilityWork = nil
+            return w
+        }
+        work?.cancel()
+        upstream.viabilityUpdateHandler = nil
+        upstream.stateUpdateHandler = nil
+        client.cancel()
+        upstream.cancel()
+    }
 }
 
 /// Embedded loopback HTTP/1.1 + raw byte-stream WebSocket proxy bound strictly
@@ -323,8 +364,9 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private var isListenerReady = false
     private var boundPort: UInt16 = 0
     private var activeUpstreamOrigin: String?
+    private var routeGeneration: UInt64 = 0
     private var upstreamWaiters: [UUID: OnceContinuation<String?, Never>] = [:]
-    private var routeChangeWaiters: [UUID: (excluded: String, cont: OnceContinuation<String?, Never>)] = [:]
+    private var routeChangeWaiters: [UUID: (sinceGeneration: UInt64, cont: OnceContinuation<String?, Never>)] = [:]
     private var activeTasks: [Int: (task: URLSessionDataTask, ctx: ProxyTaskContext)] = [:]
     private var activeWebSockets: [UUID: WebSocketTunnelPair] = [:]
     private var lastUpstreamFailureAt: Date = .distantPast
@@ -501,8 +543,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 
         snapshot.listener?.cancel()
         for pair in snapshot.wsPairs {
-            pair.client.cancel()
-            pair.upstream.cancel()
+            pair.cancel()
         }
         for entry in snapshot.tasks {
             entry.ctx.markCancelledByRouteSwitch()
@@ -540,8 +581,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         for w in snapshot.waiters { w.resume(returning: nil) }
         for w in snapshot.routeWaiters { w.resume(returning: nil) }
         for pair in snapshot.wsPairs {
-            pair.client.cancel()
-            pair.upstream.cancel()
+            pair.cancel()
         }
         for entry in snapshot.tasks {
             entry.ctx.markCancelledByRouteSwitch()
@@ -572,10 +612,12 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             guard let normalized, !normalized.isEmpty else {
                 return ([], [])
             }
+            routeGeneration &+= 1
+            let gen = routeGeneration
             let w = Array(upstreamWaiters.values)
             upstreamWaiters.removeAll()
             var rw: [OnceContinuation<String?, Never>] = []
-            for (id, entry) in routeChangeWaiters where entry.excluded.caseInsensitiveCompare(normalized) != .orderedSame {
+            for (id, entry) in routeChangeWaiters where entry.sinceGeneration < gen {
                 rw.append(entry.cont)
                 routeChangeWaiters.removeValue(forKey: id)
             }
@@ -593,34 +635,37 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     /// transparently over the new route without reloading the page.
     func switchUpstream(to origin: String) {
         let normalized = origin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let snapshot: (waiters: [OnceContinuation<String?, Never>], routeWaiters: [OnceContinuation<String?, Never>], wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
+        let snapshot: (waiters: [OnceContinuation<String?, Never>], routeWaiters: [OnceContinuation<String?, Never>], wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)], hasRemainingTasks: Bool, changed: Bool) = lock.withLock {
             let changed = (activeUpstreamOrigin?.caseInsensitiveCompare(normalized) != .orderedSame)
             activeUpstreamOrigin = normalized
+            routeGeneration &+= 1
+            let gen = routeGeneration
             let waiters = Array(upstreamWaiters.values)
             upstreamWaiters.removeAll()
             var routeWaiters: [OnceContinuation<String?, Never>] = []
-            for (id, entry) in routeChangeWaiters where entry.excluded.caseInsensitiveCompare(normalized) != .orderedSame {
+            for (id, entry) in routeChangeWaiters where entry.sinceGeneration < gen {
                 routeWaiters.append(entry.cont)
                 routeChangeWaiters.removeValue(forKey: id)
             }
 
             var wsToClose: [WebSocketTunnelPair] = []
             var tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)] = []
+            var remaining = activeTasks.count
             if changed {
                 wsToClose = Array(activeWebSockets.values)
                 activeWebSockets.removeAll()
                 for (_, entry) in activeTasks where entry.ctx.upstreamOrigin.caseInsensitiveCompare(normalized) != .orderedSame {
                     tasksToCancel.append(entry)
                 }
+                remaining = activeTasks.count - tasksToCancel.count
             }
-            return (waiters, routeWaiters, wsToClose, tasksToCancel)
+            return (waiters, routeWaiters, wsToClose, tasksToCancel, remaining > 0, changed)
         }
 
         for w in snapshot.waiters { w.resume(returning: normalized) }
         for w in snapshot.routeWaiters { w.resume(returning: normalized) }
         for pair in snapshot.wsToClose {
-            pair.client.cancel()
-            pair.upstream.cancel()
+            pair.cancel()
         }
         for entry in snapshot.tasksToCancel {
             // Immediately unblock proxyHTTPRequest & close the loopback socket;
@@ -629,6 +674,61 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             entry.ctx.completion.resume(returning: false)
             entry.ctx.clientConnection.cancel()
             entry.task.cancel()
+        }
+        if snapshot.changed {
+            streamingSession.reset {}
+        }
+    }
+
+    /// Suspends upstream routing before route probing begins on an interface change
+    /// or stale background wake: clears `activeUpstreamOrigin`, immediately closes
+    /// dead WebSocket tunnels and stale non-static HTTP tasks, and flushes pooled
+    /// keep-alive sockets so incoming WKWebView reconnects park cleanly in
+    /// `waitForUpstream` instead of failing into dead sockets and spiking backoff.
+    func prepareForRouteChange(includeStaticAssets: Bool = false) {
+        let snapshot: (wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)]) = lock.withLock {
+            activeUpstreamOrigin = nil
+            routeGeneration &+= 1
+            let ws = Array(activeWebSockets.values)
+            activeWebSockets.removeAll()
+            var tasks: [(task: URLSessionDataTask, ctx: ProxyTaskContext)] = []
+            for (_, entry) in activeTasks {
+                if !includeStaticAssets && entry.ctx.isCacheableCandidate {
+                    continue
+                }
+                tasks.append(entry)
+            }
+            return (ws, tasks)
+        }
+        for pair in snapshot.wsToClose {
+            pair.cancel()
+        }
+        for entry in snapshot.tasksToCancel {
+            entry.ctx.markCancelledByRouteSwitch()
+            entry.ctx.completion.resume(returning: false)
+            entry.ctx.clientConnection.cancel()
+            entry.task.cancel()
+        }
+        streamingSession.reset {}
+    }
+
+    /// Bumps the route generation without tearing down healthy sockets so an
+    /// in-flight WebSocket failover waiter retries promptly on the confirmed origin
+    /// (for example after Wi-Fi -> 5G transition on the same public domain).
+    func notifyUpstreamRecovered() {
+        let snapshot: (origin: String?, waiters: [OnceContinuation<String?, Never>]) = lock.withLock {
+            guard let cur = activeUpstreamOrigin, !cur.isEmpty else { return (nil, []) }
+            routeGeneration &+= 1
+            let gen = routeGeneration
+            var rw: [OnceContinuation<String?, Never>] = []
+            for (id, entry) in routeChangeWaiters where entry.sinceGeneration < gen {
+                rw.append(entry.cont)
+                routeChangeWaiters.removeValue(forKey: id)
+            }
+            return (cur, rw)
+        }
+        if let origin = snapshot.origin {
+            for w in snapshot.waiters { w.resume(returning: origin) }
         }
     }
 
@@ -639,7 +739,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             if activeWebSockets.isEmpty {
                 return true
             }
-            if awayDuration >= 20.0 {
+            if awayDuration >= 15.0 {
                 return true
             }
             if Date().timeIntervalSince(lastInboundWSActivityAt) >= 15.0 {
@@ -657,7 +757,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     /// or reloading WKWebView.
     func resetConnectionsForReconnect(minTaskAge: TimeInterval = 0, includeStaticAssets: Bool = false, forceCloseWebSockets: Bool = true) {
         let now = Date()
-        let snapshot: (wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)], hasRemainingTasks: Bool) = lock.withLock {
+        let snapshot: (origin: String?, routeWaiters: [OnceContinuation<String?, Never>], wsToClose: [WebSocketTunnelPair], tasksToCancel: [(task: URLSessionDataTask, ctx: ProxyTaskContext)], hasRemainingTasks: Bool) = lock.withLock {
             let shouldCloseWS = forceCloseWebSockets || now.timeIntervalSince(lastInboundWSActivityAt) >= 5.0
             let ws = shouldCloseWS ? Array(activeWebSockets.values) : []
             if shouldCloseWS {
@@ -673,11 +773,19 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 }
             }
             let remaining = activeTasks.count > tasks.count
-            return (ws, tasks, remaining)
+            var rw: [OnceContinuation<String?, Never>] = []
+            if let cur = activeUpstreamOrigin, !cur.isEmpty {
+                routeGeneration &+= 1
+                let gen = routeGeneration
+                for (id, entry) in routeChangeWaiters where entry.sinceGeneration < gen {
+                    rw.append(entry.cont)
+                    routeChangeWaiters.removeValue(forKey: id)
+                }
+            }
+            return (activeUpstreamOrigin, rw, ws, tasks, remaining)
         }
         for pair in snapshot.wsToClose {
-            pair.client.cancel()
-            pair.upstream.cancel()
+            pair.cancel()
         }
         for entry in snapshot.tasksToCancel {
             entry.ctx.markCancelledByRouteSwitch()
@@ -685,8 +793,9 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             entry.ctx.clientConnection.cancel()
             entry.task.cancel()
         }
-        if !snapshot.hasRemainingTasks {
-            streamingSession.reset {}
+        streamingSession.reset {}
+        if let origin = snapshot.origin {
+            for w in snapshot.routeWaiters { w.resume(returning: origin) }
         }
     }
 
@@ -719,22 +828,20 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
     }
 
-    func waitForDifferentUpstream(than excludedOrigin: String, timeout: TimeInterval = 1.8) async -> String? {
-        if let cur = lock.withLock({ activeUpstreamOrigin }),
-           !cur.isEmpty,
-           cur.caseInsensitiveCompare(excludedOrigin) != .orderedSame {
+    func waitForRouteChangeOrRecovery(sinceGeneration: UInt64, timeout: TimeInterval = 1.8) async -> String? {
+        if let cur = lock.withLock({
+            (routeGeneration > sinceGeneration && activeUpstreamOrigin?.isEmpty == false) ? activeUpstreamOrigin : nil
+        }) {
             return cur
         }
         return await withCheckedContinuation { cont in
             let once = OnceContinuation<String?, Never>(cont)
             let waiterId = UUID()
             let immediate: String? = lock.withLock {
-                if let cur = activeUpstreamOrigin,
-                   !cur.isEmpty,
-                   cur.caseInsensitiveCompare(excludedOrigin) != .orderedSame {
+                if routeGeneration > sinceGeneration, let cur = activeUpstreamOrigin, !cur.isEmpty {
                     return cur
                 }
-                routeChangeWaiters[waiterId] = (excludedOrigin, once)
+                routeChangeWaiters[waiterId] = (sinceGeneration, once)
                 return nil
             }
             if let immediate {
@@ -1176,18 +1283,16 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 
     private func handleWebSocketUpgrade(_ req: ParsedHTTPRequest, clientConn: NWConnection) async {
         // Keep initial wait + dial + handshake inside main.js's 4s dialTimeoutMs, and
-        // allow one transparent in-call failover retry if AppViewModel switches routes.
-        var failedOrigin: String?
+        // allow one transparent in-call failover retry if AppViewModel switches or recovers routes.
+        var lastAttemptGeneration: UInt64 = 0
         var attempt = 0
 
         while attempt < 2 {
             let upstreamOrigin: String?
             if attempt == 0 {
                 upstreamOrigin = await waitForUpstream(timeout: 3.2)
-            } else if let failed = failedOrigin {
-                upstreamOrigin = await waitForDifferentUpstream(than: failed, timeout: 1.8)
             } else {
-                upstreamOrigin = nil
+                upstreamOrigin = await waitForRouteChangeOrRecovery(sinceGeneration: lastAttemptGeneration, timeout: 1.8)
             }
             attempt += 1
 
@@ -1196,6 +1301,7 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 clientConn.cancel()
                 return
             }
+            lastAttemptGeneration = lock.withLock { routeGeneration }
             guard let comps = URLComponents(string: upstreamOrigin),
                   let scheme = comps.scheme?.lowercased(),
                   let host = comps.host, !host.isEmpty else {
@@ -1216,14 +1322,19 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             let dialTimeout: TimeInterval = isLAN ? 0.8 : 2.2
             let hsTimeout: TimeInterval = isLAN ? 1.2 : 2.2
 
+            let tcpOpts = NWProtocolTCP.Options()
+            tcpOpts.enableKeepalive = true
+            tcpOpts.keepaliveIdle = 15
+            tcpOpts.keepaliveInterval = 5
+            tcpOpts.keepaliveCount = 3
             let params: NWParameters
             if isTLS {
                 let tlsOpts = NWProtocolTLS.Options()
                 // Force HTTP/1.1 ALPN so WebSocket Upgrade never negotiates HTTP/2.
                 sec_protocol_options_add_tls_application_protocol(tlsOpts.securityProtocolOptions, "http/1.1")
-                params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
+                params = NWParameters(tls: tlsOpts, tcp: tcpOpts)
             } else {
-                params = NWParameters.tcp
+                params = NWParameters(tls: nil, tcp: tcpOpts)
             }
 
             let upstreamConn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
@@ -1233,7 +1344,6 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 upstreamConn.cancel()
                 emitUpstreamFailure(upstreamOrigin)
                 if attempt < 2 {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "WebSocket upstream unreachable", close: true)
@@ -1245,7 +1355,6 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             if let cur = activeUpstream, cur.caseInsensitiveCompare(upstreamOrigin) != .orderedSame {
                 upstreamConn.cancel()
                 if attempt < 2 {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 clientConn.cancel()
@@ -1278,7 +1387,6 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 upstreamConn.cancel()
                 emitUpstreamFailure(upstreamOrigin)
                 if attempt < 2 {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 clientConn.cancel()
@@ -1297,7 +1405,6 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 upstreamConn.cancel()
                 emitUpstreamFailure(upstreamOrigin)
                 if attempt < 2 {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 await Self.sendSimpleResponse(on: clientConn, status: 502, reason: "Bad Gateway", body: "WebSocket handshake failed", close: true)
@@ -1308,7 +1415,6 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             if let cur = activeUpstream, cur.caseInsensitiveCompare(upstreamOrigin) != .orderedSame {
                 upstreamConn.cancel()
                 if attempt < 2 {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 clientConn.cancel()
@@ -1330,7 +1436,6 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 emitUpstreamFailure(upstreamOrigin)
                 if attempt < 2 {
                     upstreamConn.cancel()
-                    failedOrigin = upstreamOrigin
                     continue
                 }
             }
@@ -1355,21 +1460,48 @@ final class LocalGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             }
 
             let tunnelId = UUID()
+            let pair = WebSocketTunnelPair(client: clientConn, upstream: upstreamConn)
             lock.withLock {
-                activeWebSockets[tunnelId] = WebSocketTunnelPair(client: clientConn, upstream: upstreamConn)
+                activeWebSockets[tunnelId] = pair
                 lastInboundWSActivityAt = Date()
             }
 
             let cleanup: @Sendable () -> Void = { [weak self] in
-                let pair = self?.lock.withLock {
+                let removed = self?.lock.withLock {
                     self?.activeWebSockets.removeValue(forKey: tunnelId)
                 }
-                if let pair {
-                    pair.client.cancel()
-                    pair.upstream.cancel()
+                if let removed {
+                    removed.cancel()
                 } else {
-                    clientConn.cancel()
-                    upstreamConn.cancel()
+                    pair.cancel()
+                }
+            }
+
+            // Detect half-open drops after Wi-Fi <-> 5G transitions promptly instead of waiting for read timeout.
+            upstreamConn.viabilityUpdateHandler = { [weak self, weak pair] isViable in
+                guard let pair, !pair.isClosed else { return }
+                if isViable {
+                    pair.setViabilityWork(nil)
+                    return
+                }
+                let work = DispatchWorkItem { [weak self, weak pair] in
+                    guard let pair, !pair.isClosed else { return }
+                    cleanup()
+                    self?.emitUpstreamFailure(upstreamOrigin)
+                }
+                pair.setViabilityWork(work)
+                self?.connectionQueue.asyncAfter(deadline: .now() + 0.8, execute: work)
+            }
+            upstreamConn.stateUpdateHandler = { [weak self, weak pair] state in
+                guard let pair, !pair.isClosed else { return }
+                switch state {
+                case .failed:
+                    cleanup()
+                    self?.emitUpstreamFailure(upstreamOrigin)
+                case .cancelled:
+                    cleanup()
+                default:
+                    break
                 }
             }
 

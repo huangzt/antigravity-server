@@ -43,8 +43,38 @@ final class WebViewControllerBridge {
             pendingURL = url
             return
         }
-        ensureGateCookieInstalled(on: webView) {
+        if url.host == gateHost {
+            ensureGateCookieInstalled(on: webView) {
+                webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
+            }
+        } else {
             webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy))
+        }
+    }
+
+    func seedSessionCookie(_ value: String, forOrigin origin: String) async {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let comps = URLComponents(string: origin),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host, !host.isEmpty else {
+            return
+        }
+        var props: [HTTPCookiePropertyKey: Any] = [
+            .domain: host,
+            .path: "/",
+            .name: "agy_session",
+            .value: trimmed,
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE",
+        ]
+        if scheme == "https" {
+            props[.secure] = "TRUE"
+        }
+        guard let cookie = HTTPCookie(properties: props), let webView else { return }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
+                cont.resume()
+            }
         }
     }
 
@@ -198,6 +228,8 @@ final class WebViewControllerBridge {
         (function () {
           try { window.dispatchEvent(new Event('online')); } catch (e) {}
           try { window.dispatchEvent(new Event('focus')); } catch (e) {}
+          try { window.dispatchEvent(new CustomEvent('agy-network-recovered')); } catch (e) {}
+          try { if (typeof window.__agyPowertoolsRefresh === 'function') window.__agyPowertoolsRefresh(); } catch (e) {}
           try {
             var links = document.querySelectorAll('link[rel~="stylesheet"]');
             for (var i = 0; i < links.length; i++) {
@@ -231,12 +263,14 @@ final class WebViewControllerBridge {
               if (location.pathname.indexOf('/__agy/') === 0) return;
               var bodyText = (document.body && document.body.textContent) || '';
               var hasLostConn = bodyText.indexOf('Lost connection to the language server') !== -1
-                || bodyText.indexOf('Failed to establish WebSocket connection') !== -1;
+                || bodyText.indexOf('Failed to establish WebSocket connection') !== -1
+                || bodyText.indexOf('与语言服务器断开连接') !== -1
+                || bodyText.indexOf('建立 WebSocket 连接失败') !== -1;
               if (!hasLostConn) {
                 var candidateBanners = document.querySelectorAll('div[data-testid="feature-banner"]');
                 for (var k = 0; k < candidateBanners.length; k++) {
                   var ct = (candidateBanners[k].textContent || '').toLowerCase();
-                  if (ct.indexOf('lost connection') !== -1 || ct.indexOf('failed to establish websocket') !== -1) {
+                  if (ct.indexOf('lost connection') !== -1 || ct.indexOf('failed to establish websocket') !== -1 || ct.indexOf('与语言服务器断开连接') !== -1) {
                     hasLostConn = true;
                     break;
                   }
@@ -248,7 +282,7 @@ final class WebViewControllerBridge {
                 var banners = document.querySelectorAll('div[data-testid="feature-banner"]');
                 for (var j = 0; j < banners.length; j++) {
                   var bt = (banners[j].textContent || '').toLowerCase();
-                  if (bt.indexOf('lost connection') !== -1 || bt.indexOf('failed to establish websocket') !== -1) {
+                  if (bt.indexOf('lost connection') !== -1 || bt.indexOf('failed to establish websocket') !== -1 || bt.indexOf('与语言服务器断开连接') !== -1) {
                     banners[j].style.setProperty('display', 'none', 'important');
                   }
                 }
@@ -932,6 +966,10 @@ struct WebViewContainer: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             // Ensure the local loopback listener is alive before reloading after iOS reclaims WebContent.
             Task { @MainActor in
+                guard viewModel.config.offlineModeEnabled else {
+                    webView.reload()
+                    return
+                }
                 let oldPort = viewModel.gateway.port
                 _ = await viewModel.ensureGatewayStartedAndRecoverIfNeeded(forceProbe: true)
                 if viewModel.gateway.port == oldPort {

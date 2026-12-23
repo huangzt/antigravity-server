@@ -158,6 +158,7 @@ class ServerConfigTest {
             publicURL = "https://agy.example.com",
             lanURLs = listOf("http://192.168.1.8:8080"),
             preferLAN = false,
+            offlineModeEnabled = false,
             pushEnabled = false,
             liveActivityEnabled = true,
             lastActiveOrigin = "http://192.168.1.8:8080",
@@ -169,6 +170,7 @@ class ServerConfigTest {
         // iOS 写的旧数据（没有新字段）也能读
         val legacy = ServerConfig.fromJson("""{"publicURL":"https://agy.example.com"}""")!!
         assertTrue(legacy.preferLAN)
+        assertTrue(legacy.offlineModeEnabled)
         assertTrue(legacy.pushEnabled)
         assertNull(legacy.lastActiveOrigin)
     }

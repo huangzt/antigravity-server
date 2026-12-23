@@ -158,7 +158,11 @@ var (
 	scrollbarTimelineRe                   = regexp.MustCompile(`(function\s+[a-zA-Z0-9_$]+\(\)\{var\s+[a-zA-Z0-9_$]+=\s*globalThis\.ScrollTimeline;\s*return\s+typeof\s+[a-zA-Z0-9_$]+===\s*"function")(\?\s*[a-zA-Z0-9_$]+:\s*null\})`)
 	scrollbarDragRe                       = regexp.MustCompile(`([a-zA-Z0-9_$]+)=\s*([a-zA-Z0-9_$]+)\.current\.startScrollPos\s*\+\s*\(\s*\(\s*([a-zA-Z0-9_$]+)\s*\?\s*[a-zA-Z0-9_$]+\.clientX\s*:\s*([a-zA-Z0-9_$]+)\.clientY\s*\)\s*-\s*[a-zA-Z0-9_$]+\.current\.startCoord\s*\)\s*/\s*([a-zA-Z0-9_$]+)\s*\*\s*([a-zA-Z0-9_$]+(?:\.current)?)\.maxScrollPos\s*,\s*[a-zA-Z0-9_$]+\s*\?\s*([a-zA-Z0-9_$]+)\.scrollLeft=\s*[a-zA-Z0-9_$]+\s*:\s*[a-zA-Z0-9_$]+\.scrollTop=\s*[a-zA-Z0-9_$]+\s*,`)
 	websocketTransportDefaultRe           = websocketTransport.re
-	websocketLivenessProbeRe              = regexp.MustCompile(`(type:\s*"ping"\s*\}\s*\)\s*\)\s*;\s*var\s+[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\.inboundFrameSeq\s*;\s*[a-zA-Z0-9_$]+\.probeTimer\s*=\s*setTimeout\(\s*\(\s*\)\s*=>\s*\{[\s\S]{0,400}?no frames for \d+ms and ping unanswered; closing socket[\s\S]{0,200}?\}\s*,\s*)(\d+(?:E\d+)?)(\)\s*\}\s*else\s+[a-zA-Z0-9_$]+\s*\(\s*[a-zA-Z0-9_$]+\s*\)\s*\}\s*,\s*\d+(?:E\d+)?\s*\)\s*\})`)
+	websocketLivenessProbeRe              = regexp.MustCompile(`(type:\s*"ping"\s*\}\s*\)\s*\)\s*(?:;|\}\s*catch\s*\{[\s\S]{0,260}?\}\s*if\s*\(\s*![a-zA-Z0-9_$]+\([^)]+\)\s*\)\s*\{)\s*var\s+[a-zA-Z0-9_$]+\s*=\s*[a-zA-Z0-9_$]+\.inboundFrameSeq\s*;\s*[a-zA-Z0-9_$]+\.probeTimer\s*=\s*setTimeout\(\s*\(\s*\)\s*=>\s*\{[\s\S]{0,400}?no frames for \d+ms and ping unanswered; closing socket[\s\S]{0,200}?\}\s*,\s*)(\d+(?:E\d+)?)(\)\s*\}\s*(?:else\s+[a-zA-Z0-9_$]+\s*\(\s*[a-zA-Z0-9_$]+\s*\)\s*\}\s*,\s*\d+(?:E\d+)?\s*\)\s*\}|\}))`)
+	agentStateStreamWakeRe                = regexp.MustCompile(`(function\s+[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*\{\s*return\s+Math\.min\(\s*3E4\s*,\s*1E3\s*\*\s*2\s*\*\*\s*Math\.min\(\s*Math\.max\(\s*0\s*,\s*[a-zA-Z0-9_$]+\s*-\s*1\s*\)\s*,\s*30\s*\)\s*\)\s*\}\s*)` + abortSleepFnExpr)
+	subscriptionStreamWakeRe              = regexp.MustCompile(abortSleepFnExpr + `(\s*async\s+function\s+[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*\{[\s\S]{0,80}?let\s*\{\s*createStream\s*:\s*[a-zA-Z0-9_$]+\s*,\s*onMessage\s*:\s*[a-zA-Z0-9_$]+\s*,\s*abort\s*:\s*[a-zA-Z0-9_$]+)`)
+	userStatusWake242Re                   = regexp.MustCompile(`(var\s+([a-zA-Z0-9_$]+)\s*=\s*[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\)\s*,\s*([a-zA-Z0-9_$]+)\s*=\s*!1\s*,\s*[a-zA-Z0-9_$]+\s*=\s*\(\s*\)\s*=>\s*[a-zA-Z0-9_$]+\s*;)\s*[a-zA-Z0-9_$]+\(\{[^}]{0,300}ifFetchFails:"clearStatus"[^}]{0,120}\}\)\s*;(\s*(?:var|let)\s+[a-zA-Z0-9_$]+\s*=\s*setInterval\(\s*\(\s*\)\s*=>\s*\{\s*)([a-zA-Z0-9_$]+\(\{[^}]{0,300}ifFetchFails:"keepStatus"[^}]{0,120}\}\))(\s*\}\s*,\s*6E5\s*\)[\s\S]{1,800}?[\s\S]{0,800}?return\s*\(\s*\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\s*=\s*!0\s*;[\s\S]{1,160}?clearInterval\(\s*[a-zA-Z0-9_$]+\s*\)\s*;\s*[a-zA-Z0-9_$]+\(\s*\))(\s*\})`)
+	loopbackHttpUnaryFallbackRe           = regexp.MustCompile(`(let\s+([a-zA-Z0-9_$]+)\s*=\s*new URL\(\s*[a-zA-Z0-9_$]+\s*,\s*typeof window!=="undefined"\?window\.location\.href:"http://127\.0\.0\.1"\s*\)\s*,\s*([a-zA-Z0-9_$]+)\s*=\s*[a-zA-Z0-9_$]+\.protocol==="https:"\s*;\s*([a-zA-Z0-9_$]+)\s*=\s*new\s+[a-zA-Z0-9_$]+\(\s*\{\s*url:\s*` + "`" + `\$\{[a-zA-Z0-9_$]+\?"wss:":"ws:"\}//\$\{[a-zA-Z0-9_$]+\.host\}/connect-websocket` + "`" + `[\s\S]{0,420}?\}\s*\)\s*;\s*[a-zA-Z0-9_$]+\s*=\s*([a-zA-Z0-9_$]+)\s*\?\s*new\s+[a-zA-Z0-9_$]+\(\s*([a-zA-Z0-9_$]+)\s*,\s*([a-zA-Z0-9_$]+)\(\s*\)\s*,\s*[a-zA-Z0-9_$]+\.onWebSocketFallback\s*\)\s*:\s*)([a-zA-Z0-9_$]+)`)
 	bootstrapLocalUserInfoRetryRe         = regexp.MustCompile(`async\s+function\s+([a-zA-Z0-9_$]+)\(a\)\{var\s+b=([de]),c=[de];try\{let\s+([de])=c\(await\s+b\(a\.lsClient\.getLocalUserInfo\(([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,\{\}\))\)\)\),f=[de]\.username;return\{homeDirUri:([a-zA-Z0-9_$]+)\([de]\.homeDirUri\),username:f\}\}finally\{b\(\)\}\}`)
 	authStartupRetryRe                    = regexp.MustCompile(
 		`(_authState\.state\s*===\s*"uninitialized"\s*\)\s*\{\s*(?:[a-zA-Z0-9_$]+(?:\.[a-zA-Z0-9_$]+)*\s*=\s*[a-zA-Z0-9_$]+\(\s*[a-zA-Z0-9_$]+\s*\)\s*;\s*)?` +
@@ -338,7 +342,14 @@ const (
 	// file name in a.
 	extensionOfAExpr       = `a\.slice\(\s*a\.lastIndexOf\(\s*"\."\s*\)\s*\+\s*1\s*\)\.toLowerCase\(\s*\)`
 	authStartupBackoffExpr = `setTimeout\(\s*[a-zA-Z0-9_$]+\s*,\s*1E3\s*\*\s*2\s*\*\*\s*[a-zA-Z0-9_$]+\s*\)`
+	abortSleepFnExpr       = `function\s+([a-zA-Z0-9_$]+)\(\s*([a-zA-Z0-9_$]+)\s*,\s*([a-zA-Z0-9_$]+)\s*\)\s*\{\s*return\s+[a-zA-Z0-9_$]+\.aborted\s*\?\s*Promise\.resolve\(\)\s*:\s*new Promise\(\s*[a-zA-Z0-9_$]+\s*=>\s*\{\s*(?:var|let|const)\s+[a-zA-Z0-9_$]+\s*=\s*\(\s*\)\s*=>\s*\{\s*clearTimeout\(\s*[a-zA-Z0-9_$]+\s*\)\s*;\s*[a-zA-Z0-9_$]+\(\s*\)\s*\}\s*,\s*[a-zA-Z0-9_$]+\s*=\s*setTimeout\(\s*\(\s*\)\s*=>\s*\{\s*[a-zA-Z0-9_$]+\.removeEventListener\(\s*"abort"\s*,\s*[a-zA-Z0-9_$]+\s*\)\s*;\s*[a-zA-Z0-9_$]+\(\s*\)\s*\}\s*,\s*[a-zA-Z0-9_$]+\s*\)\s*;\s*[a-zA-Z0-9_$]+\.addEventListener\(\s*"abort"\s*,\s*[a-zA-Z0-9_$]+\s*,\s*\{\s*once\s*:\s*!0\s*\}\s*\)\s*\}\s*\)\s*\}`
 )
+
+func renderAbortSleepWakeOnNetwork(prefix, fnName, msArg, sigArg, suffix string) string {
+	return prefix +
+		`function ` + fnName + `(` + msArg + `,` + sigArg + `){return ` + sigArg + `.aborted?Promise.resolve():new Promise(_r=>{var _done=()=>{clearTimeout(_t);` + sigArg + `.removeEventListener("abort",_done);typeof window!=="undefined"&&window.removeEventListener&&(window.removeEventListener("online",_done),window.removeEventListener("agy-network-recovered",_done));_r()},_t=setTimeout(_done,` + msArg + `);` + sigArg + `.addEventListener("abort",_done,{once:!0});typeof window!=="undefined"&&window.addEventListener&&(window.addEventListener("online",_done,{once:!0}),window.addEventListener("agy-network-recovered",_done,{once:!0}))})}` +
+		suffix
+}
 
 // userStatusCalls is the call a retry makes: the first call at the first run and the poll's after it, where the two
 // differ by more than where the lines break. Up to 2.33 they are the same call.
@@ -1685,7 +1696,7 @@ func All() []Patch {
 			Precondition: func(b []byte) bool {
 				return bytes.Contains(b, []byte(`"[UserStatusSync] Failed to fetch user status:"`)) &&
 					!userStatusNoResetOnErrorRe.Match(b) &&
-					!userStatusPollKeepOnError242Re.Match(b)
+					(!userStatusPollKeepOnError242Re.Match(b) || userStatusKeepOnErrorRe.Match(b))
 			},
 			FindRe:  userStatusKeepOnErrorRe,
 			Replace: renderUserStatusKeepOnError("${1}", "${2}", ",${3}${4}${5}", "${12}", "${13}", "${14}", "${15}"),
@@ -1712,6 +1723,76 @@ func All() []Patch {
 					string(g[15]),
 				)
 			},
+		},
+
+		// In 2.42+ UserStatusSync already keeps status on 10-minute poll failures,
+		// so user-status-keep-on-error steps aside. However, its visibility/focus
+		// wake hook only fires on a !wasFocused -> focused transition (requiring the
+		// user to leave the app and return) and does not listen to online / network
+		// recovery events, nor retry when the initial mount fetch fails offline.
+		// Wake immediately on online / agy-network-recovered (with keepStatus) and
+		// retry with backoff while initial models have not loaded yet.
+		{
+			ID:           "user-status-wake-on-network-242",
+			Desc:         "Refresh UserStatusSync (2.42+) immediately on network recovery and retry if initial fetch failed",
+			Target:       MainJS,
+			Kind:         Regexp,
+			Optional:     true,
+			Precondition: userStatusPollKeepOnError242Re.Match,
+			FindRe:       userStatusWake242Re,
+			Replace:      `${1}var _agyNetT,_agyNetAt=0,_agyNetFail=0,_agyRun=()=>{if(${3})return;clearTimeout(_agyNetT);_agyNetT=void 0;if(${2}.inFlightCount>0){_agyNetT=setTimeout(_agyRun,1E3);return}Promise.resolve(${5}).finally(()=>{if(${3})return;if(!${2}.lastFetchTimestamp&&(typeof document==="undefined"||document.visibilityState!=="hidden")){_agyNetFail++;_agyNetT=setTimeout(_agyRun,Math.min(3E4,1E3*(2**Math.min(_agyNetFail-1,5))))}else{_agyNetFail=0}})},_agyWake=()=>{if(${3})return;var _n=Date.now();if(_n-_agyNetAt<400)return;_agyNetAt=_n;_agyNetFail=0;_agyRun()},_agyVis=()=>{typeof document!=="undefined"&&document.visibilityState!=="hidden"&&!${2}.lastFetchTimestamp&&_agyWake()};typeof window!=="undefined"&&window.addEventListener&&(window.addEventListener("online",_agyWake),window.addEventListener("agy-network-recovered",_agyWake));typeof document!=="undefined"&&document.addEventListener&&document.addEventListener("visibilitychange",_agyVis);_agyRun();${4}${5}${6};clearTimeout(_agyNetT);typeof window!=="undefined"&&window.removeEventListener&&(window.removeEventListener("online",_agyWake),window.removeEventListener("agy-network-recovered",_agyWake));typeof document!=="undefined"&&document.removeEventListener&&document.removeEventListener("visibilitychange",_agyVis)${7}`,
+		},
+
+		// Conversation state stream (consumeAgentStateStream) backs off up to 30s on
+		// transient disconnect errors and sleeps in an abort-only timer. Interrupt
+		// the backoff sleep immediately when the browser or native app signals
+		// network recovery so the composer send/stop state and messages resume at 0ms.
+		{
+			ID:       "agent-state-stream-wake-on-network",
+			Desc:     "Wake conversation state stream backoff immediately on network recovery",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			Precondition: func(b []byte) bool {
+				return bytes.Contains(b, []byte("Math.min(3E4,1E3*2**Math.min(Math.max(0,"))
+			},
+			FindRe:  agentStateStreamWakeRe,
+			Replace: renderAbortSleepWakeOnNetwork("${1}", "${2}", "${3}", "${4}", ""),
+		},
+
+		// Summary, MCP, and plugin subscription streams share a retry loop with an
+		// abort-only backoff timer. Interrupt the sleep immediately on online /
+		// agy-network-recovered so sidebar and tool state recover right away.
+		{
+			ID:       "subscription-stream-wake-on-network",
+			Desc:     "Wake summary/MCP/plugin subscription stream backoff immediately on network recovery",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			FindRe:   subscriptionStreamWakeRe,
+			Replace:  renderAbortSleepWakeOnNetwork("", "${1}", "${2}", "${3}", "${4}"),
+		},
+
+		// On HTTPS origins, the bundle wraps the WebSocket transport in a fallback
+		// adapter so a transient WebSocket dial error transparently retries unary
+		// RPCs over HTTP fetch. On http://127.0.0.1 (mobile offline loopback) and
+		// HTTP LAN origins, that wrapper is disabled. Add a unary-only HTTP fallback
+		// on non-HTTPS origins while keeping streams on WebSocket (avoiding HTTP/1.1
+		// connection-pool starvation).
+		{
+			ID:       "loopback-http-unary-fallback",
+			Desc:     "Allow unary RPCs on HTTP/loopback origins to fall back to fetch on WebSocket dial failures without downgrading streams",
+			Target:   MainJS,
+			Kind:     Regexp,
+			Optional: true,
+			Precondition: func(b []byte) bool {
+				return bytes.Contains(b, []byte(".onWebSocketFallback):"))
+			},
+			FindRe: loopbackHttpUnaryFallbackRe,
+			Accept: func(g [][]byte) bool {
+				return bytes.Equal(g[5], g[3]) && bytes.Equal(g[6], g[4]) && bytes.Equal(g[8], g[4])
+			},
+			Replace: `${1}(()=>{var _h;return{unary:(..._u)=>${4}.unary(..._u).catch(_e=>{if(!_e||typeof _e!=="object"||!("diagnostics"in _e))throw _e;return(_h||(_h=${7}())).unary(..._u)}),stream:(..._s)=>${4}.stream(..._s)}})()`,
 		},
 
 		{

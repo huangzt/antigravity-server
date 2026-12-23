@@ -57,8 +57,9 @@ class LocalGateway(
     private var serverSocket: ServerSocket? = null
     @Volatile private var boundPort: Int = 0
     @Volatile private var activeUpstreamOrigin: String? = null
+    private var routeGeneration: Long = 0L
     private val upstreamWaiters = LinkedHashMap<UUID, CompletableDeferred<String?>>()
-    private val routeChangeWaiters = LinkedHashMap<UUID, Pair<String, CompletableDeferred<String?>>>()
+    private val routeChangeWaiters = LinkedHashMap<UUID, Pair<Long, CompletableDeferred<String?>>>()
     private val activeTasks = ConcurrentHashMap<Int, ActiveHttpTask>()
     private val activeWebSockets = ConcurrentHashMap<UUID, WebSocketTunnelPair>()
     private val lastUpstreamFailureAtMs = AtomicLong(0L)
@@ -195,12 +196,14 @@ class LocalGateway(
         val (waiters, routeWaiters) = synchronized(lock) {
             activeUpstreamOrigin = norm
             if (norm != null) {
+                routeGeneration += 1L
+                val gen = routeGeneration
                 val w: List<CompletableDeferred<String?>> = upstreamWaiters.values.toList().also { upstreamWaiters.clear() }
                 val rw: MutableList<CompletableDeferred<String?>> = mutableListOf()
                 val iter = routeChangeWaiters.entries.iterator()
                 while (iter.hasNext()) {
                     val e = iter.next()
-                    if (!e.value.first.equals(norm, ignoreCase = true)) {
+                    if (e.value.first < gen) {
                         rw.add(e.value.second)
                         iter.remove()
                     }
@@ -226,13 +229,15 @@ class LocalGateway(
         synchronized(lock) {
             val changed = !activeUpstreamOrigin.equals(norm, ignoreCase = true)
             activeUpstreamOrigin = norm
+            routeGeneration += 1L
+            val gen = routeGeneration
             waiters = upstreamWaiters.values.toList()
             upstreamWaiters.clear()
             routeWaiters = mutableListOf<CompletableDeferred<String?>>().also { rw ->
                 val iter = routeChangeWaiters.entries.iterator()
                 while (iter.hasNext()) {
                     val e = iter.next()
-                    if (!e.value.first.equals(norm, ignoreCase = true)) {
+                    if (e.value.first < gen) {
                         rw.add(e.value.second)
                         iter.remove()
                     }
@@ -252,11 +257,49 @@ class LocalGateway(
         tasksToCancel.forEach { cancelHttpTask(it) }
     }
 
+    /**
+     * 切网测速前进入预备态：先清空 activeUpstreamOrigin、立即断开死 WebSocket 隧道并取消非静态请求，
+     * 让 WebView 唤醒后的重连安静挂起在 waitForUpstream 内，避免往旧死连接发请求顶高前端退避。
+     */
+    fun prepareForRouteChange(includeStaticAssets: Boolean = false) {
+        val wsToClose: List<WebSocketTunnelPair>
+        synchronized(lock) {
+            activeUpstreamOrigin = null
+            routeGeneration += 1L
+            wsToClose = drainWebSockets()
+        }
+        val tasksToCancel = activeTasks.values.filter { task ->
+            includeStaticAssets || !task.isCacheableCandidate
+        }
+        wsToClose.forEach { it.close() }
+        tasksToCancel.forEach { cancelHttpTask(it) }
+    }
+
+    /** 仅递增路由代际并唤醒同源重试等待者（例如公网域名 Wi-Fi -> 5G 切网确认）。 */
+    fun notifyUpstreamRecovered() {
+        val (origin, routeWaiters) = synchronized(lock) {
+            val cur = activeUpstreamOrigin?.takeIf { it.isNotEmpty() } ?: return
+            routeGeneration += 1L
+            val gen = routeGeneration
+            val rw = mutableListOf<CompletableDeferred<String?>>()
+            val iter = routeChangeWaiters.entries.iterator()
+            while (iter.hasNext()) {
+                val e = iter.next()
+                if (e.value.first < gen) {
+                    rw.add(e.value.second)
+                    iter.remove()
+                }
+            }
+            cur to rw
+        }
+        routeWaiters.forEach { it.complete(origin) }
+    }
+
     /** 判断从后台切回后当前连接是否可能已假死。 */
     fun needsReconnectAfterBackground(awayDurationMs: Long): Boolean {
         val now = System.currentTimeMillis()
         if (activeWebSockets.isEmpty()) return true
-        if (awayDurationMs >= 20_000L) return true
+        if (awayDurationMs >= 15_000L) return true
         val lastWs = lastInboundWSActivityAtMs.get()
         if (lastWs == 0L || now - lastWs >= 15_000L) return true
         val lastFail = lastUpstreamFailureAtMs.get()
@@ -269,10 +312,25 @@ class LocalGateway(
      */
     fun resetConnectionsForReconnect(minTaskAgeMs: Long = 0L, includeStaticAssets: Boolean = false, forceCloseWebSockets: Boolean = true) {
         val now = System.currentTimeMillis()
-        val wsToClose = synchronized(lock) {
+        val (curOrigin, routeWaiters, wsToClose) = synchronized(lock) {
             val lastWs = lastInboundWSActivityAtMs.get()
             val shouldCloseWS = forceCloseWebSockets || lastWs == 0L || now - lastWs >= 5_000L
-            if (shouldCloseWS) drainWebSockets() else emptyList()
+            val ws = if (shouldCloseWS) drainWebSockets() else emptyList()
+            val rw = mutableListOf<CompletableDeferred<String?>>()
+            val cur = activeUpstreamOrigin?.takeIf { it.isNotEmpty() }
+            if (cur != null) {
+                routeGeneration += 1L
+                val gen = routeGeneration
+                val iter = routeChangeWaiters.entries.iterator()
+                while (iter.hasNext()) {
+                    val e = iter.next()
+                    if (e.value.first < gen) {
+                        rw.add(e.value.second)
+                        iter.remove()
+                    }
+                }
+            }
+            Triple(cur, rw, ws)
         }
         val tasksToCancel = activeTasks.values.filter { task ->
             if (!includeStaticAssets && task.isCacheableCandidate) return@filter false
@@ -280,6 +338,9 @@ class LocalGateway(
         }
         wsToClose.forEach { it.close() }
         tasksToCancel.forEach { cancelHttpTask(it) }
+        if (curOrigin != null) {
+            routeWaiters.forEach { it.complete(curOrigin) }
+        }
     }
 
     suspend fun waitForUpstream(timeoutMs: Long = 5_000L): String? {
@@ -303,16 +364,15 @@ class LocalGateway(
         return result
     }
 
-    suspend fun waitForDifferentUpstream(excludedOrigin: String, timeoutMs: Long = 1_800L): String? {
-        activeUpstreamOrigin?.takeIf { it.isNotEmpty() && !it.equals(excludedOrigin, ignoreCase = true) }?.let { return it }
+    suspend fun waitForRouteChangeOrRecovery(sinceGeneration: Long, timeoutMs: Long = 1_800L): String? {
         val waiterId = UUID.randomUUID()
         val deferred = CompletableDeferred<String?>()
         val immediate = synchronized(lock) {
-            val cur = activeUpstreamOrigin?.takeIf { it.isNotEmpty() && !it.equals(excludedOrigin, ignoreCase = true) }
-            if (cur != null) {
+            val cur = activeUpstreamOrigin?.takeIf { it.isNotEmpty() }
+            if (cur != null && routeGeneration > sinceGeneration) {
                 cur
             } else {
-                routeChangeWaiters[waiterId] = excludedOrigin to deferred
+                routeChangeWaiters[waiterId] = sinceGeneration to deferred
                 null
             }
         }
@@ -487,7 +547,7 @@ class LocalGateway(
             val conn = (URL(upstreamOrigin + req.target).openConnection() as HttpURLConnection).apply {
                 taskRecord.connection = this
                 requestMethod = req.method
-                connectTimeout = 10_000
+                connectTimeout = if (ServerConfig.isLANOrigin(upstreamOrigin)) 2_000 else 6_000
                 readTimeout = 300_000
                 useCaches = false
                 instanceFollowRedirects = false
@@ -677,14 +737,14 @@ class LocalGateway(
     // ---- WebSocket 原始字节双向透传 ----
 
     private fun handleWebSocketUpgrade(req: ParsedHTTPRequest, clientSocket: Socket, clientOutput: OutputStream) {
-        // 控制初始等待/建连/握手在 main.js 的 4s dialTimeoutMs 内，并支持一次透明的故障转移重试。
-        var failedOrigin: String? = null
+        // 控制初始等待/建连/握手在 main.js 的 4s dialTimeoutMs 内，并支持一次透明的切线/同源恢复重试。
+        var lastAttemptGeneration = 0L
         var attempt = 0
         while (attempt < 2) {
             val upstreamOrigin = runCatching {
                 kotlinx.coroutines.runBlocking {
                     if (attempt == 0) waitForUpstream(3_200L)
-                    else failedOrigin?.let { waitForDifferentUpstream(it, 1_800L) }
+                    else waitForRouteChangeOrRecovery(lastAttemptGeneration, 1_800L)
                 }
             }.getOrNull()
             attempt += 1
@@ -694,6 +754,7 @@ class LocalGateway(
                 runCatching { clientSocket.close() }
                 return
             }
+            lastAttemptGeneration = synchronized(lock) { routeGeneration }
             if (!ServerConfig.isCleartextAllowed(upstreamOrigin)) {
                 sendSimpleResponse(clientOutput, 502, "Bad Gateway", "Cleartext upstream disallowed", close = true)
                 runCatching { clientSocket.close() }
@@ -720,6 +781,7 @@ class LocalGateway(
             val upstreamSocket = try {
                 val raw = Socket()
                 raw.tcpNoDelay = true
+                runCatching { raw.keepAlive = true }
                 raw.connect(InetSocketAddress(host, port), dialTimeoutMs)
                 raw.soTimeout = hsTimeoutMs
                 if (isTLS) {
@@ -738,7 +800,6 @@ class LocalGateway(
             } catch (_: Throwable) {
                 emitUpstreamFailure(upstreamOrigin)
                 if (attempt < 2) {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 sendSimpleResponse(clientOutput, 502, "Bad Gateway", "WebSocket upstream unreachable", close = true)
@@ -750,7 +811,6 @@ class LocalGateway(
             if (curAfterDial != null && !curAfterDial.equals(upstreamOrigin, ignoreCase = true)) {
                 runCatching { upstreamSocket.close() }
                 if (attempt < 2) {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 runCatching { clientSocket.close() }
@@ -790,7 +850,6 @@ class LocalGateway(
                 runCatching { upstreamSocket.close() }
                 emitUpstreamFailure(upstreamOrigin)
                 if (attempt < 2) {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 runCatching { clientSocket.close() }
@@ -801,7 +860,6 @@ class LocalGateway(
                 runCatching { upstreamSocket.close() }
                 emitUpstreamFailure(upstreamOrigin)
                 if (attempt < 2) {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 sendSimpleResponse(clientOutput, 502, "Bad Gateway", "WebSocket handshake failed", close = true)
@@ -813,7 +871,6 @@ class LocalGateway(
             if (curAfterHs != null && !curAfterHs.equals(upstreamOrigin, ignoreCase = true)) {
                 runCatching { upstreamSocket.close() }
                 if (attempt < 2) {
-                    failedOrigin = upstreamOrigin
                     continue
                 }
                 runCatching { clientSocket.close() }
@@ -833,7 +890,6 @@ class LocalGateway(
                 emitUpstreamFailure(upstreamOrigin)
                 if (attempt < 2) {
                     runCatching { upstreamSocket.close() }
-                    failedOrigin = upstreamOrigin
                     continue
                 }
             }

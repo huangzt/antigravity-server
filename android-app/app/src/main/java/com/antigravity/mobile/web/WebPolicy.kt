@@ -157,6 +157,8 @@ object WebPolicy {
         (function () {
           try { window.dispatchEvent(new Event('online')); } catch (e) {}
           try { window.dispatchEvent(new Event('focus')); } catch (e) {}
+          try { window.dispatchEvent(new CustomEvent('agy-network-recovered')); } catch (e) {}
+          try { if (typeof window.__agyPowertoolsRefresh === 'function') window.__agyPowertoolsRefresh(); } catch (e) {}
           try {
             var links = document.querySelectorAll('link[rel~="stylesheet"]');
             for (var i = 0; i < links.length; i++) {
@@ -190,12 +192,14 @@ object WebPolicy {
               if (location.pathname.indexOf('/__agy/') === 0) return;
               var bodyText = (document.body && document.body.textContent) || '';
               var hasLostConn = bodyText.indexOf('Lost connection to the language server') !== -1
-                || bodyText.indexOf('Failed to establish WebSocket connection') !== -1;
+                || bodyText.indexOf('Failed to establish WebSocket connection') !== -1
+                || bodyText.indexOf('与语言服务器断开连接') !== -1
+                || bodyText.indexOf('建立 WebSocket 连接失败') !== -1;
               if (!hasLostConn) {
                 var candidateBanners = document.querySelectorAll('div[data-testid="feature-banner"]');
                 for (var k = 0; k < candidateBanners.length; k++) {
                   var ct = (candidateBanners[k].textContent || '').toLowerCase();
-                  if (ct.indexOf('lost connection') !== -1 || ct.indexOf('failed to establish websocket') !== -1) {
+                  if (ct.indexOf('lost connection') !== -1 || ct.indexOf('failed to establish websocket') !== -1 || ct.indexOf('与语言服务器断开连接') !== -1) {
                     hasLostConn = true;
                     break;
                   }
@@ -207,7 +211,7 @@ object WebPolicy {
                 var banners = document.querySelectorAll('div[data-testid="feature-banner"]');
                 for (var j = 0; j < banners.length; j++) {
                   var bt = (banners[j].textContent || '').toLowerCase();
-                  if (bt.indexOf('lost connection') !== -1 || bt.indexOf('failed to establish websocket') !== -1) {
+                  if (bt.indexOf('lost connection') !== -1 || bt.indexOf('failed to establish websocket') !== -1 || bt.indexOf('与语言服务器断开连接') !== -1) {
                     banners[j].style.setProperty('display', 'none', 'important');
                   }
                 }

@@ -123,11 +123,14 @@ class AppViewModel(private val app: Application) {
     private var lastBoundGatewayPort: Int = 0
     private var isInForeground = true
     private var lastPathSatisfied = true
+    private var lastObservedPathFingerprint = ""
     private var enteredBackgroundAtMs: Long? = null
     private var needsReconnectRecovery = false
     private var shouldResetConnectionsOnRecovery = false
     private var shouldForceFullResetOnRecovery = false
     private var isReconnectingAfterWeakNet = false
+    private var pendingRouteReeval = false
+    private var pendingForceSwitch = false
     private var gatewayEnsureDeferred: Deferred<Boolean>? = null
     private var gatewayEnsureIncludesProbe = false
     private var reconnectRetryJob: Job? = null
@@ -137,6 +140,7 @@ class AppViewModel(private val app: Application) {
     private var dismissedPendingVersion: String? = null
     private var toastJob: Job? = null
     private var pendingAutoEnrollToken: String? = null
+    private var pendingDirectOnlinePath: String? = null
 
     init {
         SessionCookieStore.init(app)
@@ -147,12 +151,15 @@ class AppViewModel(private val app: Application) {
         setupObservers()
         setupGatewayCallbacks()
         pathWatcher.start()
-        scope.launch { ensureGatewayStartedAndRecoverIfNeeded() }
+        if (config.offlineModeEnabled) {
+            scope.launch { ensureGatewayStartedAndRecoverIfNeeded() }
+        }
     }
 
     private fun setupGatewayCallbacks() {
         gateway.onAuthExpired = {
             scope.launch {
+                if (!config.offlineModeEnabled) return@launch
                 val curPath = NetworkRouter.pathOf(currentUrl)
                 if (!curPath.startsWith(AgyEndpoints.LOGIN)) {
                     ensureGatewayStartedAndRecoverIfNeeded()
@@ -162,7 +169,7 @@ class AppViewModel(private val app: Application) {
         }
         gateway.onUpstreamFailed = { failedOrigin ->
             scope.launch {
-                if (!config.hasAnyRoute) return@launch
+                if (!config.offlineModeEnabled || !config.hasAnyRoute) return@launch
                 val s = _state.value
                 if (s.activeOrigin == null || s.activeOrigin.equals(failedOrigin, ignoreCase = true)) {
                     needsReconnectRecovery = true
@@ -170,7 +177,12 @@ class AppViewModel(private val app: Application) {
                 if (isInForeground) {
                     scheduleReconnectRetryLoop()
                 }
-                if (!s.isRouting && now() - lastRouteCheckAtMs >= 800L) {
+                if (s.isRouting) {
+                    pendingRouteReeval = true
+                    pendingForceSwitch = true
+                    return@launch
+                }
+                if (now() - lastRouteCheckAtMs >= 800L) {
                     evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true)
                 }
             }
@@ -178,26 +190,38 @@ class AppViewModel(private val app: Application) {
         gateway.onFirstLiveHTMLServed = {
             scope.launch {
                 delay(800L)
-                checkOfflineBundleUpdate(force = false)
+                if (config.offlineModeEnabled) {
+                    checkOfflineBundleUpdate(force = false)
+                }
             }
         }
-        pathWatcher.onPathChanged = { isSatisfied ->
+        pathWatcher.onPathChanged = { isSatisfied, fingerprint, _ ->
             scope.launch {
                 if (!config.hasAnyRoute) return@launch
+                val interfaceChanged = lastObservedPathFingerprint.isNotEmpty() && fingerprint != lastObservedPathFingerprint
+                lastObservedPathFingerprint = fingerprint
                 if (isSatisfied) {
                     val recoveredFromOffline = !lastPathSatisfied
                     lastPathSatisfied = true
-                    if (recoveredFromOffline) {
+                    if (recoveredFromOffline || interfaceChanged) {
                         needsReconnectRecovery = true
                         shouldResetConnectionsOnRecovery = true
+                        shouldForceFullResetOnRecovery = true
+                        if (isInForeground && config.offlineModeEnabled && hasLoadedInitialPage) {
+                            gateway.prepareForRouteChange()
+                        }
                     }
                     if (isInForeground) {
-                        evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+                        evaluateAndConnect(forceSwitch = interfaceChanged, showToastOnSwitch = true)
                     }
                 } else {
                     lastPathSatisfied = false
                     needsReconnectRecovery = true
                     shouldResetConnectionsOnRecovery = true
+                    shouldForceFullResetOnRecovery = true
+                    if (config.offlineModeEnabled && hasLoadedInitialPage) {
+                        gateway.prepareForRouteChange()
+                    }
                     if (_state.value.activeOrigin != null) {
                         showToast("网络已断开，等待恢复连接…")
                     }
@@ -207,6 +231,7 @@ class AppViewModel(private val app: Application) {
     }
 
     suspend fun ensureGatewayStartedAndRecoverIfNeeded(forceProbe: Boolean = false): Boolean {
+        if (!config.offlineModeEnabled) return false
         val existing = gatewayEnsureDeferred
         if (existing != null) {
             val restartedByExisting = existing.await()
@@ -306,7 +331,7 @@ class AppViewModel(private val app: Application) {
 
     /** 渲染进程崩溃后的兜底重载地址。 */
     fun fallbackReloadUrl(): String? {
-        if (gateway.port > 0) {
+        if (config.offlineModeEnabled && gateway.port > 0) {
             return gateway.url(config.lastConversationPath ?: "/")
         }
         return initialUrl()
@@ -374,15 +399,19 @@ class AppViewModel(private val app: Application) {
         pendingAutoEnrollToken = if (isLoginEnroll) token else null
 
         scope.launch {
-            ensureGatewayStartedAndRecoverIfNeeded()
-            gateway.switchUpstream(origin)
-            pushNativeBridgeState()
-            if (isLoginEnroll) {
-                val targetPath = uri!!.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
+            val targetPath = if (isLoginEnroll) uri!!.rawPath + (uri.rawQuery?.let { "?$it" } ?: "") else "/"
+            if (config.offlineModeEnabled) {
+                ensureGatewayStartedAndRecoverIfNeeded()
+                gateway.switchUpstream(origin)
+                pushNativeBridgeState()
                 send(WebCommand.Load(gateway.url(targetPath)))
+            } else {
+                pushNativeBridgeState()
+                send(WebCommand.Load(origin + targetPath))
+            }
+            if (isLoginEnroll) {
                 showToast(if (secure.upgraded) "扫码成功，$UPGRADED_TOAST，正在自动登录…" else "扫码成功，正在自动登录…")
             } else {
-                send(WebCommand.Load(gateway.url("/")))
                 showToast(if (secure.upgraded) "已自动配置服务器地址，$UPGRADED_TOAST" else "已自动配置服务器地址")
             }
         }
@@ -397,10 +426,21 @@ class AppViewModel(private val app: Application) {
         val awayMs = enteredBackgroundAtMs?.let { now() - it } ?: 0L
         enteredBackgroundAtMs = null
 
+        val livePath = pathWatcher.refreshCurrentPathSync()
+        val curFingerprint = livePath.fingerprint
+        val curSatisfied = livePath.isSatisfied
+        val pathChangedWhileAway = lastObservedPathFingerprint.isNotEmpty() && curFingerprint.isNotEmpty() && curFingerprint != lastObservedPathFingerprint
+        if (curFingerprint.isNotEmpty()) {
+            lastObservedPathFingerprint = curFingerprint
+        }
+        lastPathSatisfied = curSatisfied
+
         PushManager.clearBadge(app)
         PushManager.refreshPermissionStatus(app)
         if (!config.hasAnyRoute) return
-        startBundleCheckLoop()
+        if (config.offlineModeEnabled) {
+            startBundleCheckLoop()
+        }
         val s = _state.value
         val syncOrigin = s.activeOrigin ?: config.lastActiveOrigin
         if (config.liveActivityEnabled && syncOrigin != null) {
@@ -410,20 +450,21 @@ class AppViewModel(private val app: Application) {
         if (!hasStartedInitialBoot) {
             hasStartedInitialBoot = true
             scope.launch {
-                ensureGatewayStartedAndRecoverIfNeeded()
-                migrateLegacyWebViewSessionIfNeeded()
-
                 val initialPath = PushManager.consumeDeepLinkPath() ?: config.lastConversationPath ?: "/"
                 dismissEndedStatusIfConversation(initialPath)
-                if (bundleStore.hasActiveBundle && !SessionCookieStore.load().isNullOrEmpty() && gateway.port > 0) {
-                    // 0ms 立即展示离线壳，不预填 lastActiveOrigin（防止切到 5G 后请求卡死在旧 LAN）
-                    hasLoadedInitialPage = true
-                    send(WebCommand.Load(gateway.url(initialPath)))
-                    scope.launch {
-                        evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
-                        checkOfflineBundleUpdate(force = false, autoApply = true)
+                if (config.offlineModeEnabled) {
+                    ensureGatewayStartedAndRecoverIfNeeded()
+                    migrateLegacyWebViewSessionIfNeeded()
+                    if (bundleStore.hasActiveBundle && !SessionCookieStore.load().isNullOrEmpty() && gateway.port > 0) {
+                        // 0ms 立即展示离线壳，不预填 lastActiveOrigin（防止切到 5G 后请求卡死在旧 LAN）
+                        hasLoadedInitialPage = true
+                        send(WebCommand.Load(gateway.url(initialPath)))
+                        scope.launch {
+                            evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+                            checkOfflineBundleUpdate(force = false, autoApply = true)
+                        }
+                        return@launch
                     }
-                    return@launch
                 }
                 if (initialPath != "/") {
                     PushManager.handleNotificationIntent(Intent().putExtra(PushManager.EXTRA_DEEP_LINK, initialPath))
@@ -433,30 +474,57 @@ class AppViewModel(private val app: Application) {
             return
         }
 
-        scope.launch {
-            val longBackground = awayMs >= 60_000L
-            val didRestartListener = ensureGatewayStartedAndRecoverIfNeeded(
-                forceProbe = awayMs >= 5_000L || (hasLoadedInitialPage && _state.value.activeOrigin == null),
+        val longBackground = awayMs >= 60_000L
+        val staleOnWake = hasLoadedInitialPage && config.offlineModeEnabled && (
+            pathChangedWhileAway ||
+                !curSatisfied ||
+                longBackground ||
+                (_state.value.activeOrigin != null && awayMs >= 5_000L && gateway.needsReconnectAfterBackground(awayMs))
             )
+        if (staleOnWake) {
+            gateway.prepareForRouteChange()
+            needsReconnectRecovery = true
+            shouldResetConnectionsOnRecovery = true
+            if (longBackground || pathChangedWhileAway || !curSatisfied) {
+                shouldForceFullResetOnRecovery = true
+            }
+        }
+
+        scope.launch {
+            val didRestartListener = if (config.offlineModeEnabled) {
+                ensureGatewayStartedAndRecoverIfNeeded(
+                    forceProbe = awayMs >= 5_000L || pathChangedWhileAway || (hasLoadedInitialPage && _state.value.activeOrigin == null),
+                )
+            } else {
+                false
+            }
             val cur = _state.value
-            if (hasLoadedInitialPage && (longBackground || didRestartListener || (cur.activeOrigin != null && awayMs >= 10_000L && gateway.needsReconnectAfterBackground(awayMs)))) {
+            val shouldForceFull = longBackground || didRestartListener || pathChangedWhileAway || !curSatisfied
+            val shouldRecover = hasLoadedInitialPage && (
+                staleOnWake ||
+                    shouldForceFull ||
+                    (cur.activeOrigin != null && awayMs >= 5_000L && config.offlineModeEnabled && gateway.needsReconnectAfterBackground(awayMs))
+                )
+            if (shouldRecover) {
                 needsReconnectRecovery = true
                 shouldResetConnectionsOnRecovery = true
-                if (longBackground || didRestartListener) {
+                if (shouldForceFull) {
                     shouldForceFullResetOnRecovery = true
                 }
             }
             if (cur.activeOrigin != null && !cur.isOffline && !needsReconnectRecovery) {
                 openPendingDeepLinkIfPossible()
-                val shouldAutoApply = awayMs >= 10_000L
-                if (shouldAutoApply && bundleStore.pendingVersion != null) {
-                    applyPendingBundleUpdate(preservePath = true, toast = "已自动更新到最新界面")
-                } else if (shouldAutoApply || now() - lastBundleCheckAtMs >= 15_000L) {
-                    scope.launch { checkOfflineBundleUpdate(force = false, autoApply = shouldAutoApply) }
+                if (config.offlineModeEnabled) {
+                    val shouldAutoApply = awayMs >= 10_000L
+                    if (shouldAutoApply && bundleStore.pendingVersion != null) {
+                        applyPendingBundleUpdate(preservePath = true, toast = "已自动更新到最新界面")
+                    } else if (shouldAutoApply || now() - lastBundleCheckAtMs >= 15_000L) {
+                        scope.launch { checkOfflineBundleUpdate(force = false, autoApply = shouldAutoApply) }
+                    }
                 }
-                if (now() - lastRouteCheckAtMs < FOREGROUND_RECHECK_THROTTLE_MS && awayMs < 8_000L) return@launch
+                if (now() - lastRouteCheckAtMs < FOREGROUND_RECHECK_THROTTLE_MS && awayMs < 8_000L && !pathChangedWhileAway) return@launch
             }
-            evaluateAndConnect(forceSwitch = false, showToastOnSwitch = true)
+            evaluateAndConnect(forceSwitch = pathChangedWhileAway, showToastOnSwitch = true)
         }
     }
 
@@ -472,7 +540,7 @@ class AppViewModel(private val app: Application) {
     }
 
     private fun startBundleCheckLoop() {
-        if (!isInForeground || !config.hasAnyRoute || bundleCheckLoopJob != null) return
+        if (!isInForeground || !config.offlineModeEnabled || !config.hasAnyRoute || bundleCheckLoopJob != null) return
         bundleCheckLoopJob = scope.launch {
             while (isActive && isInForeground) {
                 delay(60_000L)
@@ -523,130 +591,175 @@ class AppViewModel(private val app: Application) {
     /** 对照 iOS evaluateAndConnect：并发测速 → 选线 → 热切上游（零重载、不丢草稿）→ 弱网恢复。 */
     suspend fun evaluateAndConnect(forceSwitch: Boolean, showToastOnSwitch: Boolean) {
         if (!config.hasAnyRoute) return
-        if (_state.value.isRouting) return
-        ensureGatewayStartedAndRecoverIfNeeded()
+        if (_state.value.isRouting) {
+            pendingRouteReeval = true
+            if (forceSwitch) pendingForceSwitch = true
+            return
+        }
         _state.update { it.copy(isRouting = true) }
-        lastRouteCheckAtMs = now()
         try {
-            val selection = NetworkRouter.findBestRoute(config, cellularOnly = pathWatcher.cellularOnly)
-            val all = selection.results
-            _state.update { it.copy(probeResults = all) }
-
-            val target = selection.selected
-            if (target == null) {
-                val wasAlreadyRetrying = isReconnectingAfterWeakNet
-                needsReconnectRecovery = true
-                val active = _state.value.activeOrigin
-                when {
-                    hasLoadedInitialPage && active == null -> {
-                        gateway.failAllWaiters()
-                        if (!wasAlreadyRetrying) showToast("当前网络暂不可达，正在自动重试…")
-                    }
-                    !hasLoadedInitialPage && !bundleStore.hasActiveBundle -> _state.update { it.copy(isOffline = true) }
-                    active == null -> _state.update { it.copy(isOffline = true) }
-                    else -> {
-                        if (!gateway.hasActiveWebSocket) gateway.failAllWaiters()
-                        if (!wasAlreadyRetrying) showToast("当前网络暂不可达，正在自动重试…")
-                    }
-                }
-                scheduleReconnectRetryLoop()
-                return
-            }
-
-            val wasOffline = _state.value.isOffline
-            val wasRecovering = needsReconnectRecovery || wasOffline
-            val shouldReset = shouldResetConnectionsOnRecovery || wasOffline
-            val forceFullReset = shouldForceFullResetOnRecovery
-            _state.update { it.copy(isOffline = false) }
-            needsReconnectRecovery = false
-            shouldResetConnectionsOnRecovery = false
-            shouldForceFullResetOnRecovery = false
-            cancelReconnectRetryLoop()
-            val current = _state.value.activeOrigin
-
-            if (current == null || !hasLoadedInitialPage) {
-                val alreadyShowingShell = hasLoadedInitialPage
-                val deepLink = if (alreadyShowingShell) null else (PushManager.consumeDeepLinkPath() ?: config.lastConversationPath ?: "/")
-                if (deepLink != null) dismissEndedStatusIfConversation(deepLink)
-                markActive(target.origin, target.kind, target.latencyMs)
-                hasLoadedInitialPage = true
-                gateway.setUpstream(target.origin)
-                pushNativeBridgeState()
-                if (!alreadyShowingShell && deepLink != null && gateway.port > 0) {
-                    send(WebCommand.Load(gateway.url(deepLink)))
-                } else if (alreadyShowingShell) {
-                    send(WebCommand.NotifyNetworkRecovered)
-                    scope.launch {
-                        syncDiscoveredLANRoutes(target.origin)
-                        registerPushIfPossible()
-                        if (config.liveActivityEnabled) AgentStatusNotifier.syncActiveFromServer(app, target.origin, force = false)
-                        openPendingDeepLinkIfPossible()
-                    }
-                }
-                if (showToastOnSwitch && target.latencyMs != null) {
-                    showToast("已连接${target.kind.displayName} · ${target.latencyMs}ms")
-                }
-                return
-            }
-
-            if (current.equals(target.origin, ignoreCase = true)) {
-                _state.update { it.copy(activeKind = target.kind, activeLatencyMs = target.latencyMs) }
-                if (!gateway.activeUpstream.equals(target.origin, ignoreCase = true)) {
-                    gateway.setUpstream(target.origin)
-                }
-                if (wasRecovering) {
-                    if (shouldReset) {
-                        if (forceFullReset) {
-                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 0L, includeStaticAssets = true, forceCloseWebSockets = true)
-                        } else {
-                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
-                        }
-                    }
-                    send(WebCommand.NotifyNetworkRecovered)
-                    if (showToastOnSwitch && shouldReset && target.latencyMs != null) {
-                        showToast("已恢复连接${target.kind.displayName} · ${target.latencyMs}ms")
-                    }
-                }
-                pushNativeBridgeState()
-                openPendingDeepLinkIfPossible()
-                return
-            }
-
-            val currentStillAlive = all.firstOrNull { it.origin.equals(current, ignoreCase = true) }?.reachable ?: false
-            val doSwitch = NetworkRouter.shouldSwitch(
-                forceSwitch = forceSwitch,
-                currentStillAlive = currentStillAlive,
-                preferLAN = config.preferLAN,
-                target = target,
-                currentOrigin = current,
-                currentKind = _state.value.activeKind,
-            )
-            if (doSwitch) {
-                switchToRoute(target.origin, target.kind, target.latencyMs, currentStillAlive, showToastOnSwitch)
-            } else {
-                if (wasRecovering) {
-                    if (shouldReset) {
-                        if (forceFullReset) {
-                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 0L, includeStaticAssets = true, forceCloseWebSockets = true)
-                        } else {
-                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 4_000L, includeStaticAssets = false, forceCloseWebSockets = false)
-                        }
-                    }
-                    send(WebCommand.NotifyNetworkRecovered)
-                    if (showToastOnSwitch && shouldReset) {
-                        showToast("已恢复连接${_state.value.activeKind.displayName}")
-                    }
-                }
-                openPendingDeepLinkIfPossible()
+            var nextForceSwitch = forceSwitch
+            repeat(3) {
+                pendingRouteReeval = false
+                pendingForceSwitch = false
+                performEvaluateAndConnect(forceSwitch = nextForceSwitch, showToastOnSwitch = showToastOnSwitch)
+                if (!pendingRouteReeval) return
+                nextForceSwitch = pendingForceSwitch
             }
         } finally {
             _state.update { it.copy(isRouting = false) }
         }
     }
 
+    private suspend fun performEvaluateAndConnect(forceSwitch: Boolean, showToastOnSwitch: Boolean) {
+        if (config.offlineModeEnabled) {
+            ensureGatewayStartedAndRecoverIfNeeded()
+        }
+        lastRouteCheckAtMs = now()
+        val selection = NetworkRouter.findBestRoute(config, cellularOnly = pathWatcher.cellularOnly)
+        val all = selection.results
+        _state.update { it.copy(probeResults = all) }
+
+        val target = selection.selected
+        if (target == null) {
+            val wasAlreadyRetrying = isReconnectingAfterWeakNet
+            needsReconnectRecovery = true
+            val active = _state.value.activeOrigin
+            when {
+                config.offlineModeEnabled && hasLoadedInitialPage && (active == null || gateway.activeUpstream == null) -> {
+                    gateway.failAllWaiters()
+                    if (!wasAlreadyRetrying) showToast("当前网络暂不可达，正在自动重试…")
+                }
+                !hasLoadedInitialPage && (!config.offlineModeEnabled || !bundleStore.hasActiveBundle) -> _state.update { it.copy(isOffline = true) }
+                active == null -> _state.update { it.copy(isOffline = true) }
+                else -> {
+                    if (config.offlineModeEnabled && !gateway.hasActiveWebSocket) gateway.failAllWaiters()
+                    if (!wasAlreadyRetrying) showToast("当前网络暂不可达，正在自动重试…")
+                }
+            }
+            scheduleReconnectRetryLoop()
+            return
+        }
+
+        val wasOffline = _state.value.isOffline
+        val wasRecovering = needsReconnectRecovery || wasOffline
+        val shouldReset = shouldResetConnectionsOnRecovery || wasOffline
+        val forceFullReset = shouldForceFullResetOnRecovery
+        _state.update { it.copy(isOffline = false) }
+        needsReconnectRecovery = false
+        shouldResetConnectionsOnRecovery = false
+        shouldForceFullResetOnRecovery = false
+        cancelReconnectRetryLoop()
+        val current = _state.value.activeOrigin
+
+        if (current == null || !hasLoadedInitialPage) {
+            val alreadyShowingShell = config.offlineModeEnabled && hasLoadedInitialPage
+            val pendingDirect = pendingDirectOnlinePath
+            pendingDirectOnlinePath = null
+            val deepLink = if (alreadyShowingShell) null else (PushManager.consumeDeepLinkPath() ?: pendingDirect ?: config.lastConversationPath ?: "/")
+            if (deepLink != null) dismissEndedStatusIfConversation(deepLink)
+            markActive(target.origin, target.kind, target.latencyMs)
+            hasLoadedInitialPage = true
+            if (config.offlineModeEnabled) {
+                gateway.setUpstream(target.origin)
+            }
+            pushNativeBridgeState()
+            if (!alreadyShowingShell && deepLink != null) {
+                if (config.offlineModeEnabled && gateway.port > 0) {
+                    send(WebCommand.Load(gateway.url(deepLink)))
+                } else if (!config.offlineModeEnabled) {
+                    seedSessionCookie(target.origin, SessionCookieStore.load())
+                    send(WebCommand.Load(target.origin + deepLink))
+                }
+            } else if (alreadyShowingShell) {
+                send(WebCommand.NotifyNetworkRecovered)
+                scope.launch {
+                    syncDiscoveredLANRoutes(target.origin)
+                    registerPushIfPossible()
+                    if (config.liveActivityEnabled) AgentStatusNotifier.syncActiveFromServer(app, target.origin, force = false)
+                    openPendingDeepLinkIfPossible()
+                }
+            }
+            if (showToastOnSwitch && target.latencyMs != null) {
+                showToast("已连接${target.kind.displayName} · ${target.latencyMs}ms")
+            }
+            return
+        }
+
+        if (current.equals(target.origin, ignoreCase = true)) {
+            _state.update { it.copy(activeKind = target.kind, activeLatencyMs = target.latencyMs) }
+            val gatewayWasPrepared = config.offlineModeEnabled && gateway.activeUpstream == null
+            if (config.offlineModeEnabled && !gateway.activeUpstream.equals(target.origin, ignoreCase = true)) {
+                gateway.setUpstream(target.origin)
+            }
+            if (wasRecovering || gatewayWasPrepared) {
+                if (config.offlineModeEnabled) {
+                    if (gatewayWasPrepared) {
+                        // Dead tunnels were already cleared before probing; parked waiters just unblocked.
+                    } else if (shouldReset) {
+                        if (forceFullReset) {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 0L, includeStaticAssets = true, forceCloseWebSockets = true)
+                        } else {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 2_000L, includeStaticAssets = false, forceCloseWebSockets = false)
+                        }
+                        delay(40L)
+                    } else {
+                        gateway.notifyUpstreamRecovered()
+                    }
+                }
+                send(WebCommand.NotifyNetworkRecovered)
+                if (showToastOnSwitch && (shouldReset || gatewayWasPrepared) && target.latencyMs != null) {
+                    showToast("已恢复连接${target.kind.displayName} · ${target.latencyMs}ms")
+                }
+            }
+            pushNativeBridgeState()
+            openPendingDeepLinkIfPossible()
+            return
+        }
+
+        val currentStillAlive = all.firstOrNull { it.origin.equals(current, ignoreCase = true) }?.reachable ?: false
+        val doSwitch = NetworkRouter.shouldSwitch(
+            forceSwitch = forceSwitch,
+            currentStillAlive = currentStillAlive,
+            preferLAN = config.preferLAN,
+            target = target,
+            currentOrigin = current,
+            currentKind = _state.value.activeKind,
+        )
+        if (doSwitch) {
+            switchToRoute(target.origin, target.kind, target.latencyMs, currentStillAlive, showToastOnSwitch)
+        } else {
+            val gatewayWasPrepared = config.offlineModeEnabled && gateway.activeUpstream == null
+            if (gatewayWasPrepared) {
+                gateway.setUpstream(current)
+            }
+            if (wasRecovering || gatewayWasPrepared) {
+                if (config.offlineModeEnabled) {
+                    if (gatewayWasPrepared) {
+                        // Parked waiters just unblocked on setUpstream(current).
+                    } else if (shouldReset) {
+                        if (forceFullReset) {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 0L, includeStaticAssets = true, forceCloseWebSockets = true)
+                        } else {
+                            gateway.resetConnectionsForReconnect(minTaskAgeMs = 2_000L, includeStaticAssets = false, forceCloseWebSockets = false)
+                        }
+                        delay(40L)
+                    } else {
+                        gateway.notifyUpstreamRecovered()
+                    }
+                }
+                send(WebCommand.NotifyNetworkRecovered)
+                if (showToastOnSwitch && (shouldReset || gatewayWasPrepared)) {
+                    showToast("已恢复连接${_state.value.activeKind.displayName}")
+                }
+            }
+            openPendingDeepLinkIfPossible()
+        }
+    }
+
     /**
-     * 对照 iOS switchToRoute：直接在 LocalGateway 内热切换上游地址，
-     * 零页面重载、零白屏、保留输入草稿。
+     * 对照 iOS switchToRoute：离线加速模式下直接在 LocalGateway 内热切换上游地址，
+     * 零页面重载、零白屏、保留输入草稿；直连模式下使用免密交接或同步 Cookie 直连。
      */
     suspend fun switchToRoute(
         targetOrigin: String,
@@ -656,23 +769,47 @@ class AppViewModel(private val app: Application) {
         showToast: Boolean,
     ) {
         val norm = ServerConfig.normalizeOrigin(targetOrigin) ?: return
-        ensureGatewayStartedAndRecoverIfNeeded()
+        val prevOrigin = _state.value.activeOrigin
         val deepLink = PushManager.consumeDeepLinkPath()
         if (deepLink != null) dismissEndedStatusIfConversation(deepLink)
 
         markActive(norm, kind, latencyMs)
-        gateway.switchUpstream(norm)
-        pushNativeBridgeState()
+        if (config.offlineModeEnabled) {
+            ensureGatewayStartedAndRecoverIfNeeded()
+            val gatewayWasPrepared = gateway.activeUpstream == null
+            gateway.switchUpstream(norm)
+            pushNativeBridgeState()
 
-        if (!hasLoadedInitialPage) {
-            hasLoadedInitialPage = true
-            if (gateway.port > 0) {
-                send(WebCommand.Load(gateway.url(deepLink ?: config.lastConversationPath ?: "/")))
+            if (!hasLoadedInitialPage) {
+                hasLoadedInitialPage = true
+                if (gateway.port > 0) {
+                    send(WebCommand.Load(gateway.url(deepLink ?: config.lastConversationPath ?: "/")))
+                }
+            } else {
+                if (!gatewayWasPrepared) {
+                    delay(40L)
+                }
+                send(WebCommand.NotifyNetworkRecovered)
+                if (deepLink != null && gateway.port > 0) {
+                    send(WebCommand.NavigateInPlace(deepLink, gateway.baseOrigin))
+                }
             }
         } else {
-            send(WebCommand.NotifyNetworkRecovered)
-            if (deepLink != null && gateway.port > 0) {
-                send(WebCommand.NavigateInPlace(deepLink, gateway.baseOrigin))
+            pushNativeBridgeState()
+            val nextPath = deepLink ?: currentPagePath()
+            if (!hasLoadedInitialPage) {
+                hasLoadedInitialPage = true
+                seedSessionCookie(norm, SessionCookieStore.load())
+                send(WebCommand.Load(norm + nextPath))
+            } else if (currentReachable && prevOrigin != null) {
+                val url = NetworkRouter.resolveSwitchUrl(prevOrigin, norm, nextPath)
+                if (url == norm + nextPath) {
+                    seedSessionCookie(norm, SessionCookieStore.load())
+                }
+                send(WebCommand.Load(url))
+            } else {
+                seedSessionCookie(norm, SessionCookieStore.load())
+                send(WebCommand.Load(norm + nextPath))
             }
         }
 
@@ -720,13 +857,16 @@ class AppViewModel(private val app: Application) {
         }
 
         val origin = _state.value.activeOrigin ?: return
+        syncSessionFromWebView(origin)
         pushNativeBridgeState()
         scope.launch {
             syncDiscoveredLANRoutes(origin)
             registerPushIfPossible()
             if (config.liveActivityEnabled) AgentStatusNotifier.syncActiveFromServer(app, origin, force = false)
             openPendingDeepLinkIfPossible()
-            checkOfflineBundleUpdate(force = false)
+            if (config.offlineModeEnabled) {
+                checkOfflineBundleUpdate(force = false)
+            }
         }
     }
 
@@ -744,17 +884,78 @@ class AppViewModel(private val app: Application) {
         skipFinishedUrl = url
         if (!config.hasAnyRoute) return
         scope.launch {
-            ensureGatewayStartedAndRecoverIfNeeded(forceProbe = true)
+            if (config.offlineModeEnabled) {
+                ensureGatewayStartedAndRecoverIfNeeded(forceProbe = true)
+            }
             evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true)
         }
     }
 
     /** 对照 iOS openPendingDeepLinkIfPossible：在本地回环页面内原地跳转深链。 */
     fun openPendingDeepLinkIfPossible() {
-        val fallback = if (gateway.port > 0) gateway.baseOrigin else (_state.value.activeOrigin ?: return)
+        val fallback = if (config.offlineModeEnabled && gateway.port > 0) {
+            gateway.baseOrigin
+        } else {
+            _state.value.activeOrigin ?: return
+        }
         val path = PushManager.consumeDeepLinkPath() ?: return
         dismissEndedStatusIfConversation(path)
         send(WebCommand.NavigateInPlace(path, fallback))
+    }
+
+    fun setOfflineModeEnabled(enabled: Boolean) {
+        if (enabled == config.offlineModeEnabled) return
+        updateConfig { it.copy(offlineModeEnabled = enabled) }
+        refreshOfflineCacheStats()
+        scope.launch {
+            val targetPath = currentPagePath()
+            val origin = _state.value.activeOrigin
+            if (enabled) {
+                if (origin != null) syncSessionFromWebView(origin)
+                ensureGatewayStartedAndRecoverIfNeeded()
+                startBundleCheckLoop()
+                if (origin != null && gateway.port > 0) {
+                    gateway.setUpstream(origin)
+                    hasLoadedInitialPage = true
+                    send(WebCommand.Load(gateway.url(targetPath)))
+                    pushNativeBridgeState()
+                    scope.launch { checkOfflineBundleUpdate(force = false, autoApply = true) }
+                } else {
+                    evaluateAndConnect(forceSwitch = true, showToastOnSwitch = true)
+                }
+                showToast("已开启离线加速")
+            } else {
+                cancelBundleCheckLoop()
+                withContext(Dispatchers.IO) { gateway.stop() }
+                pendingDirectOnlinePath = targetPath
+                hasLoadedInitialPage = false
+                _state.update { it.copy(gatewayBaseOrigin = null, activeOrigin = null) }
+                pathWatcher.refreshCurrentPathSync()
+                showToast("已切换为直连在线网页")
+                evaluateAndConnect(forceSwitch = true, showToastOnSwitch = false)
+            }
+        }
+    }
+
+    private fun syncSessionFromWebView(origin: String) {
+        val raw = try { CookieManager.getInstance().getCookie(origin) } catch (_: Throwable) { null }
+        val token = PushHttp.extractCookie(raw, PushHttp.SESSION_COOKIE)
+        if (!token.isNullOrEmpty()) {
+            SessionCookieStore.save(token)
+        }
+    }
+
+    private fun seedSessionCookie(origin: String, token: String?) {
+        val clean = token?.trim().orEmpty()
+        if (clean.isEmpty()) return
+        val secure = if (origin.lowercase().startsWith("https://")) "; Secure" else ""
+        try {
+            val cm = CookieManager.getInstance()
+            cm.setCookie(origin, "${PushHttp.SESSION_COOKIE}=$clean; Path=/; HttpOnly; SameSite=Lax$secure")
+            cm.flush()
+        } catch (_: Throwable) {
+            // ignore
+        }
     }
 
     // ---- 离线前端缓存管理（对照 iOS checkOfflineBundleUpdate / applyPendingBundleUpdate / clearOfflineBundleCache） ----
@@ -768,12 +969,13 @@ class AppViewModel(private val app: Application) {
                 offlineBundleVersion = active,
                 offlineBundleSizeBytes = size,
                 pendingUpdateVersion = pending,
-                showPendingUpdateBanner = pending != null && pending != dismissedPendingVersion,
+                showPendingUpdateBanner = config.offlineModeEnabled && pending != null && pending != dismissedPendingVersion,
             )
         }
     }
 
     suspend fun checkOfflineBundleUpdate(force: Boolean, autoApply: Boolean = false) {
+        if (!config.offlineModeEnabled) return
         val upstream = _state.value.activeOrigin ?: gateway.activeUpstream ?: return
         val session = SessionCookieStore.load()?.takeIf { it.isNotEmpty() } ?: return
         if (!force && now() - lastBundleCheckAtMs < 15_000L) return
@@ -912,7 +1114,7 @@ class AppViewModel(private val app: Application) {
                     activeOrigin = s.activeOrigin.orEmpty(),
                     activeKind = s.activeKind.wireName,
                     activeLatencyMs = s.activeLatencyMs,
-                    offlineVersion = bundleStore.activeVersion.orEmpty(),
+                    offlineVersion = if (config.offlineModeEnabled) bundleStore.activeVersion.orEmpty() else "",
                 ),
             ),
         )

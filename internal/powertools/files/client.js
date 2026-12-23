@@ -2795,9 +2795,14 @@
     });
   }
 
+  var overviewRetryQueued = false;
   function fetchOverview() {
-    if (loadingOverview) return Promise.resolve(overviewData);
+    if (loadingOverview) {
+      overviewRetryQueued = true;
+      return Promise.resolve(overviewData);
+    }
     loadingOverview = true;
+    overviewRetryQueued = false;
     notify();
     return api("/__agy/api/powertools/overview").then(function (d) {
       overviewData = d;
@@ -2818,6 +2823,12 @@
     }).then(function (d) {
       loadingOverview = false;
       notify();
+      if (overviewRetryQueued) {
+        overviewRetryQueued = false;
+        setTimeout(function () {
+          if (!document.hidden && !switchingId) fetchOverview();
+        }, 120);
+      }
       return d;
     });
   }
@@ -3658,15 +3669,27 @@
         setPtCtx(contextCache[convId].data);
       }
       var alive = true;
+      var lastNetCtxAt = 0;
       var runFetch = function (fresh) {
         fetchContext(convId, fresh).then(function (d) {
           if (alive && d && d.available) setPtCtx(d);
         });
       };
+      var onNetCtx = function () {
+        if (!alive || document.hidden) return;
+        var now = Date.now();
+        if (now - lastNetCtxAt < 400) return;
+        lastNetCtxAt = now;
+        runFetch(true);
+      };
+      window.addEventListener("online", onNetCtx);
+      window.addEventListener("agy-network-recovered", onNetCtx);
       var t1 = setTimeout(function () { runFetch(lastStep >= 0); }, lastStep >= 0 ? 250 : 0);
       var t2 = lastStep >= 0 ? setTimeout(function () { runFetch(true); }, 1500) : null;
       return function () {
         alive = false;
+        window.removeEventListener("online", onNetCtx);
+        window.removeEventListener("agy-network-recovered", onNetCtx);
         clearTimeout(t1);
         if (t2) clearTimeout(t2);
       };
@@ -6965,6 +6988,20 @@
   } else {
     boot();
   }
+  var lastNetRecoverAt = 0;
+  function refreshAfterNetworkRecovery() {
+    if (document.hidden || switchingId) return;
+    var now = Date.now();
+    if (now - lastNetRecoverAt < 400) return;
+    lastNetRecoverAt = now;
+    fetchOverview();
+    refreshNetworkRoutes(true);
+    scheduleUiMounts();
+  }
+  window.__agyPowertoolsRefresh = refreshAfterNetworkRecovery;
+  window.addEventListener("online", refreshAfterNetworkRecovery);
+  window.addEventListener("agy-network-recovered", refreshAfterNetworkRecovery);
+
   setInterval(function () {
     if (!document.hidden && !switchingId) fetchOverview();
   }, 120000);

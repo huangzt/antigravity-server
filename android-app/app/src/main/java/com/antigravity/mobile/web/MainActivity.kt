@@ -694,7 +694,9 @@ class MainActivity : ComponentActivity(), WebShell.Listener, NativeBridge.Callba
         shell.destroy()
         attachFreshWebShell()
         vm.scope.launch {
-            vm.ensureGatewayStartedAndRecoverIfNeeded()
+            if (vm.config.offlineModeEnabled) {
+                vm.ensureGatewayStartedAndRecoverIfNeeded()
+            }
             if (reloadUrl != null) shell.load(reloadUrl)
         }
     }

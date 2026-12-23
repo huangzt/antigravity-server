@@ -521,6 +521,55 @@ class OfflineGatewayIntegrationTest {
             assertTrue("expected B:failover in: $msgF", msgF.startsWith("B:failover|"))
             gateway.onUpstreamFailed = null
             wsF.close()
+            // 15b. Same-origin recovery retry (e.g. Wi-Fi -> 5G on the same public domain) via notifyUpstreamRecovered()
+            // Wait past emitUpstreamFailure's 800ms rate limit from step 15.
+            delay(900)
+            gateway.setUpstream("http://127.0.0.1:1")
+            var recoveredOnce = false
+            gateway.onUpstreamFailed = { failedOrigin ->
+                if (!recoveredOnce && failedOrigin == "http://127.0.0.1:1") {
+                    recoveredOnce = true
+                    thread(isDaemon = true) {
+                        Thread.sleep(60)
+                        gateway.notifyUpstreamRecovered()
+                    }
+                }
+            }
+            // Waiter must wake immediately on notifyUpstreamRecovered() instead of hanging for full 1.8s timeout.
+            val startSameOrigin = System.currentTimeMillis()
+            val (wsBadCode, _) = runCatching {
+                val (s, m) = wsExchange(localPort, gateway.gateToken, "sameOrigin")
+                s.close()
+                200 to m
+            }.getOrElse { 502 to "" }
+            val elapsedSameOrigin = System.currentTimeMillis() - startSameOrigin
+            assertTrue("expected onUpstreamFailed to trigger in step 15b", recoveredOnce)
+            assertTrue("expected retry wake on notifyUpstreamRecovered() (<1000ms), got ${elapsedSameOrigin}ms", elapsedSameOrigin < 1_000L)
+            assertEquals(502, wsBadCode)
+            gateway.onUpstreamFailed = null
+            // 15c. prepareForRouteChange() drops dead WS/POST and parks new WS/HTTP requests cleanly until setUpstream(B)
+            gateway.switchUpstream(srvA.origin)
+            val (wsPrepOld, msgPrepOld) = wsExchange(localPort, gateway.gateToken, "beforePrep")
+            assertTrue(msgPrepOld.startsWith("A:beforePrep|"))
+            val prepHangPost = async(Dispatchers.IO) {
+                runCatching { httpReq(localPort, method = "POST", path = "/api/hang", headers = gateHeader, body = "{}".toByteArray()) }
+            }
+            delay(120)
+            gateway.prepareForRouteChange()
+            assertNull(gateway.activeUpstream)
+            assertEquals(-1, runCatching { wsPrepOld.getInputStream().read() }.getOrDefault(-1))
+            wsPrepOld.close()
+            assertTrue(prepHangPost.await().isFailure)
+            val parkedHttp = async(Dispatchers.IO) { httpReq(localPort, path = "/api/echo", headers = gateHeader) }
+            val parkedWs = async(Dispatchers.IO) { wsExchange(localPort, gateway.gateToken, "afterPrep") }
+            delay(150)
+            gateway.setUpstream(srvB.origin)
+            val (parkedCode, parkedBody) = parkedHttp.await()
+            assertEquals(200, parkedCode)
+            assertTrue(parkedBody.contains("\"label\":\"B\""))
+            val (wsPrepNew, msgPrepNew) = parkedWs.await()
+            assertTrue("expected B:afterPrep in: $msgPrepNew", msgPrepNew.startsWith("B:afterPrep|"))
+            wsPrepNew.close()
             // 16. Loopback listener liveness probe & restartListener preserves upstream and serves HTTP + WS
             val aliveBefore = gateway.probeListenerAlive(350L)
             assertTrue("listener should be alive before restart", aliveBefore)

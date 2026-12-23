@@ -9,6 +9,7 @@ struct NativeSettingsSheet: View {
     @State private var publicDraft: String = ""
     @State private var newLANDraft: String = ""
     @State private var preferLAN: Bool = true
+    @State private var offlineModeEnabled: Bool = true
     @State private var pushEnabled: Bool = true
     @State private var liveActivityEnabled: Bool = true
     @State private var isSendingTestLA: Bool = false
@@ -256,48 +257,58 @@ struct NativeSettingsSheet: View {
                 }
 
                 Section {
-                    HStack {
-                        Text("缓存状态")
-                        Spacer()
-                        Text(offlineCacheStatusText)
-                            .font(.subheadline)
-                            .foregroundStyle(viewModel.offlineBundleVersion != nil ? .green : .secondary)
-                    }
-
-                    if let ver = viewModel.offlineBundleVersion, !ver.isEmpty {
-                        HStack {
-                            Text("当前版本")
-                            Spacer()
-                            Text(String(ver.prefix(8)))
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    if viewModel.pendingUpdateVersion != nil {
-                        Button {
-                            viewModel.applyPendingBundleUpdate()
-                            dismiss()
-                        } label: {
-                            Label("立即更新到新界面", systemImage: "sparkles")
-                                .foregroundStyle(.blue)
-                        }
-                    }
-
-                    Button {
-                        Task {
-                            await viewModel.checkOfflineBundleUpdate(force: true)
-                        }
-                    } label: {
-                        HStack {
-                            Label(viewModel.isCheckingBundleUpdate ? "正在检查更新…" : "检查界面更新", systemImage: "arrow.triangle.2.circlepath")
-                            if viewModel.isCheckingBundleUpdate {
-                                Spacer()
-                                ProgressView()
+                    Toggle("离线加速", isOn: $offlineModeEnabled)
+                        .onChange(of: offlineModeEnabled) { newVal in
+                            if newVal != viewModel.config.offlineModeEnabled {
+                                viewModel.setOfflineModeEnabled(newVal)
+                                dismiss()
                             }
                         }
+
+                    if offlineModeEnabled {
+                        HStack {
+                            Text("缓存状态")
+                            Spacer()
+                            Text(offlineCacheStatusText)
+                                .font(.subheadline)
+                                .foregroundStyle(viewModel.offlineBundleVersion != nil ? .green : .secondary)
+                        }
+
+                        if let ver = viewModel.offlineBundleVersion, !ver.isEmpty {
+                            HStack {
+                                Text("当前版本")
+                                Spacer()
+                                Text(String(ver.prefix(8)))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        if viewModel.pendingUpdateVersion != nil {
+                            Button {
+                                viewModel.applyPendingBundleUpdate()
+                                dismiss()
+                            } label: {
+                                Label("立即更新到新界面", systemImage: "sparkles")
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+
+                        Button {
+                            Task {
+                                await viewModel.checkOfflineBundleUpdate(force: true)
+                            }
+                        } label: {
+                            HStack {
+                                Label(viewModel.isCheckingBundleUpdate ? "正在检查更新…" : "检查界面更新", systemImage: "arrow.triangle.2.circlepath")
+                                if viewModel.isCheckingBundleUpdate {
+                                    Spacer()
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(viewModel.isCheckingBundleUpdate)
                     }
-                    .disabled(viewModel.isCheckingBundleUpdate)
 
                     Button(role: .destructive) {
                         showClearCacheConfirm = true
@@ -308,7 +319,9 @@ struct NativeSettingsSheet: View {
                 } header: {
                     Text("离线界面缓存")
                 } footer: {
-                    Text("界面文件每个版本只需下载一次。重开 App 可秒开，切换 Wi-Fi 与蜂窝网络时也不会刷新页面或丢失草稿。")
+                    Text(offlineModeEnabled
+                         ? "开启后重开 App 可秒开界面，切换网络不刷新页面；若遇连接异常，关闭后改为直连在线网页。"
+                         : "当前已改为直连在线网页，与手机浏览器一致。重新开启可恢复秒开界面与无感切网。")
                 }
 
                 Section("页面") {
@@ -330,6 +343,7 @@ struct NativeSettingsSheet: View {
             .onAppear {
                 publicDraft = viewModel.config.publicURL
                 preferLAN = viewModel.config.preferLAN
+                offlineModeEnabled = viewModel.config.offlineModeEnabled
                 pushEnabled = viewModel.config.pushEnabled
                 liveActivityEnabled = viewModel.config.liveActivityEnabled
                 liveActivity.refreshSystemStatus()

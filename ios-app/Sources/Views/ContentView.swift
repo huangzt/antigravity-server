@@ -35,6 +35,8 @@ struct ContentView: View {
 
                 if viewModel.isOffline {
                     offlineOverlay
+                } else if !viewModel.config.offlineModeEnabled && viewModel.isLoadingDirectOnline {
+                    directOnlineLoadingOverlay
                 }
             }
 
@@ -119,6 +121,18 @@ struct ContentView: View {
         .onOpenURL { url in
             viewModel.handleIncomingURL(url)
         }
+    }
+
+    private var directOnlineLoadingOverlay: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.large)
+            Text("正在连接服务器…")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(bgColor.opacity(0.92))
     }
 
     private var offlineOverlay: some View {
