@@ -1792,7 +1792,7 @@ func All() []Patch {
 			Accept: func(g [][]byte) bool {
 				return bytes.Equal(g[5], g[3]) && bytes.Equal(g[6], g[4]) && bytes.Equal(g[8], g[4])
 			},
-			Replace: `${1}(()=>{var _h;return{unary:(..._u)=>${4}.unary(..._u).catch(_e=>{if(!_e||typeof _e!=="object"||!("diagnostics"in _e))throw _e;return(_h||(_h=${7}())).unary(..._u)}),stream:(..._s)=>${4}.stream(..._s)}})()`,
+			Replace: `${1}((_w,_k)=>{var _h;return{unary:(..._u)=>_w.unary(..._u).catch(_e=>{if(!_e||typeof _e!=="object"||!("diagnostics"in _e))throw _e;return(_h||(_h=_k())).unary(..._u)}),stream:(..._s)=>_w.stream(..._s)}})(${4},${7})`,
 		},
 
 		{
